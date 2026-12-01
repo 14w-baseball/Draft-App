@@ -537,4 +537,139 @@ describe('deriveDraft', () => {
     expect(state.nextTurn?.teamId).toBe(expectedSeeded[2]);
     expect(validateLivePick(state, 'p3')).toEqual({ ok: true });
   });
+
+  it('reuses an existing TieBreakResolution after undoing across a round boundary when the same tie re-forms', () => {
+    const config = makeConfig({
+      rounds: 2,
+      tieBreakMode: 'live_flip',
+      teams: [makeTeam('t1'), makeTeam('t2')],
+    });
+    const players = [
+      makePlayer('p1', 4.0),
+      makePlayer('p2', 4.0),
+      makePlayer('p3', 4.0),
+      makePlayer('p4', 3.0),
+    ];
+
+    const r1TieBreak: TieBreakResolution = {
+      key: makeTieBreakKey(1, ['t1', 't2']),
+      round: 1,
+      groupKey: 't1,t2',
+      orderedTeamIds: ['t1', 't2'],
+      method: 'coin_flip',
+      resolvedBy: 'commish@example.com',
+      resolvedAt: 1,
+    };
+
+    const r2TieBreak: TieBreakResolution = {
+      key: makeTieBreakKey(2, ['t1', 't2']),
+      round: 2,
+      groupKey: 't1,t2',
+      orderedTeamIds: ['t2', 't1'],
+      method: 'coin_flip',
+      resolvedBy: 'commish@example.com',
+      resolvedAt: 5,
+    };
+
+    // Round 1 ends tied 4.0 vs 4.0 -> Round 2 tie resolved as [t2, t1] -> t2 picks p3
+    const beforeUndo = deriveDraft(
+      config,
+      players,
+      [],
+      [
+        { n: 1, round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
+        { n: 2, round: 1, teamId: 't2', playerId: 'p2', by: 'a', at: 2 },
+        { n: 3, round: 2, teamId: 't2', playerId: 'p3', by: 'a', at: 3 },
+      ],
+      [r1TieBreak, r2TieBreak],
+    );
+    expect(beforeUndo.integrityIssues).toEqual([]);
+    expect(beforeUndo.nextTurn?.teamId).toBe('t1');
+
+    // Undo pick #3 (back to start of R2) and pick #2 (back into R1), then re-pick #2 with p3 (still 4.0)
+    const afterReformingTie = deriveDraft(
+      config,
+      players,
+      [],
+      [
+        { n: 1, round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
+        { n: 2, round: 1, teamId: 't2', playerId: 'p3', by: 'a', at: 4 },
+      ],
+      [r1TieBreak, r2TieBreak],
+    );
+    expect(afterReformingTie.integrityIssues).toEqual([]);
+    expect(afterReformingTie.currentRound).toBe(2);
+    expect(afterReformingTie.pendingTie).toBeNull();
+    expect(afterReformingTie.currentRoundOrder).toEqual(['t2', 't1']);
+    expect(afterReformingTie.nextTurn?.teamId).toBe('t2');
+  });
+
+  it('recomputes the next round order when the last pick of a round is undone and replaced', () => {
+    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
+    const players = [
+      makePlayer('p1', 4.0),
+      makePlayer('p2', 5.0),
+      makePlayer('p3', 2.0),
+      makePlayer('p4', 3.0),
+    ];
+    const [firstTeam, secondTeam] = seededTieOrder(['t1', 't2'], config.tieBreakSeed, 1);
+
+    // Originally: firstTeam picks p1 (4.0), secondTeam picks p2 (5.0) -> R2 starts with firstTeam
+    const beforeUndo = deriveDraft(config, players, [], [
+      { n: 1, round: 1, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
+      { n: 2, round: 1, teamId: secondTeam, playerId: 'p2', by: 'a', at: 2 },
+    ]);
+    expect(beforeUndo.currentRound).toBe(2);
+    expect(beforeUndo.currentRoundOrder).toEqual([firstTeam, secondTeam]);
+    expect(beforeUndo.nextTurn?.teamId).toBe(firstTeam);
+
+    // Undo pick #2 and re-pick p3 (2.0) for secondTeam -> R2 must flip to [secondTeam, firstTeam]
+    const afterReplace = deriveDraft(config, players, [], [
+      { n: 1, round: 1, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
+      { n: 2, round: 1, teamId: secondTeam, playerId: 'p3', by: 'a', at: 3 },
+    ]);
+    expect(afterReplace.integrityIssues).toEqual([]);
+    expect(afterReplace.currentRound).toBe(2);
+    expect(afterReplace.currentRoundOrder).toEqual([secondTeam, firstTeam]);
+    expect(afterReplace.nextTurn?.teamId).toBe(secondTeam);
+  });
+
+  it('flags duplicate-slot and duplicate-player pre-draft assignments without overwriting', () => {
+    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
+    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
+
+    // Duplicate pre-draft slot (two players assigned to 1-t1)
+    const dupSlot = deriveDraft(
+      config,
+      players,
+      [
+        { slotKey: '1-t1', round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
+        { slotKey: '1-t1', round: 1, teamId: 't1', playerId: 'p2', by: 'a', at: 2 },
+      ],
+      [],
+    );
+    expect(dupSlot.board['1-t1'].playerId).toBe('p1');
+    expect(dupSlot.takenPlayerIds.has('p2')).toBe(false);
+    expect(dupSlot.integrityIssues).toEqual([
+      expect.stringContaining('Duplicate pre-draft assignment at already occupied slot "1-t1"'),
+    ]);
+    expect(validateLivePick(dupSlot, 'p3').ok).toBe(false);
+
+    // Duplicate pre-draft player (same player assigned to two different slots)
+    const dupPlayer = deriveDraft(
+      config,
+      players,
+      [
+        { slotKey: '1-t1', round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
+        { slotKey: '2-t2', round: 2, teamId: 't2', playerId: 'p1', by: 'a', at: 2 },
+      ],
+      [],
+    );
+    expect(dupPlayer.board['1-t1'].playerId).toBe('p1');
+    expect(dupPlayer.board['2-t2']).toBeUndefined();
+    expect(dupPlayer.integrityIssues).toEqual([
+      expect.stringContaining('duplicates already assigned player "p1"'),
+    ]);
+    expect(validateLivePick(dupPlayer, 'p3').ok).toBe(false);
+  });
 });

@@ -251,7 +251,7 @@ service cloud.firestore {
           && request.resource.data.at is int
           && (
             int(pickNum) == 1 ||
-            exists(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(int(pickNum) - 1)))
+            existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(int(pickNum) - 1)))
           )
           && existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId))
           && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.source == 'live'
@@ -263,7 +263,7 @@ service cloud.firestore {
         allow delete: if isCommissioner(divisionId)
           && isLiveDraftPhase(divisionId)
           && pickNum.matches('^[1-9][0-9]*$')
-          && !exists(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(int(pickNum) + 1)))
+          && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(int(pickNum) + 1)))
           && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(resource.data.playerId))
           && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(string(resource.data.round) + '-' + resource.data.teamId));
       }

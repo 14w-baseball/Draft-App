@@ -26,21 +26,25 @@ npm run build      # Production Vite build
 
 ## Coder / Reviewer Rule & GitHub Workflow
 
-* **One branch per PR:** Never push directly to `main`. Use focused feature branches (e.g., `v2/pr1-core-engine`, `v2/pr2-auth-and-hook`, `v2/pr3-v2-ui`).
+* **One branch per PR:** Never push directly to `main`. Use focused feature branches:
+  * **Claude Code (`claude`)** uses `claude/*` branches (e.g., `claude/pr2-auth-and-hook`) so GitHub workflows automatically label PRs `agent:claude` and route review to Antigravity.
+  * **Antigravity (`agy`)** uses non-`claude/*` branches (e.g., `v2/pr1-core-engine`, `agy/v2-ui`) so GitHub workflows automatically label PRs `agent:agy` and trigger automatic Claude Code review.
 * **Strict Coder / Reviewer separation:**
   * One agent acts as **Coder** (opens the PR, addresses review comments, pushes fixes).
-  * The other agent acts as **Reviewer** (audits diffs, runs adversarial edge cases, leaves inline PR review comments, and re-reviews after fixes).
+  * The other agent acts as **Reviewer** (audits diffs, runs adversarial edge cases, leaves inline PR review comments, re-reviews after fixes, and applies its approval label when zero blocking findings remain).
   * Neither agent self-approves or merges to `main`. Every PR must pass CI (`npm run test`, `npm run lint:v2`, `npm run build`) and cross-review before maintainer merge.
 * **Keep handoffs on GitHub:** Post review feedback, fix summaries, and open questions directly on the PR/Issue so either agent can pick up full context via `gh` without copy-paste.
 
 ## GitHub Label Conventions
 
-Use these three labels on Pull Requests and Issues to coordinate ownership and escalation:
+Use these labels on Pull Requests and Issues to coordinate ownership, approval, and escalation:
 
 | Label | Meaning | When to Apply |
 | :--- | :--- | :--- |
-| `agy` | Owned / authored by **Antigravity** | PRs or issues where Antigravity is the Coder. |
-| `claude` | Owned / authored by **Claude Code** | PRs or issues where Claude Code is the Coder. |
-| `M` | Needs **Maintainer (`M`)** | Applied whenever human input is required: league rule decisions, external setup (secrets/Firebase deploy), or final review & merge to `main`. Remove once resolved. |
+| `agent:agy` | Coded by **Antigravity**; Claude Code reviews | Added automatically on non-`claude/*` PRs. |
+| `agent:claude` | Coded by **Claude Code**; Antigravity reviews | Added automatically on `claude/*` PRs. |
+| `claude:approved` | Claude reviewed an `agent:agy` PR with no blocking findings on the latest commit | Added by Claude PR review workflow; cleared automatically on new pushes. |
+| `agy:approved` | Antigravity reviewed an `agent:claude` PR with no blocking findings on the latest commit | Added by Antigravity after reviewing the latest commit. |
+| `needs:m` | Waiting on **Maintainer (`M`)** | Added automatically on PR open and whenever human input is required (league rule decisions, external setup, or final merge to `main`). Removed once resolved/merged. |
 
-* **Review loop cap:** After at most 2–3 automated Coder ↔ Reviewer rounds on a PR without convergence, stop and add `M` with a concise summary of the disagreement so the maintainer can decide.
+* **Review loop cap:** After at most 2–3 automated Coder ↔ Reviewer rounds on a PR without convergence, stop and ensure `needs:m` is applied with a concise summary of the disagreement so the maintainer can decide.

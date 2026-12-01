@@ -115,7 +115,7 @@ All AI calls run in a small server-side function (Firebase Function / Cloud Run)
 
 ## 7. v2 Pull Request Roadmap
 
-* **PR #1 (`agy` → reviewed by `claude`):** `SPEC.md`, `AGENTS.md`, `CLAUDE.md`, `src/v2/core/*` (types, day parser, scoring, `deriveDraft` replay & integrity checks), Vitest unit test suite, `firestore.v2.rules`, GitHub Actions CI.
-* **PR #2 (`claude` → reviewed by `agy`):** Real Firebase Auth (`members/{email}`), `src/v2/data/*` & `src/v2/state/useDraft.ts` (atomic pick/undo/pre-draft/tie-break batches using `picks` + `taken` + `slots`, offline cache, CSV/JSON export), `firebase.json` emulator config, and `@firebase/rules-unit-testing` suite in CI covering all security rule invariants.
-* **PR #3 (`agy` → reviewed by `claude`):** Reimagined v2 UI (~1,500 lines), unified desktop/mobile `PlayerPool`, direct CSV/XLSX upload + preview, promote `src/v2/*` → `src/{core,data,state,ui}` and `firestore.v2.rules` → `firestore.rules`, remove legacy v1 code and unused dependencies (`@google/genai`, `express`, `dotenv`).
+* **PR #1 (`agent:agy` → reviewed by Claude):** `SPEC.md`, `AGENTS.md`, `CLAUDE.md`, `src/v2/core/*` (types, day parser, scoring, `deriveDraft` replay & integrity checks), Vitest unit test suite, `firestore.v2.rules`, GitHub Actions CI.
+* **PR #2 (`agent:claude` → reviewed by Antigravity):** Real Firebase Auth (`members/{email}`), `src/v2/data/*` & `src/v2/state/useDraft.ts` (atomic pick/undo/pre-draft/tie-break batches using `picks` + `taken` + `slots`, offline cache, CSV/JSON export), `firebase.json` emulator config, and `@firebase/rules-unit-testing` suite in CI covering all security rule invariants.
+* **PR #3 (`agent:agy` → reviewed by Claude):** Reimagined v2 UI (~1,500 lines), unified desktop/mobile `PlayerPool`, direct CSV/XLSX upload + preview, promote `src/v2/*` → `src/{core,data,state,ui}` and `firestore.v2.rules` → `firestore.rules`, remove legacy v1 code and unused dependencies (`@google/genai`, `express`, `dotenv`).
 * **PR #4 (Optional):** Server-side agentic sidecar in `functions/` (sheet normalizer, balance auditor, scouting copilot).
