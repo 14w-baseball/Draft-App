@@ -1,7 +1,11 @@
 # On-demand Claude: mention @claude in an issue, PR comment, or review.
 # Only users with write access to this repo can trigger it (action default).
-# Auth: ANTHROPIC_API_KEY repo secret (Claude API key from console.anthropic.com).
-# Usage is billed to that API account; set a spend limit there.
+# Auth: workload identity federation (GitHub OIDC -> short-lived Claude API token).
+# No API key secret. IDs below are repository *variables* (not secrets):
+#   ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID,
+#   ANTHROPIC_FEDERATION_RULE_ID_PR    (subject repo:14w-baseball/Draft-App:pull_request)
+#   ANTHROPIC_FEDERATION_RULE_ID_MAIN  (subject repo:14w-baseball/Draft-App:ref:refs/heads/main)
+# Setup: https://platform.claude.com/docs/en/manage-claude/workload-identity-federation
 name: Claude (@claude mentions)
 
 on:
@@ -38,7 +42,10 @@ jobs:
       - name: Run Claude Code
         uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # PR review events may carry the pull_request OIDC subject; comments/issues run on main.
+          anthropic_federation_rule_id: ${{ startsWith(github.event_name, 'pull_request') && vars.ANTHROPIC_FEDERATION_RULE_ID_PR || vars.ANTHROPIC_FEDERATION_RULE_ID_MAIN }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           claude_args: |
             --max-turns 30
             --allowedTools "Bash(npm ci),Bash(npm run test),Bash(npm run lint:v2),Bash(npm run build)"

@@ -1,7 +1,11 @@
 # Automatic Claude review on every non-draft PR to main (review only: read-only
 # contents, so it can comment but never push).
-# Auth: ANTHROPIC_API_KEY repo secret (Claude API key from console.anthropic.com).
-# Usage is billed to that API account; set a spend limit there.
+# Auth: workload identity federation (GitHub OIDC -> short-lived Claude API token).
+# No API key secret. IDs below are repository *variables* (not secrets):
+#   ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID,
+#   ANTHROPIC_FEDERATION_RULE_ID_PR    (subject repo:14w-baseball/Draft-App:pull_request)
+#   ANTHROPIC_FEDERATION_RULE_ID_MAIN  (subject repo:14w-baseball/Draft-App:ref:refs/heads/main)
+# Setup: https://platform.claude.com/docs/en/manage-claude/workload-identity-federation
 name: Claude PR review
 
 on:
@@ -16,7 +20,8 @@ concurrency:
 
 jobs:
   review:
-    if: github.event.pull_request.draft == false
+    # Same-repo PRs only: never mint a Claude token for fork PRs.
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -32,7 +37,9 @@ jobs:
       - name: Claude review
         uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID_PR }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
