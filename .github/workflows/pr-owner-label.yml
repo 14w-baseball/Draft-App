@@ -1,8 +1,8 @@
 # Cross-review rule: every PR has exactly one coder and the OTHER agent reviews.
-#   branch claude/*  -> coder `claude`, reviewer Antigravity
-#   any other branch -> coder `agy`,    reviewer Claude (automatic, claude-review.yml)
-# Adds the coder label (unless one is already set) plus `M`, so the maintainer
-# sees every PR until it is reviewed and merged.
+#   branch claude/*  -> `agent:claude`, reviewer Antigravity (sets `agy:approved`)
+#   any other branch -> `agent:agy`,    reviewer Claude (automatic; sets `claude:approved`)
+# Adds the agent label (unless one is already set) plus `needs:m`, so the
+# maintainer sees every PR until it is reviewed and merged.
 name: PR owner label
 
 on:
@@ -16,19 +16,19 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - name: Add coder + maintainer labels
+      - name: Add agent + maintainer labels
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HAS_OWNER: ${{ contains(github.event.pull_request.labels.*.name, 'agy') || contains(github.event.pull_request.labels.*.name, 'claude') }}
+          HAS_OWNER: ${{ contains(github.event.pull_request.labels.*.name, 'agent:agy') || contains(github.event.pull_request.labels.*.name, 'agent:claude') }}
         run: |
-          labels=(-f 'labels[]=M')
+          labels=(-f 'labels[]=needs:m')
           if [ "$HAS_OWNER" != "true" ]; then
             case "$HEAD_REF" in
-              claude/*) labels+=(-f 'labels[]=claude') ;;
-              *)        labels+=(-f 'labels[]=agy') ;;
+              claude/*) labels+=(-f 'labels[]=agent:claude') ;;
+              *)        labels+=(-f 'labels[]=agent:agy') ;;
             esac
           fi
           gh api -X POST "repos/$REPO/issues/$PR/labels" "${labels[@]}" --jq '[.[].name] | join(", ")'

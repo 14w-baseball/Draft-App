@@ -4,14 +4,14 @@
 
 ## Cross-review
 
-Every PR has one coder; the **other** agent reviews it. The maintainer (`M`) merges.
+Every PR has one coding agent; the **other** agent reviews it. The maintainer merges.
 
-- **Coder:** <!-- agy | claude -->
-- **Reviewer:** <!-- claude (automatic on agy PRs) | agy (ask Antigravity to review this PR) -->
-- [ ] Coder label set (`agy` or `claude`; added automatically from the branch name)
-- [ ] Reviewer has left a review, and every finding is fixed or answered
-- [ ] CI green
-- [ ] `M` approved the merge
+- **Agent:** <!-- agent:agy | agent:claude (added automatically from the branch name) -->
+- **Reviewer:** <!-- Claude, automatic on agent:agy PRs | Antigravity: ask it to review this PR -->
+- [ ] Reviewer approval label on the latest commit (`claude:approved` or `agy:approved`)
+- [ ] Every review finding is fixed or answered
+- [ ] CI green (`verify`)
+- [ ] Maintainer merged (removes `needs:m`)
 
 ## Verification
 
