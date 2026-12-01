@@ -28,12 +28,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write        # may push to PR/feature branches; protect `main` so it can never push there
+      contents: write        # may push to same-repo PR/feature branches; protect `main` so it can never push there
       pull-requests: write
       issues: write
       id-token: write
       actions: read          # lets Claude read CI results on PRs
     steps:
+      # Refuse fork PRs: the job has id-token/contents write, and Claude may run
+      # npm scripts from the checked-out PR head. Same-repo PRs and issues proceed.
+      - name: Refuse fork pull requests
+        if: github.event.issue.pull_request || github.event.pull_request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          head_repo=$(gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}" --jq '.head.repo.full_name // ""')
+          if [ "$head_repo" != "${{ github.repository }}" ]; then
+            echo "::error::PR #${PR_NUMBER} comes from '${head_repo:-a deleted fork}', not this repo. Refusing to run Claude on fork code."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
