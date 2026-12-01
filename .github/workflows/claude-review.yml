@@ -1,8 +1,7 @@
 # Automatic Claude review on every non-draft PR to main (review only: read-only
 # contents, so it can comment but never push).
-# Auth: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`). To use an API key
-# instead, replace the claude_code_oauth_token line with:
-#   anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+# Auth: ANTHROPIC_API_KEY repo secret (Claude API key from console.anthropic.com).
+# Usage is billed to that API account; set a spend limit there.
 name: Claude PR review
 
 on:
@@ -33,7 +32,7 @@ jobs:
       - name: Claude review
         uses: anthropics/claude-code-action@v1
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}

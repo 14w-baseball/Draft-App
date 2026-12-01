@@ -1,8 +1,7 @@
 # On-demand Claude: mention @claude in an issue, PR comment, or review.
 # Only users with write access to this repo can trigger it (action default).
-# Auth: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`). To use an API key
-# instead, replace the claude_code_oauth_token line with:
-#   anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+# Auth: ANTHROPIC_API_KEY repo secret (Claude API key from console.anthropic.com).
+# Usage is billed to that API account; set a spend limit there.
 name: Claude (@claude mentions)
 
 on:
@@ -39,7 +38,7 @@ jobs:
       - name: Run Claude Code
         uses: anthropics/claude-code-action@v1
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_args: |
             --max-turns 30
             --allowedTools "Bash(npm ci),Bash(npm run test),Bash(npm run lint:v2),Bash(npm run build)"
