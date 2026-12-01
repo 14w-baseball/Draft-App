@@ -113,9 +113,12 @@ All AI calls run in a small server-side function (Firebase Function / Cloud Run)
 
 ---
 
-## 7. v2 Pull Request Roadmap
+## 7. v2 Build Roadmap
 
-* **PR #1 (`agent:agy` → reviewed by Claude):** `SPEC.md`, `AGENTS.md`, `CLAUDE.md`, `src/v2/core/*` (types, day parser, scoring, `deriveDraft` replay & integrity checks), Vitest unit test suite, `firestore.v2.rules`, GitHub Actions CI.
-* **PR #2 (`agent:claude` → reviewed by Antigravity):** Real Firebase Auth (`members/{email}`), `src/v2/data/*` & `src/v2/state/useDraft.ts` (atomic pick/undo/pre-draft/tie-break batches using `picks` + `taken` + `slots`, offline cache, CSV/JSON export), `firebase.json` emulator config, and `@firebase/rules-unit-testing` suite in CI covering all security rule invariants.
-* **PR #3 (`agent:agy` → reviewed by Claude):** Reimagined v2 UI (~1,500 lines), unified desktop/mobile `PlayerPool`, direct CSV/XLSX upload + preview, promote `src/v2/*` → `src/{core,data,state,ui}` and `firestore.v2.rules` → `firestore.rules`, remove legacy v1 code and unused dependencies (`@google/genai`, `express`, `dotenv`).
-* **PR #4 (Optional):** Server-side agentic sidecar in `functions/` (sheet normalizer, balance auditor, scouting copilot).
+The step-by-step build order, owners (Coder → Reviewer), dependencies and acceptance criteria live in [docs/BUILD_PLAN.md](BUILD_PLAN.md). Steps are named S1–S9, not by GitHub PR number. In summary:
+
+* **S0 (done):** core engine, tests, `firestore.v2.rules`, CI (#1); Claude Action (#2); cross-review workflow and labels (#3).
+* **S2–S3 (`agent:claude`):** Firebase wiring, auth, `src/v2/data/*`, rules-unit-test suite in CI, then `useAuth` / `useDraft` and export.
+* **S4–S5 (`agent:agy`):** draft-night UI, then setup and import UI.
+* **S6–S8:** cutover (promote `src/v2`, swap rules, remove v1), deploy and runbook, dress rehearsal.
+* **S9 (optional):** server-side agentic sidecar (§6).
