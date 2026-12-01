@@ -5,6 +5,7 @@ import {
   makeTieBreakKey,
   seededTieOrder,
   validateLivePick,
+  validateStartDraft,
 } from '../deriveDraft';
 import {
   DivisionConfig,
@@ -671,5 +672,38 @@ describe('deriveDraft', () => {
       expect.stringContaining('duplicates already assigned player "p1"'),
     ]);
     expect(validateLivePick(dupPlayer, 'p3').ok).toBe(false);
+  });
+
+  it('validateStartDraft blocks review -> drafting when setup edits strand a pre-draft assignment', () => {
+    const baseConfig = makeConfig({
+      phase: 'review',
+      rounds: 2,
+      teams: [makeTeam('t1'), makeTeam('t2')],
+    });
+    const players = [makePlayer('p1', 5), makePlayer('p2', 4)];
+
+    // Valid review state passes
+    const validPreDraft: PreDraftPick[] = [
+      { slotKey: '2-t1', round: 2, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
+    ];
+    const validState = deriveDraft(baseConfig, players, validPreDraft, []);
+    expect(validateStartDraft(baseConfig, validState)).toEqual({ ok: true });
+
+    // Lowering rounds below an existing pre-draft round blocks starting the draft
+    const loweredRoundsConfig = { ...baseConfig, rounds: 1 };
+    const loweredState = deriveDraft(loweredRoundsConfig, players, validPreDraft, []);
+    expect(validateStartDraft(loweredRoundsConfig, loweredState).ok).toBe(false);
+
+    // Removing a team with an existing pre-draft blocks starting the draft
+    const removedTeamConfig = { ...baseConfig, teams: [makeTeam('t2')] };
+    const removedTeamState = deriveDraft(removedTeamConfig, players, validPreDraft, []);
+    expect(validateStartDraft(removedTeamConfig, removedTeamState).ok).toBe(false);
+
+    // Missing player referenced by a pre-draft blocks starting the draft
+    const missingPlayerState = deriveDraft(baseConfig, [makePlayer('p2', 4)], validPreDraft, []);
+    expect(validateStartDraft(baseConfig, missingPlayerState).ok).toBe(false);
+
+    // Wrong phase (setup / drafting) blocks starting the draft
+    expect(validateStartDraft({ ...baseConfig, phase: 'setup' }, validState).ok).toBe(false);
   });
 });

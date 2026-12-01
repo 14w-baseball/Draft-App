@@ -552,3 +552,30 @@ export function validateLivePick(
   }
   return { ok: true };
 }
+
+/**
+ * Pure pre-flight guard before transitioning a division from `review` to `drafting`.
+ * Prevents locking the draft when setup edits (e.g., lowering `rounds`, removing a team,
+ * or orphaned pre-draft slots) left any integrity issues.
+ */
+export function validateStartDraft(
+  config: DivisionConfig,
+  derived: DerivedDraftState,
+): PickValidationResult {
+  if (config.phase !== 'review') {
+    return { ok: false, reason: `Cannot start draft from phase "${config.phase}"; expected "review".` };
+  }
+  if (config.teams.length === 0) {
+    return { ok: false, reason: 'Cannot start draft without at least one team.' };
+  }
+  if (!Number.isInteger(config.rounds) || config.rounds <= 0) {
+    return { ok: false, reason: 'Cannot start draft without at least one round.' };
+  }
+  if (derived.integrityIssues.length > 0) {
+    return {
+      ok: false,
+      reason: `Cannot start draft with integrity issues (${derived.integrityIssues[0]}). Resolve pre-draft assignments first.`,
+    };
+  }
+  return { ok: true };
+}

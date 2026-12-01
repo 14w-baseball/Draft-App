@@ -176,9 +176,13 @@ service cloud.firestore {
       //   order-neutral metadata fields (name/notes/specialNeeds/availability/projections) may be updated.
       match /players/{playerId} {
         allow read: if canReadDivision(divisionId);
-        allow create, delete: if isCommissioner(divisionId)
+        allow create: if isCommissioner(divisionId)
           && isEditablePreDraftPhase(divisionId)
           && !hasLivePicks(divisionId);
+        allow delete: if isCommissioner(divisionId)
+          && isEditablePreDraftPhase(divisionId)
+          && !hasLivePicks(divisionId)
+          && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(playerId));
         allow update: if isCommissioner(divisionId)
           && isEditablePreDraftPhase(divisionId)
           && (
@@ -197,7 +201,7 @@ service cloud.firestore {
 
       // Pre-draft assignments (e.g., coach's children -> editable during setup/review before live picks exist)
       // - Create/delete only (moving a player is an atomic delete + create in two sequential batches)
-      // - Atomically paired with both `taken/{playerId}` and `slots/{slotKey}` locks
+      // - Atomically paired with both `taken/{playerId}` and `slots/{slotKey}` locks, and player must exist
       match /preDraft/{slotKey} {
         allow read: if canReadDivision(divisionId);
         allow update: if false;
@@ -215,6 +219,7 @@ service cloud.firestore {
           && slotKey == string(request.resource.data.round) + '-' + request.resource.data.teamId
           && request.resource.data.by == userEmail()
           && request.resource.data.at is int
+          && existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/players/$(request.resource.data.playerId))
           && existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId))
           && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.source == 'pre_draft'
           && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.slotKey == slotKey
