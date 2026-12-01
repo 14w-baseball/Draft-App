@@ -1,5 +1,5 @@
-# Automatic Claude review on every non-draft PR to main (review only: read-only
-# contents, so it can comment but never push).
+# Automatic Claude review of Antigravity-coded PRs to main (review only: read-only
+# contents, so it can comment but never push). Claude never reviews its own PRs.
 # Auth: workload identity federation (GitHub OIDC -> short-lived Claude API token).
 # No API key secret. IDs below are repository *variables* (not secrets):
 #   ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID,
@@ -20,8 +20,14 @@ concurrency:
 
 jobs:
   review:
+    # Cross-review rule: Claude reviews only PRs it did NOT write (agy-coded PRs).
+    # Claude-coded PRs (branch claude/* or label `claude`) are reviewed by Antigravity.
     # Same-repo PRs only: never mint a Claude token for fork PRs.
-    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.event.pull_request.head.ref, 'claude/') &&
+      !contains(github.event.pull_request.labels.*.name, 'claude')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

@@ -1,0 +1,34 @@
+# Cross-review rule: every PR has exactly one coder and the OTHER agent reviews.
+#   branch claude/*  -> coder `claude`, reviewer Antigravity
+#   any other branch -> coder `agy`,    reviewer Claude (automatic, claude-review.yml)
+# Adds the coder label (unless one is already set) plus `M`, so the maintainer
+# sees every PR until it is reviewed and merged.
+name: PR owner label
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+jobs:
+  label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Add coder + maintainer labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HAS_OWNER: ${{ contains(github.event.pull_request.labels.*.name, 'agy') || contains(github.event.pull_request.labels.*.name, 'claude') }}
+        run: |
+          labels=(-f 'labels[]=M')
+          if [ "$HAS_OWNER" != "true" ]; then
+            case "$HEAD_REF" in
+              claude/*) labels+=(-f 'labels[]=claude') ;;
+              *)        labels+=(-f 'labels[]=agy') ;;
+            esac
+          fi
+          gh api -X POST "repos/$REPO/issues/$PR/labels" "${labels[@]}" --jq '[.[].name] | join(", ")'
