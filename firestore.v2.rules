@@ -78,6 +78,12 @@ service cloud.firestore {
       return divisionDoc(divisionId).phase == 'drafting';
     }
 
+    // True once at least one live pick has been recorded.
+    // Prevents post-emergency-stop edits from altering order-affecting state while live picks exist.
+    function hasLivePicks(divisionId) {
+      return exists(/databases/$(database)/documents/divisions/$(divisionId)/picks/1);
+    }
+
     function validPreDraftPhaseTransition(oldPhase, newPhase) {
       return (oldPhase == 'setup' && newPhase in ['setup', 'review']) ||
         (oldPhase == 'review' && newPhase in ['setup', 'review', 'drafting']);
@@ -96,16 +102,28 @@ service cloud.firestore {
         && request.resource.data.phase in ['setup', 'review'];
       allow delete: if isSuperAdmin();
 
-      // Restrict mid-draft mutations:
-      // - During setup/review: commissioners may update config and follow setup <-> review -> drafting.
-      // - During drafting: commissioners may ONLY toggle `coachesCanView`; leaving `drafting`
+      // Restrict mid-draft and post-emergency-stop mutations:
+      // - Setup/review with NO live picks: commissioners may update config with valid phase transitions.
+      // - Review AFTER an emergency stop (live picks exist): order-affecting fields (teams, rounds,
+      //   tieBreakSeed, tieBreakMode) stay frozen; only `coachesCanView` or resuming `review -> drafting` is allowed.
+      // - Drafting: commissioners may ONLY toggle `coachesCanView`; leaving `drafting`
       //   (emergency stop back to `review`) is Super Admin only.
       allow update: if isCommissioner(divisionId)
         && request.resource.data.phase in ['setup', 'review', 'drafting']
         && (
           (
-            resource.data.phase in ['setup', 'review'] &&
-            validPreDraftPhaseTransition(resource.data.phase, request.resource.data.phase)
+            resource.data.phase in ['setup', 'review'] && (
+              (
+                !hasLivePicks(divisionId) &&
+                validPreDraftPhaseTransition(resource.data.phase, request.resource.data.phase)
+              ) ||
+              (
+                hasLivePicks(divisionId) &&
+                resource.data.phase == 'review' &&
+                request.resource.data.phase in ['review', 'drafting'] &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase', 'coachesCanView'])
+              )
+            )
           ) ||
           (
             resource.data.phase == 'drafting' && (
@@ -154,13 +172,31 @@ service cloud.firestore {
       }
 
       // Players (contain minors' PII and specialNeeds -> strictly authenticated reads, frozen during live draft)
+      // - Once live picks exist (e.g., during an emergency stop), players cannot be added/deleted and only
+      //   order-neutral metadata fields (name/notes/specialNeeds/availability/projections) may be updated.
       match /players/{playerId} {
         allow read: if canReadDivision(divisionId);
-        allow create, update, delete: if isCommissioner(divisionId) && isEditablePreDraftPhase(divisionId);
+        allow create, delete: if isCommissioner(divisionId)
+          && isEditablePreDraftPhase(divisionId)
+          && !hasLivePicks(divisionId);
+        allow update: if isCommissioner(divisionId)
+          && isEditablePreDraftPhase(divisionId)
+          && (
+            !hasLivePicks(divisionId) ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name',
+              'notes',
+              'specialNeeds',
+              'unavailableDays',
+              'availabilityRaw',
+              'potentialFieldPosition',
+              'potentialDraftPick'
+            ])
+          );
       }
 
-      // Pre-draft assignments (e.g., coach's children -> editable during setup/review, frozen when drafting starts)
-      // - Create/delete only (moving a player is an atomic delete + create in one batch)
+      // Pre-draft assignments (e.g., coach's children -> editable during setup/review before live picks exist)
+      // - Create/delete only (moving a player is an atomic delete + create in two sequential batches)
       // - Atomically paired with both `taken/{playerId}` and `slots/{slotKey}` locks
       match /preDraft/{slotKey} {
         allow read: if canReadDivision(divisionId);
@@ -168,6 +204,7 @@ service cloud.firestore {
 
         allow create: if isCommissioner(divisionId)
           && isEditablePreDraftPhase(divisionId)
+          && !hasLivePicks(divisionId)
           && request.resource.data.keys().hasOnly(['slotKey', 'round', 'teamId', 'playerId', 'by', 'at'])
           && request.resource.data.round is int
           && request.resource.data.round >= 1
@@ -186,6 +223,7 @@ service cloud.firestore {
 
         allow delete: if isCommissioner(divisionId)
           && isEditablePreDraftPhase(divisionId)
+          && !hasLivePicks(divisionId)
           && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(resource.data.playerId))
           && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(slotKey));
       }
@@ -241,6 +279,7 @@ service cloud.firestore {
           && (
             (
               isEditablePreDraftPhase(divisionId) &&
+              !hasLivePicks(divisionId) &&
               request.resource.data.source == 'pre_draft' &&
               request.resource.data.slotKey is string &&
               existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(request.resource.data.slotKey)) &&
@@ -258,6 +297,7 @@ service cloud.firestore {
         allow delete: if isCommissioner(divisionId) && (
           (
             isEditablePreDraftPhase(divisionId) &&
+            !hasLivePicks(divisionId) &&
             resource.data.source == 'pre_draft' &&
             resource.data.slotKey is string &&
             !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(resource.data.slotKey))
@@ -287,6 +327,7 @@ service cloud.firestore {
           && (
             (
               isEditablePreDraftPhase(divisionId) &&
+              !hasLivePicks(divisionId) &&
               request.resource.data.source == 'pre_draft' &&
               existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(slotKey)) &&
               getAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(slotKey)).data.slotKey == slotKey
@@ -304,6 +345,7 @@ service cloud.firestore {
         allow delete: if isCommissioner(divisionId) && (
           (
             isEditablePreDraftPhase(divisionId) &&
+            !hasLivePicks(divisionId) &&
             resource.data.source == 'pre_draft' &&
             !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(slotKey))
           ) ||
@@ -317,12 +359,18 @@ service cloud.firestore {
       }
 
       // Persisted live tie-break resolutions (synced across all screens)
+      // - Allowed ONLY when `tieBreakMode == 'live_flip'`
+      // - `orderedTeamIds` must be an exact duplicate-free permutation of `groupKey.split(',')`
+      // - Blocks retroactive tie-breaks for already-picked rounds/groups by checking first, second,
+      //   and last tied team slots (keeps total rule reads <= 6 even for 12-team Round 1 ties)
+      // - Cannot be deleted while live picks exist
       match /tieBreaks/{tieKey} {
         allow read: if canReadDivision(divisionId);
         allow update: if false;
 
         allow create: if isCommissioner(divisionId)
           && isLiveDraftPhase(divisionId)
+          && divisionDoc(divisionId).tieBreakMode == 'live_flip'
           && request.resource.data.keys().hasOnly(['key', 'round', 'groupKey', 'orderedTeamIds', 'method', 'resolvedBy', 'resolvedAt'])
           && request.resource.data.key == tieKey
           && request.resource.data.round is int
@@ -332,11 +380,19 @@ service cloud.firestore {
           && tieKey == string(request.resource.data.round) + '_' + request.resource.data.groupKey
           && request.resource.data.orderedTeamIds is list
           && request.resource.data.orderedTeamIds.size() >= 2
+          && request.resource.data.orderedTeamIds.size() == request.resource.data.groupKey.split(',').size()
+          && request.resource.data.orderedTeamIds.toSet().size() == request.resource.data.orderedTeamIds.size()
+          && request.resource.data.orderedTeamIds.toSet() == request.resource.data.groupKey.split(',').toSet()
+          && !exists(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(string(request.resource.data.round) + '-' + request.resource.data.orderedTeamIds[0]))
+          && !exists(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(string(request.resource.data.round) + '-' + request.resource.data.orderedTeamIds[1]))
+          && !exists(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(string(request.resource.data.round) + '-' + request.resource.data.orderedTeamIds[request.resource.data.orderedTeamIds.size() - 1]))
           && request.resource.data.method in ['coin_flip', 'manual']
           && request.resource.data.resolvedBy == userEmail()
           && request.resource.data.resolvedAt is int;
 
-        allow delete: if isCommissioner(divisionId) && isEditablePreDraftPhase(divisionId);
+        allow delete: if isCommissioner(divisionId)
+          && isEditablePreDraftPhase(divisionId)
+          && !hasLivePicks(divisionId);
       }
     }
   }

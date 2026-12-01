@@ -437,4 +437,104 @@ describe('deriveDraft', () => {
     const reviewState = deriveDraft({ ...config, phase: 'review' }, players, [], []);
     expect(validateLivePick(reviewState, 'p2').ok).toBe(false);
   });
+
+  it('flags out-of-turn team picks and wrong-round picks, blocking further picks until undone', () => {
+    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
+    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
+    const [firstTeam, secondTeam] = seededTieOrder(['t1', 't2'], config.tieBreakSeed, 1);
+
+    // Case 1: second team in round order picks first (stale admin screen)
+    const wrongTeamState = deriveDraft(config, players, [], [
+      { n: 1, round: 1, teamId: secondTeam, playerId: 'p1', by: 'a', at: 1 },
+    ]);
+    expect(wrongTeamState.integrityIssues).toEqual([
+      expect.stringContaining(`engine expected round 1 team "${firstTeam}"`),
+    ]);
+    expect(validateLivePick(wrongTeamState, 'p2').ok).toBe(false);
+
+    // Undoing the out-of-turn pick clears the issue and reopens the valid turn
+    const afterUndo = deriveDraft(config, players, [], []);
+    expect(afterUndo.integrityIssues).toEqual([]);
+    expect(validateLivePick(afterUndo, 'p1')).toEqual({ ok: true });
+
+    // Case 2: right team picks, but with the wrong round number
+    const wrongRoundState = deriveDraft(config, players, [], [
+      { n: 1, round: 2, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
+    ]);
+    expect(wrongRoundState.integrityIssues).toEqual([
+      expect.stringContaining(`round 2 team "${firstTeam}", but engine expected round 1 team "${firstTeam}"`),
+    ]);
+    expect(validateLivePick(wrongRoundState, 'p2').ok).toBe(false);
+  });
+
+  it('flags live pick sequence gaps (e.g., picks [1, 3]) and blocks further picks', () => {
+    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
+    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
+    const [firstTeam, secondTeam] = seededTieOrder(['t1', 't2'], config.tieBreakSeed, 1);
+
+    const gappedState = deriveDraft(config, players, [], [
+      { n: 1, round: 1, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
+      { n: 3, round: 1, teamId: secondTeam, playerId: 'p2', by: 'a', at: 2 },
+    ]);
+    expect(gappedState.integrityIssues).toEqual([
+      expect.stringContaining('Live pick sequence mismatch: expected pick #2 but found #3'),
+    ]);
+    expect(validateLivePick(gappedState, 'p3').ok).toBe(false);
+  });
+
+  it('flags a live pick recorded while a live_flip tie is still unresolved', () => {
+    const config = makeConfig({
+      rounds: 2,
+      tieBreakMode: 'live_flip',
+      teams: [makeTeam('t1'), makeTeam('t2')],
+    });
+    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
+
+    // No tieBreaks doc exists for the Round 1 tie between t1 and t2
+    const state = deriveDraft(config, players, [], [
+      { n: 1, round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
+    ]);
+    expect(state.integrityIssues).toEqual([
+      expect.stringContaining('unresolved tie'),
+    ]);
+    expect(validateLivePick(state, 'p2').ok).toBe(false);
+  });
+
+  it('ignores stored TieBreakResolution docs when tieBreakMode is seeded', () => {
+    const config = makeConfig({
+      rounds: 2,
+      tieBreakMode: 'seeded',
+      teams: [makeTeam('t1'), makeTeam('t2'), makeTeam('t3')],
+    });
+    const players = [
+      makePlayer('p1', 5),
+      makePlayer('p2', 4),
+      makePlayer('p3', 3),
+      makePlayer('p4', 2),
+    ];
+
+    const expectedSeeded = seededTieOrder(['t1', 't2', 't3'], config.tieBreakSeed, 1);
+    const reversedOrder = [...expectedSeeded].reverse();
+
+    // Rogue/stale tie-break doc in reversed order must NOT disrupt seeded mode
+    const rogueTieBreak: TieBreakResolution = {
+      key: makeTieBreakKey(1, ['t1', 't2', 't3']),
+      round: 1,
+      groupKey: 't1,t2,t3',
+      orderedTeamIds: reversedOrder,
+      method: 'manual',
+      resolvedBy: 'commish@example.com',
+      resolvedAt: 99,
+    };
+
+    const picks: LivePick[] = [
+      { n: 1, round: 1, teamId: expectedSeeded[0], playerId: 'p1', by: 'a', at: 1 },
+      { n: 2, round: 1, teamId: expectedSeeded[1], playerId: 'p2', by: 'a', at: 2 },
+    ];
+
+    const state = deriveDraft(config, players, [], picks, [rogueTieBreak]);
+    expect(state.integrityIssues).toEqual([]);
+    expect(state.nextTurn?.teamId).toBe(expectedSeeded[2]);
+    expect(validateLivePick(state, 'p3')).toEqual({ ok: true });
+  });
 });

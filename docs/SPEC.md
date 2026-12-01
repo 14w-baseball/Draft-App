@@ -56,14 +56,14 @@ divisions/{divisionId}/tieBreaks/{key}      TieBreakResolution ({ key, round, gr
 * **Triple atomic lock on live picks (no double-picks, duplicate players, or overwritten slots):** Writing live pick `n` atomically creates `picks/{n}`, `taken/{playerId}`, and `slots/{round}-{teamId}` in one batch/transaction. All three are create-only (`allow update: if false`), and cross-checked with `existsAfter`/`getAfter`.
 * **Atomic locks on pre-draft assignments:** Creating `preDraft/{slotKey}` during `setup`/`review` atomically creates `taken/{playerId}` and `slots/{slotKey}`. `preDraft` forbids `update`; moving a pre-draft player runs `removePreDraft` (deleting all 3 docs) followed by `assignPreDraft` (creating the new 3 docs) so old locks can never be orphaned.
 * **Persistent, multi-admin Undo:** Deleting only the newest live pick `picks/{maxN}` + its matching `taken/{playerId}` + `slots/{slotKey}` cleanly rolls back across every open browser and survives refreshes. Pre-draft coach's kids live in `preDraft/` and can never be accidentally undone during a live draft.
-* **Frozen mid-draft config:** Once `phase == 'drafting'`, `players/` and `preDraft/` are frozen, and commissioners may only toggle `coachesCanView` on `divisions/{id}`. Leaving `drafting` (emergency stop back to `review`) is restricted to `super_admin`.
+* **Frozen mid-draft & post-emergency-stop config:** Once `phase == 'drafting'`, `players/` and `preDraft/` are frozen, and commissioners may only toggle `coachesCanView` on `divisions/{id}`. Leaving `drafting` (emergency stop back to `review`) is restricted to `super_admin`. While live picks exist (`exists(picks/1)`), order-affecting fields (`teams`, `rounds`, `tieBreakSeed`, `tieBreakMode`), `preDraft/`, `tieBreaks/`, and player scores/additions/deletions remain frozen even during `review`; only order-neutral player metadata (e.g., fixing a typo in `name`, `notes`, `specialNeeds`, or availability) and resuming `review → drafting` are permitted.
 
 ---
 
 ## 4. Draft Rules & Derived State (`deriveDraft`)
 
 1. **Phases:** Stored phases are `setup` → `review` → `drafting`. Derived phase adds `complete` whenever `config.phase === 'drafting'` and `isComplete === true`.
-   * Valid transitions: `setup ↔ review → drafting`. Emergency `drafting → review` is `super_admin` only.
+   * Valid transitions: `setup ↔ review → drafting`. Emergency `drafting → review` is `super_admin` only (and cannot return to `setup` while live picks exist).
    * Coach visibility during `review` is a boolean `coachesCanView` on `DivisionConfig`.
 2. **Projected Rounds:** Players are ranked descending by `overall` (tie-broken by name). Projected round is `Math.floor(rankIndex / teams.length) + 1` (dividing by **team count**, not `rounds`).
 3. **Cumulative Team Score Entering Round `r`:**
@@ -79,8 +79,8 @@ divisions/{divisionId}/tieBreaks/{key}      TieBreakResolution ({ key, round, gr
 6. **Tie-Breaking (Zero Skipped Teams):**
    * Tied teams within Round `r`'s participating teams are grouped by exact rounded score.
    * Every tied group is **expanded into individual team IDs** in order so every tied team makes a pick in Round `r`.
-   * **Mode `'seeded'` (default):** Deterministic hash of `${tieBreakSeed}:${round}:${teamId}` settles ties immediately without blocking popups.
-   * **Mode `'live_flip'` (optional):** If a tied group has no matching `TieBreakResolution` yet, `deriveDraft` returns `pendingTie` and `nextTurn: null` so **all connected admin screens** display the tie-break prompt. Once resolved and persisted to `tieBreaks/{key}`, all screens advance in sync.
+   * **Mode `'seeded'` (default):** Deterministic hash of `${tieBreakSeed}:${round}:${teamId}` settles ties immediately without blocking popups. Stored `tieBreaks` documents are **ignored** in `seeded` mode and rejected by Firestore rules.
+   * **Mode `'live_flip'` (optional):** If a tied group has no matching `TieBreakResolution` yet, `deriveDraft` returns `pendingTie` and `nextTurn: null` so **all connected admin screens** display the tie-break prompt. Once resolved and persisted to `tieBreaks/{key}` (enforced in rules to be an exact permutation of `groupKey` before picks in that group are made), all screens advance in sync.
    * **Undo & tie-break reuse:** If an undo returns the draft to a previously resolved tie in the same round with the same tied group, the existing `tieBreaks/{key}` resolution is intentionally reused (keeping the original flip result).
 7. **Practice-Day Conflict Detection:**
    * Both `team.practiceDays` and `player.unavailableDays` are normalized to `DayOfWeek[]` (`'MON' | 'TUE' | 'WED' | 'THU' | 'FRI' | 'SAT' | 'SUN'`).

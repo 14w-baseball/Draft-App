@@ -153,16 +153,16 @@ function resolveRoundOrder(
       continue;
     }
 
-    const groupKey = makeTieBreakGroupKey(group.teamIds);
-    const tieKey = makeTieBreakKey(round, group.teamIds);
-    const explicit = tieBreakByKey.get(tieKey);
-
-    if (isValidTieResolution(explicit, group.teamIds)) {
-      order.push(...explicit.orderedTeamIds);
-      continue;
-    }
-
     if (config.tieBreakMode === 'live_flip') {
+      const groupKey = makeTieBreakGroupKey(group.teamIds);
+      const tieKey = makeTieBreakKey(round, group.teamIds);
+      const explicit = tieBreakByKey.get(tieKey);
+
+      if (isValidTieResolution(explicit, group.teamIds)) {
+        order.push(...explicit.orderedTeamIds);
+        continue;
+      }
+
       return {
         order,
         pendingTie: {
@@ -175,7 +175,7 @@ function resolveRoundOrder(
       };
     }
 
-    // Default: deterministic seeded order (every tied team gets its own turn)
+    // Default (`seeded`): deterministic seeded order (ignores stored tieBreaks)
     order.push(...seededTieOrder(group.teamIds, config.tieBreakSeed, round));
   }
 
