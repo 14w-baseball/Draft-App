@@ -1,0 +1,184 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global deny-by-default safety net (no public reads anywhere)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- AUTH & ROLE HELPERS ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function appConfig() {
+      return get(/databases/$(database)/documents/config/app).data;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        request.auth.token.superAdmin == true ||
+        (
+          exists(/databases/$(database)/documents/config/app) &&
+          appConfig().superAdminEmails is list &&
+          userEmail() in appConfig().superAdminEmails
+        )
+      );
+    }
+
+    function divisionDoc(divisionId) {
+      return get(/databases/$(database)/documents/divisions/$(divisionId)).data;
+    }
+
+    function memberPath(divisionId) {
+      return /databases/$(database)/documents/divisions/$(divisionId)/members/$(userEmail());
+    }
+
+    function isMember(divisionId) {
+      return isSignedIn() && exists(memberPath(divisionId));
+    }
+
+    function memberRole(divisionId) {
+      return get(memberPath(divisionId)).data.role;
+    }
+
+    function isCommissioner(divisionId) {
+      return isSuperAdmin() || (isMember(divisionId) && memberRole(divisionId) == 'commissioner');
+    }
+
+    function isCoach(divisionId) {
+      return isMember(divisionId) && memberRole(divisionId) == 'coach';
+    }
+
+    function canCoachRead(divisionId) {
+      let div = divisionDoc(divisionId);
+      return isCoach(divisionId) && (
+        div.phase == 'drafting' ||
+        div.phase == 'complete' ||
+        (div.phase == 'review' && div.coachesCanView == true)
+      );
+    }
+
+    function canReadDivision(divisionId) {
+      return isCommissioner(divisionId) || canCoachRead(divisionId);
+    }
+
+    function isEditablePreDraftPhase(divisionId) {
+      let phase = divisionDoc(divisionId).phase;
+      return phase == 'setup' || phase == 'review';
+    }
+
+    function isLiveDraftPhase(divisionId) {
+      return divisionDoc(divisionId).phase == 'drafting';
+    }
+
+    // --- GLOBAL CONFIG ---
+    match /config/app {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+
+    // --- ISOLATED DIVISIONS ---
+    match /divisions/{divisionId} {
+      allow read: if canReadDivision(divisionId);
+      allow create, delete: if isSuperAdmin();
+      allow update: if isCommissioner(divisionId);
+
+      // Division role membership (commissioners & coaches)
+      match /members/{email} {
+        allow read: if isCommissioner(divisionId) || (isSignedIn() && userEmail() == email);
+        allow create, update: if isSuperAdmin() || (
+          isCommissioner(divisionId) &&
+          request.resource.data.role == 'coach'
+        );
+        allow delete: if isSuperAdmin() || (
+          isCommissioner(divisionId) &&
+          resource.data.role == 'coach'
+        );
+      }
+
+      // Players (contain minors' PII and specialNeeds -> strictly authenticated reads, frozen during live draft)
+      match /players/{playerId} {
+        allow read: if canReadDivision(divisionId);
+        allow create, update, delete: if isCommissioner(divisionId) && isEditablePreDraftPhase(divisionId);
+      }
+
+      // Pre-draft assignments (e.g., coach's children -> editable during setup/review, frozen when drafting starts)
+      match /preDraft/{slotKey} {
+        allow read: if canReadDivision(divisionId);
+        allow create, update, delete: if isCommissioner(divisionId) && isEditablePreDraftPhase(divisionId);
+      }
+
+      // Sequential live picks: picks/1, picks/2, picks/3...
+      // - Create-only (prevents concurrent overwrite by two admins)
+      // - Sequential (pick N requires pick N-1 to exist)
+      // - Must atomically create taken/{playerId} in the same batch/transaction
+      // - Undo may only delete the highest numbered pick (no pick N+1 exists) and must free taken/{playerId}
+      match /picks/{pickNum} {
+        allow read: if canReadDivision(divisionId);
+        allow update: if false;
+
+        allow create: if isCommissioner(divisionId)
+          && isLiveDraftPhase(divisionId)
+          && pickNum.matches('^[1-9][0-9]*$')
+          && request.resource.data.n == int(pickNum)
+          && request.resource.data.playerId is string
+          && request.resource.data.teamId is string
+          && request.resource.data.round is int
+          && (
+            int(pickNum) == 1 ||
+            exists(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(int(pickNum) - 1)))
+          )
+          && existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId))
+          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.pickNumber == int(pickNum);
+
+        allow delete: if isCommissioner(divisionId)
+          && (isLiveDraftPhase(divisionId) || divisionDoc(divisionId).phase == 'complete')
+          && pickNum.matches('^[1-9][0-9]*$')
+          && !exists(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(int(pickNum) + 1)))
+          && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(resource.data.playerId));
+      }
+
+      // Duplicate-player lock: prevents the same player from ever being drafted twice
+      match /taken/{playerId} {
+        allow read: if canReadDivision(divisionId);
+        allow update: if false;
+
+        allow create: if isCommissioner(divisionId)
+          && request.resource.data.playerId == playerId
+          && (
+            (isEditablePreDraftPhase(divisionId) && request.resource.data.source == 'pre_draft') ||
+            (
+              isLiveDraftPhase(divisionId) &&
+              request.resource.data.source == 'live' &&
+              request.resource.data.pickNumber is int &&
+              existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(request.resource.data.pickNumber))) &&
+              getAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(request.resource.data.pickNumber))).data.playerId == playerId
+            )
+          );
+
+        allow delete: if isCommissioner(divisionId) && (
+          (isEditablePreDraftPhase(divisionId) && resource.data.source == 'pre_draft') ||
+          (
+            (isLiveDraftPhase(divisionId) || divisionDoc(divisionId).phase == 'complete') &&
+            resource.data.source == 'live' &&
+            resource.data.pickNumber is int &&
+            !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(resource.data.pickNumber)))
+          )
+        );
+      }
+
+      // Persisted live tie-break resolutions (synced across all screens)
+      match /tieBreaks/{tieKey} {
+        allow read: if canReadDivision(divisionId);
+        allow create: if isCommissioner(divisionId) && isLiveDraftPhase(divisionId);
+        allow update: if false;
+        allow delete: if isCommissioner(divisionId) && isEditablePreDraftPhase(divisionId);
+      }
+    }
+  }
+}
