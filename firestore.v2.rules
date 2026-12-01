@@ -8,7 +8,9 @@ service cloud.firestore {
 
     // --- AUTH & ROLE HELPERS ---
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email != null;
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
     }
 
     function userEmail() {
@@ -54,11 +56,11 @@ service cloud.firestore {
       return isMember(divisionId) && memberRole(divisionId) == 'coach';
     }
 
+    // Note: `complete` is derived by `deriveDraft`, never stored in Firestore.
     function canCoachRead(divisionId) {
       let div = divisionDoc(divisionId);
       return isCoach(divisionId) && (
         div.phase == 'drafting' ||
-        div.phase == 'complete' ||
         (div.phase == 'review' && div.coachesCanView == true)
       );
     }
@@ -76,6 +78,11 @@ service cloud.firestore {
       return divisionDoc(divisionId).phase == 'drafting';
     }
 
+    function validPreDraftPhaseTransition(oldPhase, newPhase) {
+      return (oldPhase == 'setup' && newPhase in ['setup', 'review']) ||
+        (oldPhase == 'review' && newPhase in ['setup', 'review', 'drafting']);
+    }
+
     // --- GLOBAL CONFIG ---
     match /config/app {
       allow read: if isSignedIn();
@@ -85,16 +92,61 @@ service cloud.firestore {
     // --- ISOLATED DIVISIONS ---
     match /divisions/{divisionId} {
       allow read: if canReadDivision(divisionId);
-      allow create, delete: if isSuperAdmin();
-      allow update: if isCommissioner(divisionId);
+      allow create: if isSuperAdmin()
+        && request.resource.data.phase in ['setup', 'review'];
+      allow delete: if isSuperAdmin();
+
+      // Restrict mid-draft mutations:
+      // - During setup/review: commissioners may update config and follow setup <-> review -> drafting.
+      // - During drafting: commissioners may ONLY toggle `coachesCanView`; leaving `drafting`
+      //   (emergency stop back to `review`) is Super Admin only.
+      allow update: if isCommissioner(divisionId)
+        && request.resource.data.phase in ['setup', 'review', 'drafting']
+        && (
+          (
+            resource.data.phase in ['setup', 'review'] &&
+            validPreDraftPhaseTransition(resource.data.phase, request.resource.data.phase)
+          ) ||
+          (
+            resource.data.phase == 'drafting' && (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coachesCanView']) ||
+              (
+                isSuperAdmin() &&
+                request.resource.data.phase == 'review' &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase'])
+              )
+            )
+          )
+        );
 
       // Division role membership (commissioners & coaches)
+      // - Doc ID must be lowercase email matching `data.email`
+      // - Commissioners may only create/update/delete `coach` records (cannot demote/remove commissioners)
       match /members/{email} {
         allow read: if isCommissioner(divisionId) || (isSignedIn() && userEmail() == email);
-        allow create, update: if isSuperAdmin() || (
-          isCommissioner(divisionId) &&
-          request.resource.data.role == 'coach'
-        );
+
+        allow create: if email == email.lower()
+          && request.resource.data.keys().hasOnly(['email', 'name', 'role', 'teamId'])
+          && request.resource.data.email == email
+          && request.resource.data.name is string
+          && (
+            (isSuperAdmin() && request.resource.data.role in ['commissioner', 'coach']) ||
+            (isCommissioner(divisionId) && request.resource.data.role == 'coach')
+          );
+
+        allow update: if email == email.lower()
+          && request.resource.data.keys().hasOnly(['email', 'name', 'role', 'teamId'])
+          && request.resource.data.email == email
+          && request.resource.data.name is string
+          && (
+            (isSuperAdmin() && request.resource.data.role in ['commissioner', 'coach']) ||
+            (
+              isCommissioner(divisionId) &&
+              resource.data.role == 'coach' &&
+              request.resource.data.role == 'coach'
+            )
+          );
+
         allow delete: if isSuperAdmin() || (
           isCommissioner(divisionId) &&
           resource.data.role == 'coach'
@@ -108,16 +160,41 @@ service cloud.firestore {
       }
 
       // Pre-draft assignments (e.g., coach's children -> editable during setup/review, frozen when drafting starts)
+      // - Create/delete only (moving a player is an atomic delete + create in one batch)
+      // - Atomically paired with both `taken/{playerId}` and `slots/{slotKey}` locks
       match /preDraft/{slotKey} {
         allow read: if canReadDivision(divisionId);
-        allow create, update, delete: if isCommissioner(divisionId) && isEditablePreDraftPhase(divisionId);
+        allow update: if false;
+
+        allow create: if isCommissioner(divisionId)
+          && isEditablePreDraftPhase(divisionId)
+          && request.resource.data.keys().hasOnly(['slotKey', 'round', 'teamId', 'playerId', 'by', 'at'])
+          && request.resource.data.round is int
+          && request.resource.data.round >= 1
+          && request.resource.data.round <= divisionDoc(divisionId).rounds
+          && request.resource.data.teamId is string
+          && request.resource.data.playerId is string
+          && request.resource.data.slotKey == slotKey
+          && slotKey == string(request.resource.data.round) + '-' + request.resource.data.teamId
+          && request.resource.data.by == userEmail()
+          && request.resource.data.at is int
+          && existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId))
+          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.source == 'pre_draft'
+          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.slotKey == slotKey
+          && existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(slotKey))
+          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(slotKey)).data.source == 'pre_draft';
+
+        allow delete: if isCommissioner(divisionId)
+          && isEditablePreDraftPhase(divisionId)
+          && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(resource.data.playerId))
+          && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(slotKey));
       }
 
       // Sequential live picks: picks/1, picks/2, picks/3...
       // - Create-only (prevents concurrent overwrite by two admins)
       // - Sequential (pick N requires pick N-1 to exist)
-      // - Must atomically create taken/{playerId} in the same batch/transaction
-      // - Undo may only delete the highest numbered pick (no pick N+1 exists) and must free taken/{playerId}
+      // - Atomically paired with both `taken/{playerId}` and `slots/{round}-{teamId}` locks
+      // - Undo may only delete the highest numbered pick (no pick N+1 exists) and must free both locks
       match /picks/{pickNum} {
         allow read: if canReadDivision(divisionId);
         allow update: if false;
@@ -125,33 +202,50 @@ service cloud.firestore {
         allow create: if isCommissioner(divisionId)
           && isLiveDraftPhase(divisionId)
           && pickNum.matches('^[1-9][0-9]*$')
+          && request.resource.data.keys().hasOnly(['n', 'round', 'teamId', 'playerId', 'by', 'at', 'conflictOverride'])
           && request.resource.data.n == int(pickNum)
-          && request.resource.data.playerId is string
-          && request.resource.data.teamId is string
           && request.resource.data.round is int
+          && request.resource.data.round >= 1
+          && request.resource.data.round <= divisionDoc(divisionId).rounds
+          && request.resource.data.teamId is string
+          && request.resource.data.playerId is string
+          && request.resource.data.by == userEmail()
+          && request.resource.data.at is int
           && (
             int(pickNum) == 1 ||
             exists(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(int(pickNum) - 1)))
           )
           && existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId))
-          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.pickNumber == int(pickNum);
+          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.source == 'live'
+          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(request.resource.data.playerId)).data.pickNumber == int(pickNum)
+          && existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(string(request.resource.data.round) + '-' + request.resource.data.teamId))
+          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(string(request.resource.data.round) + '-' + request.resource.data.teamId)).data.source == 'live'
+          && getAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(string(request.resource.data.round) + '-' + request.resource.data.teamId)).data.pickNumber == int(pickNum);
 
         allow delete: if isCommissioner(divisionId)
-          && (isLiveDraftPhase(divisionId) || divisionDoc(divisionId).phase == 'complete')
+          && isLiveDraftPhase(divisionId)
           && pickNum.matches('^[1-9][0-9]*$')
           && !exists(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(int(pickNum) + 1)))
-          && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(resource.data.playerId));
+          && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/taken/$(resource.data.playerId))
+          && !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/slots/$(string(resource.data.round) + '-' + resource.data.teamId));
       }
 
-      // Duplicate-player lock: prevents the same player from ever being drafted twice
+      // Duplicate-player lock: prevents the same player from ever being assigned or drafted twice
       match /taken/{playerId} {
         allow read: if canReadDivision(divisionId);
         allow update: if false;
 
         allow create: if isCommissioner(divisionId)
+          && request.resource.data.keys().hasOnly(['playerId', 'source', 'pickNumber', 'slotKey'])
           && request.resource.data.playerId == playerId
           && (
-            (isEditablePreDraftPhase(divisionId) && request.resource.data.source == 'pre_draft') ||
+            (
+              isEditablePreDraftPhase(divisionId) &&
+              request.resource.data.source == 'pre_draft' &&
+              request.resource.data.slotKey is string &&
+              existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(request.resource.data.slotKey)) &&
+              getAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(request.resource.data.slotKey)).data.playerId == playerId
+            ) ||
             (
               isLiveDraftPhase(divisionId) &&
               request.resource.data.source == 'live' &&
@@ -162,9 +256,59 @@ service cloud.firestore {
           );
 
         allow delete: if isCommissioner(divisionId) && (
-          (isEditablePreDraftPhase(divisionId) && resource.data.source == 'pre_draft') ||
           (
-            (isLiveDraftPhase(divisionId) || divisionDoc(divisionId).phase == 'complete') &&
+            isEditablePreDraftPhase(divisionId) &&
+            resource.data.source == 'pre_draft' &&
+            resource.data.slotKey is string &&
+            !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(resource.data.slotKey))
+          ) ||
+          (
+            isLiveDraftPhase(divisionId) &&
+            resource.data.source == 'live' &&
+            resource.data.pickNumber is int &&
+            !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(resource.data.pickNumber)))
+          )
+        );
+      }
+
+      // Slot-uniqueness lock: prevents two picks into the same round-teamId slot or a live pick into a pre-draft slot
+      match /slots/{slotKey} {
+        allow read: if canReadDivision(divisionId);
+        allow update: if false;
+
+        allow create: if isCommissioner(divisionId)
+          && request.resource.data.keys().hasOnly(['slotKey', 'round', 'teamId', 'source', 'pickNumber'])
+          && request.resource.data.slotKey == slotKey
+          && request.resource.data.round is int
+          && request.resource.data.round >= 1
+          && request.resource.data.round <= divisionDoc(divisionId).rounds
+          && request.resource.data.teamId is string
+          && slotKey == string(request.resource.data.round) + '-' + request.resource.data.teamId
+          && (
+            (
+              isEditablePreDraftPhase(divisionId) &&
+              request.resource.data.source == 'pre_draft' &&
+              existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(slotKey)) &&
+              getAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(slotKey)).data.slotKey == slotKey
+            ) ||
+            (
+              isLiveDraftPhase(divisionId) &&
+              request.resource.data.source == 'live' &&
+              request.resource.data.pickNumber is int &&
+              existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(request.resource.data.pickNumber))) &&
+              getAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(request.resource.data.pickNumber))).data.round == request.resource.data.round &&
+              getAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(request.resource.data.pickNumber))).data.teamId == request.resource.data.teamId
+            )
+          );
+
+        allow delete: if isCommissioner(divisionId) && (
+          (
+            isEditablePreDraftPhase(divisionId) &&
+            resource.data.source == 'pre_draft' &&
+            !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/preDraft/$(slotKey))
+          ) ||
+          (
+            isLiveDraftPhase(divisionId) &&
             resource.data.source == 'live' &&
             resource.data.pickNumber is int &&
             !existsAfter(/databases/$(database)/documents/divisions/$(divisionId)/picks/$(string(resource.data.pickNumber)))
@@ -175,8 +319,23 @@ service cloud.firestore {
       // Persisted live tie-break resolutions (synced across all screens)
       match /tieBreaks/{tieKey} {
         allow read: if canReadDivision(divisionId);
-        allow create: if isCommissioner(divisionId) && isLiveDraftPhase(divisionId);
         allow update: if false;
+
+        allow create: if isCommissioner(divisionId)
+          && isLiveDraftPhase(divisionId)
+          && request.resource.data.keys().hasOnly(['key', 'round', 'groupKey', 'orderedTeamIds', 'method', 'resolvedBy', 'resolvedAt'])
+          && request.resource.data.key == tieKey
+          && request.resource.data.round is int
+          && request.resource.data.round >= 1
+          && request.resource.data.round <= divisionDoc(divisionId).rounds
+          && request.resource.data.groupKey is string
+          && tieKey == string(request.resource.data.round) + '_' + request.resource.data.groupKey
+          && request.resource.data.orderedTeamIds is list
+          && request.resource.data.orderedTeamIds.size() >= 2
+          && request.resource.data.method in ['coin_flip', 'manual']
+          && request.resource.data.resolvedBy == userEmail()
+          && request.resource.data.resolvedAt is int;
+
         allow delete: if isCommissioner(divisionId) && isEditablePreDraftPhase(divisionId);
       }
     }

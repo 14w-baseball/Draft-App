@@ -4,7 +4,9 @@ export type DivisionId = 'aa' | 'aaa' | 'majors' | 'pony';
 
 export type SeasonType = 'SPRING' | 'FALL';
 
-export type DraftPhase = 'setup' | 'review' | 'drafting' | 'complete';
+export type StoredDraftPhase = 'setup' | 'review' | 'drafting';
+
+export type DraftPhase = StoredDraftPhase | 'complete';
 
 export type TieBreakMode = 'seeded' | 'live_flip';
 
@@ -60,7 +62,8 @@ export interface DivisionConfig {
   seasonType: SeasonType;
   division: DivisionId;
   rounds: number;
-  phase: DraftPhase;
+  /** Stored phase in Firestore (`complete` is always derived by `deriveDraft`). */
+  phase: StoredDraftPhase;
   coachesCanView: boolean;
   tieBreakSeed: string;
   tieBreakMode: TieBreakMode;
@@ -92,6 +95,18 @@ export interface LivePick {
   by: string;
   at: number;
   conflictOverride?: boolean;
+}
+
+/**
+ * Slot-uniqueness lock stored at `slots/{round}-{teamId}` to prevent double-filling
+ * a board slot or drafting into a pre-draft slot.
+ */
+export interface SlotLock {
+  slotKey: string; // `${round}-${teamId}`
+  round: number;
+  teamId: string;
+  source: 'pre_draft' | 'live';
+  pickNumber?: number;
 }
 
 /**
@@ -137,6 +152,7 @@ export interface NextTurn {
 }
 
 export interface DerivedDraftState {
+  /** Derived phase (`complete` when `config.phase === 'drafting'` and `isComplete === true`). */
   phase: DraftPhase;
   /** Map of `${round}-${teamId}` -> BoardEntry */
   board: Record<string, BoardEntry>;
@@ -144,7 +160,7 @@ export interface DerivedDraftState {
   takenPlayerIds: Set<string>;
   /** Remaining undrafted players sorted by overall desc, with live projectedRound */
   availablePlayers: Player[];
-  /** Current total overall score per team (all pre-draft + all live picks so far) */
+  /** Current total overall score per team (all valid pre-draft + live picks on board) */
   teamScores: Record<string, number>;
   /** Round currently being drafted (or null if complete / no teams / no rounds) */
   currentRound: number | null;
@@ -162,4 +178,6 @@ export interface DerivedDraftState {
   lastLivePick: LivePick | null;
   /** True if a live pick exists and can be undone */
   canUndo: boolean;
+  /** Any board/pick inconsistencies detected during replay (blocks further picks until resolved/undone) */
+  integrityIssues: string[];
 }

@@ -3,6 +3,7 @@ import {
   DerivedDraftState,
   DivisionConfig,
   LivePick,
+  NextTurn,
   PendingTie,
   Player,
   PreDraftPick,
@@ -79,24 +80,19 @@ function isValidTieResolution(
 
 /**
  * Computes a team's cumulative score entering `round`:
- * all pre-draft assignments for that team + all live picks made in rounds < `round`.
+ * all valid pre-draft assignments for that team + all valid live picks made in rounds < `round`.
  */
 function getTeamScoreEnteringRound(
   teamId: string,
   round: number,
-  preDraftPicks: readonly PreDraftPick[],
-  livePicks: readonly LivePick[],
+  board: Readonly<Record<string, BoardEntry>>,
   playerById: ReadonlyMap<string, Player>,
 ): number {
   let total = 0;
-  for (const p of preDraftPicks) {
-    if (p.teamId === teamId) {
-      total += playerById.get(p.playerId)?.overall ?? 0;
-    }
-  }
-  for (const p of livePicks) {
-    if (p.teamId === teamId && p.round < round) {
-      total += playerById.get(p.playerId)?.overall ?? 0;
+  for (const entry of Object.values(board)) {
+    if (entry.teamId !== teamId) continue;
+    if (entry.source === 'pre_draft' || entry.round < round) {
+      total += playerById.get(entry.playerId)?.overall ?? 0;
     }
   }
   return roundScore(total);
@@ -114,13 +110,11 @@ function getTeamScoreEnteringRound(
 function resolveRoundOrder(
   round: number,
   config: DivisionConfig,
-  preDraftPicks: readonly PreDraftPick[],
-  livePicks: readonly LivePick[],
+  board: Readonly<Record<string, BoardEntry>>,
   playerById: ReadonlyMap<string, Player>,
   preDraftSlotSet: ReadonlySet<string>,
   tieBreakByKey: ReadonlyMap<string, TieBreakResolution>,
 ): { order: string[]; pendingTie: PendingTie | null } {
-  // Only teams without a pre-draft pick in this round participate in live picks for this round
   const participating = config.teams.filter(
     (team) => !preDraftSlotSet.has(makeSlotKey(round, team.id)),
   );
@@ -132,7 +126,7 @@ function resolveRoundOrder(
   const scored = participating
     .map((team) => ({
       teamId: team.id,
-      score: getTeamScoreEnteringRound(team.id, round, preDraftPicks, livePicks, playerById),
+      score: getTeamScoreEnteringRound(team.id, round, board, playerById),
     }))
     .sort((a, b) => {
       const diff = toScoreCents(a.score) - toScoreCents(b.score);
@@ -188,13 +182,132 @@ function resolveRoundOrder(
   return { order, pendingTie: null };
 }
 
+interface TurnEvaluation {
+  currentRound: number | null;
+  currentRoundOrder: string[];
+  upcomingTeamIds: string[];
+  nextTurn: NextTurn | null;
+  pendingTie: PendingTie | null;
+  isComplete: boolean;
+}
+
+/**
+ * Evaluates the current round, turn order, next turn, pending tie, and completion
+ * given the current board snapshot and remaining available player count.
+ */
+function evaluateTurn(
+  config: DivisionConfig,
+  board: Readonly<Record<string, BoardEntry>>,
+  playerById: ReadonlyMap<string, Player>,
+  preDraftSlotSet: ReadonlySet<string>,
+  tieBreakByKey: ReadonlyMap<string, TieBreakResolution>,
+  nextPickNumber: number,
+  remainingAvailableCount: number,
+): TurnEvaluation {
+  if (config.teams.length === 0 || config.rounds <= 0) {
+    return {
+      currentRound: null,
+      currentRoundOrder: [],
+      upcomingTeamIds: [],
+      nextTurn: null,
+      pendingTie: null,
+      isComplete: false,
+    };
+  }
+
+  for (let round = 1; round <= config.rounds; round++) {
+    // Skip rounds where every team already has a pre-draft or live pick
+    if (config.teams.every((team) => Boolean(board[makeSlotKey(round, team.id)]))) {
+      continue;
+    }
+
+    if (remainingAvailableCount === 0) {
+      return {
+        currentRound: null,
+        currentRoundOrder: [],
+        upcomingTeamIds: [],
+        nextTurn: null,
+        pendingTie: null,
+        isComplete: true,
+      };
+    }
+
+    const { order, pendingTie } = resolveRoundOrder(
+      round,
+      config,
+      board,
+      playerById,
+      preDraftSlotSet,
+      tieBreakByKey,
+    );
+
+    if (pendingTie) {
+      const remainingBeforeTie = order.filter((tid) => !board[makeSlotKey(round, tid)]);
+      if (remainingBeforeTie.length > 0) {
+        const nextTeamId = remainingBeforeTie[0];
+        return {
+          currentRound: round,
+          currentRoundOrder: order,
+          upcomingTeamIds: remainingBeforeTie,
+          nextTurn: {
+            nextPickNumber,
+            round,
+            teamId: nextTeamId,
+            slotKey: makeSlotKey(round, nextTeamId),
+          },
+          pendingTie: null,
+          isComplete: false,
+        };
+      }
+
+      return {
+        currentRound: round,
+        currentRoundOrder: order,
+        upcomingTeamIds: [],
+        nextTurn: null,
+        pendingTie,
+        isComplete: false,
+      };
+    }
+
+    const remainingInRound = order.filter((tid) => !board[makeSlotKey(round, tid)]);
+    if (remainingInRound.length > 0) {
+      const nextTeamId = remainingInRound[0];
+      return {
+        currentRound: round,
+        currentRoundOrder: order,
+        upcomingTeamIds: remainingInRound,
+        nextTurn: {
+          nextPickNumber,
+          round,
+          teamId: nextTeamId,
+          slotKey: makeSlotKey(round, nextTeamId),
+        },
+        pendingTie: null,
+        isComplete: false,
+      };
+    }
+  }
+
+  return {
+    currentRound: null,
+    currentRoundOrder: [],
+    upcomingTeamIds: [],
+    nextTurn: null,
+    pendingTie: null,
+    isComplete: true,
+  };
+}
+
 /**
  * Pure, deterministic draft state machine.
  *
- * Derives the full board, team cumulative scores, available players, current round,
- * turn order, next team on the clock, pending tie-breaks, undo state, and completion
- * directly from the division config, player pool, pre-draft picks, numbered live picks,
- * and any persisted tie-break resolutions.
+ * Replays pre-draft assignments and sequentially numbered live picks in `n` order,
+ * validating slot uniqueness, player uniqueness, round bounds, team existence, and
+ * turn order without ever silently overwriting an occupied slot.
+ *
+ * `complete` is derived (never stored in Firestore) so undoing the final pick
+ * immediately reopens the draft in `drafting` phase without an extra phase write.
  */
 export function deriveDraft(
   config: DivisionConfig,
@@ -208,17 +321,51 @@ export function deriveDraft(
     playerById.set(player.id, player);
   }
 
-  const sortedLivePicks = [...livePicks].sort((a, b) => a.n - b.n);
-  const lastLivePick =
-    sortedLivePicks.length > 0 ? sortedLivePicks[sortedLivePicks.length - 1] : null;
-  const nextPickNumber = lastLivePick ? lastLivePick.n + 1 : 1;
+  const teamIdSet = new Set<string>(config.teams.map((t) => t.id));
+  const tieBreakByKey = new Map<string, TieBreakResolution>();
+  for (const tb of tieBreaks) {
+    tieBreakByKey.set(tb.key, tb);
+  }
 
   const board: Record<string, BoardEntry> = {};
   const takenPlayerIds = new Set<string>();
   const preDraftSlotSet = new Set<string>();
+  const integrityIssues: string[] = [];
 
+  // 1. Validate & apply pre-draft assignments (never overwrite occupied slots or duplicate players)
   for (const p of preDraftPicks) {
     const slotKey = makeSlotKey(p.round, p.teamId);
+    if (!Number.isInteger(p.round) || p.round < 1 || p.round > config.rounds) {
+      integrityIssues.push(
+        `Pre-draft assignment for player "${p.playerId}" has invalid round ${p.round} (valid range: 1-${config.rounds}).`,
+      );
+      continue;
+    }
+    if (!teamIdSet.has(p.teamId)) {
+      integrityIssues.push(
+        `Pre-draft assignment at slot "${slotKey}" references unknown team "${p.teamId}".`,
+      );
+      continue;
+    }
+    if (!playerById.has(p.playerId)) {
+      integrityIssues.push(
+        `Pre-draft assignment at slot "${slotKey}" references unknown player "${p.playerId}".`,
+      );
+      continue;
+    }
+    if (board[slotKey]) {
+      integrityIssues.push(
+        `Duplicate pre-draft assignment at already occupied slot "${slotKey}" (kept "${board[slotKey].playerId}", rejected "${p.playerId}").`,
+      );
+      continue;
+    }
+    if (takenPlayerIds.has(p.playerId)) {
+      integrityIssues.push(
+        `Pre-draft assignment at slot "${slotKey}" duplicates already assigned player "${p.playerId}".`,
+      );
+      continue;
+    }
+
     board[slotKey] = {
       source: 'pre_draft',
       slotKey,
@@ -230,8 +377,78 @@ export function deriveDraft(
     takenPlayerIds.add(p.playerId);
   }
 
+  // 2. Replay live picks sequentially in `n` order, verifying integrity at every step
+  const sortedLivePicks = [...livePicks].sort((a, b) => a.n - b.n);
+  const lastLivePick =
+    sortedLivePicks.length > 0 ? sortedLivePicks[sortedLivePicks.length - 1] : null;
+
+  let expectedN = 1;
   for (const p of sortedLivePicks) {
     const slotKey = makeSlotKey(p.round, p.teamId);
+
+    if (p.n !== expectedN) {
+      integrityIssues.push(
+        `Live pick sequence mismatch: expected pick #${expectedN} but found #${p.n}.`,
+      );
+    }
+    expectedN = p.n + 1;
+
+    if (!Number.isInteger(p.round) || p.round < 1 || p.round > config.rounds) {
+      integrityIssues.push(
+        `Pick #${p.n} has invalid round ${p.round} (valid range: 1-${config.rounds}).`,
+      );
+      continue;
+    }
+    if (!teamIdSet.has(p.teamId)) {
+      integrityIssues.push(`Pick #${p.n} references unknown team "${p.teamId}".`);
+      continue;
+    }
+    if (!playerById.has(p.playerId)) {
+      integrityIssues.push(`Pick #${p.n} references unknown player "${p.playerId}".`);
+      continue;
+    }
+    if (board[slotKey]) {
+      integrityIssues.push(
+        `Pick #${p.n} targets already occupied slot "${slotKey}" (held by "${board[slotKey].playerId}"); pick ignored—commissioner should undo to resolve.`,
+      );
+      continue;
+    }
+    if (takenPlayerIds.has(p.playerId)) {
+      integrityIssues.push(
+        `Pick #${p.n} duplicates already drafted player "${p.playerId}"; pick ignored—commissioner should undo to resolve.`,
+      );
+      continue;
+    }
+
+    // Check against expected turn before applying this pick
+    const remainingBefore = players.length - takenPlayerIds.size;
+    const expectedTurn = evaluateTurn(
+      config,
+      board,
+      playerById,
+      preDraftSlotSet,
+      tieBreakByKey,
+      p.n,
+      remainingBefore,
+    );
+
+    if (expectedTurn.pendingTie) {
+      integrityIssues.push(
+        `Pick #${p.n} (${slotKey}) was recorded while round ${expectedTurn.pendingTie.round} had an unresolved tie (${expectedTurn.pendingTie.tiedTeamIds.join(', ')}).`,
+      );
+    } else if (
+      !expectedTurn.nextTurn ||
+      expectedTurn.nextTurn.round !== p.round ||
+      expectedTurn.nextTurn.teamId !== p.teamId
+    ) {
+      const expectedDesc = expectedTurn.nextTurn
+        ? `round ${expectedTurn.nextTurn.round} team "${expectedTurn.nextTurn.teamId}"`
+        : 'no open turn';
+      integrityIssues.push(
+        `Pick #${p.n} was recorded for round ${p.round} team "${p.teamId}", but engine expected ${expectedDesc}.`,
+      );
+    }
+
     board[slotKey] = {
       source: 'live',
       slotKey,
@@ -244,7 +461,7 @@ export function deriveDraft(
     takenPlayerIds.add(p.playerId);
   }
 
-  // Current total cumulative score across all filled slots per team
+  // 3. Compute team cumulative scores across all valid entries on the board
   const teamScores: Record<string, number> = {};
   for (const team of config.teams) {
     teamScores[team.id] = 0;
@@ -254,7 +471,7 @@ export function deriveDraft(
     teamScores[entry.teamId] = roundScore((teamScores[entry.teamId] ?? 0) + overall);
   }
 
-  // Remaining available players sorted by overall descending, with projectedRound divided by teams.length
+  // 4. Compute remaining available players sorted by overall desc, with projectedRound divided by teams.length
   const teamCount = Math.max(1, config.teams.length);
   const availablePlayers = players
     .filter((p) => !takenPlayerIds.has(p.id))
@@ -267,171 +484,36 @@ export function deriveDraft(
       projectedRound: Math.floor(idx / teamCount) + 1,
     }));
 
-  const tieBreakByKey = new Map<string, TieBreakResolution>();
-  for (const tb of tieBreaks) {
-    tieBreakByKey.set(tb.key, tb);
-  }
+  // 5. Evaluate current turn and derived phase
+  const nextPickNumber = lastLivePick ? lastLivePick.n + 1 : 1;
+  const turn = evaluateTurn(
+    config,
+    board,
+    playerById,
+    preDraftSlotSet,
+    tieBreakByKey,
+    nextPickNumber,
+    availablePlayers.length,
+  );
 
-  // Find the first round with an open slot
-  if (config.teams.length === 0 || config.rounds <= 0) {
-    return {
-      phase: config.phase,
-      board,
-      takenPlayerIds,
-      availablePlayers,
-      teamScores,
-      currentRound: null,
-      currentRoundOrder: [],
-      upcomingTeamIds: [],
-      nextTurn: null,
-      pendingTie: null,
-      isComplete: false,
-      lastLivePick,
-      canUndo: lastLivePick !== null,
-    };
-  }
+  const derivedPhase =
+    config.phase === 'drafting' && turn.isComplete ? 'complete' : config.phase;
 
-  for (let round = 1; round <= config.rounds; round++) {
-    // Skip rounds where every team already has a pre-draft or live pick
-    if (config.teams.every((team) => Boolean(board[makeSlotKey(round, team.id)]))) {
-      continue;
-    }
-
-    const { order, pendingTie } = resolveRoundOrder(
-      round,
-      config,
-      preDraftPicks,
-      sortedLivePicks,
-      playerById,
-      preDraftSlotSet,
-      tieBreakByKey,
-    );
-
-    if (pendingTie) {
-      // Check if any team before the tie still needs to pick
-      const remainingBeforeTie = order.filter((tid) => !board[makeSlotKey(round, tid)]);
-      if (remainingBeforeTie.length > 0) {
-        const nextTeamId = remainingBeforeTie[0];
-        return {
-          phase: config.phase,
-          board,
-          takenPlayerIds,
-          availablePlayers,
-          teamScores,
-          currentRound: round,
-          currentRoundOrder: order,
-          upcomingTeamIds: remainingBeforeTie,
-          nextTurn:
-            availablePlayers.length > 0
-              ? {
-                  nextPickNumber,
-                  round,
-                  teamId: nextTeamId,
-                  slotKey: makeSlotKey(round, nextTeamId),
-                }
-              : null,
-          pendingTie: null,
-          isComplete: availablePlayers.length === 0,
-          lastLivePick,
-          canUndo: lastLivePick !== null,
-        };
-      }
-
-      // If no available players left, draft is complete without needing a tie-break
-      if (availablePlayers.length === 0) {
-        return {
-          phase: config.phase === 'drafting' ? 'complete' : config.phase,
-          board,
-          takenPlayerIds,
-          availablePlayers,
-          teamScores,
-          currentRound: null,
-          currentRoundOrder: [],
-          upcomingTeamIds: [],
-          nextTurn: null,
-          pendingTie: null,
-          isComplete: true,
-          lastLivePick,
-          canUndo: lastLivePick !== null,
-        };
-      }
-
-      return {
-        phase: config.phase,
-        board,
-        takenPlayerIds,
-        availablePlayers,
-        teamScores,
-        currentRound: round,
-        currentRoundOrder: order,
-        upcomingTeamIds: [],
-        nextTurn: null,
-        pendingTie,
-        isComplete: false,
-        lastLivePick,
-        canUndo: lastLivePick !== null,
-      };
-    }
-
-    const remainingInRound = order.filter((tid) => !board[makeSlotKey(round, tid)]);
-    if (remainingInRound.length > 0) {
-      if (availablePlayers.length === 0) {
-        return {
-          phase: config.phase === 'drafting' ? 'complete' : config.phase,
-          board,
-          takenPlayerIds,
-          availablePlayers,
-          teamScores,
-          currentRound: null,
-          currentRoundOrder: [],
-          upcomingTeamIds: [],
-          nextTurn: null,
-          pendingTie: null,
-          isComplete: true,
-          lastLivePick,
-          canUndo: lastLivePick !== null,
-        };
-      }
-
-      const nextTeamId = remainingInRound[0];
-      return {
-        phase: config.phase,
-        board,
-        takenPlayerIds,
-        availablePlayers,
-        teamScores,
-        currentRound: round,
-        currentRoundOrder: order,
-        upcomingTeamIds: remainingInRound,
-        nextTurn: {
-          nextPickNumber,
-          round,
-          teamId: nextTeamId,
-          slotKey: makeSlotKey(round, nextTeamId),
-        },
-        pendingTie: null,
-        isComplete: false,
-        lastLivePick,
-        canUndo: lastLivePick !== null,
-      };
-    }
-  }
-
-  // All rounds filled
   return {
-    phase: config.phase === 'drafting' ? 'complete' : config.phase,
+    phase: derivedPhase,
     board,
     takenPlayerIds,
     availablePlayers,
     teamScores,
-    currentRound: null,
-    currentRoundOrder: [],
-    upcomingTeamIds: [],
-    nextTurn: null,
-    pendingTie: null,
-    isComplete: true,
+    currentRound: turn.currentRound,
+    currentRoundOrder: turn.currentRoundOrder,
+    upcomingTeamIds: turn.upcomingTeamIds,
+    nextTurn: turn.nextTurn,
+    pendingTie: turn.pendingTie,
+    isComplete: turn.isComplete,
     lastLivePick,
     canUndo: lastLivePick !== null,
+    integrityIssues,
   };
 }
 
@@ -447,6 +529,12 @@ export function validateLivePick(
   derived: DerivedDraftState,
   playerId: string,
 ): PickValidationResult {
+  if (derived.integrityIssues.length > 0) {
+    return {
+      ok: false,
+      reason: `Board has integrity issues (${derived.integrityIssues[0]}). Undo or resolve before making new picks.`,
+    };
+  }
   if (derived.phase !== 'drafting') {
     return { ok: false, reason: `Cannot make live pick in phase "${derived.phase}".` };
   }
