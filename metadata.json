@@ -1,0 +1,6 @@
+{
+  "name": "14th Ward Baseball Draft",
+  "description": "A multi-division drafting application for the 14th Ward Youth Baseball league (AA, AAA, Majors, Pony) with live cloud sync, admin management, and real-time matrix view.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

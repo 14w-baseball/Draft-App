@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>14th Ward Mobile Layout Mockups (Option B)</title>
+    <!-- Tailwind Play CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+        }
+        .font-mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* Custom scrollbar styling for the simulated screens */
+        .preview-scroll::-webkit-scrollbar {
+            width: 4px;
+            height: 4px;
+        }
+        .preview-scroll::-webkit-scrollbar-track {
+            background: #1e293b;
+        }
+        .preview-scroll::-webkit-scrollbar-thumb {
+            background: #475569;
+            border-radius: 2px;
+        }
+    </style>
+</head>
+<body class="p-6 md:p-12 min-h-screen flex flex-col items-center">
+
+    <!-- Header Section -->
+    <div class="max-w-6xl w-full text-center mb-12">
+        <h1 class="text-3xl md:text-4xl font-extrabold tracking-tight text-white mb-3">
+            Mobile Layout Mockup <span class="text-amber-400 font-black tracking-widest text-2xl uppercase ml-2 bg-amber-400/10 px-3 py-1 rounded border border-amber-400/20">Option B</span>
+        </h1>
+        <p class="text-slate-400 text-sm md:text-base max-w-2xl mx-auto">
+            A static visual design proposal showcasing the optimized cell phone experience (375px width) for coaches accessing the 14th Ward Youth Baseball Draft.
+        </p>
+    </div>
+
+    <!-- Phone Simulator Container -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-10 max-w-6xl w-full items-start justify-center">
+
+        <!-- ================= SCREEN 1: COACH LOGIN ================= -->
+        <div class="flex flex-col items-center">
+            <span class="text-xs font-black uppercase tracking-widest text-slate-400 mb-3 bg-slate-800 px-3 py-1 rounded">Screen 1: Coach Login</span>
+            <!-- Outer Phone Frame -->
+            <div class="w-[375px] h-[667px] bg-slate-900 border-[8px] border-slate-800 rounded-[32px] overflow-hidden shadow-2xl relative flex flex-col select-none">
+                <!-- Status Bar -->
+                <div class="h-6 bg-slate-950 px-5 flex justify-between items-center text-[10px] text-slate-400 shrink-0 font-mono">
+                    <span>9:41 AM</span>
+                    <div class="flex items-center gap-1">
+                        <span>5G</span>
+                        <div class="w-4 h-2.5 bg-slate-400 rounded-sm"></div>
+                    </div>
+                </div>
+
+                <!-- Screen Content -->
+                <div class="flex-1 bg-slate-950 p-6 flex flex-col justify-between overflow-y-auto preview-scroll">
+                    <!-- Top Spacer -->
+                    <div></div>
+
+                    <!-- Logo & Identity -->
+                    <div class="flex flex-col items-center text-center space-y-4">
+                        <div class="w-20 h-20 bg-slate-900 border border-slate-800 rounded-full flex items-center justify-center shadow-lg shadow-black/40">
+                            <!-- SVG baseball logo element -->
+                            <svg class="w-12 h-12 text-slate-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                                <circle cx="12" cy="12" r="10" stroke="#f1f5f9" />
+                                <path d="M6 12A6 6 0 0 1 18 12" stroke="#ef4444" stroke-dasharray="2 2" />
+                                <path d="M6 12A6 6 0 0 0 18 12" stroke="#ef4444" stroke-dasharray="2 2" />
+                            </svg>
+                        </div>
+                        <div>
+                            <h2 class="text-xs font-black text-slate-400 uppercase tracking-[0.25em] mb-1">14th Ward</h2>
+                            <h3 class="text-lg font-black text-white uppercase tracking-wider">Youth Baseball</h3>
+                            <div class="mt-2 text-[10px] font-black text-amber-400 uppercase tracking-widest bg-amber-400/10 px-2.5 py-0.5 rounded-full border border-amber-400/20 inline-block">
+                                Mustang Division
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Input & Button Form -->
+                    <div class="space-y-4 mt-8">
+                        <div>
+                            <p class="text-[10px] text-slate-500 mb-6 leading-relaxed font-bold uppercase tracking-widest text-center">
+                                ENTER YOUR REGISTERED COACH EMAIL TO JOIN THE ACTIVE BOARD
+                            </p>
+                            <label class="block text-[8px] font-black text-slate-500 uppercase tracking-widest mb-1.5 ml-1">Registered Email</label>
+                            <input 
+                                type="email" 
+                                placeholder="coach@14thward.org" 
+                                value="coach.smith@gmail.com" 
+                                readonly 
+                                class="w-full h-11 bg-slate-900 border border-slate-800 rounded-xl px-4 text-xs text-slate-200 outline-none focus:border-blue-500 transition-all font-semibold"
+                            />
+                        </div>
+
+                        <button class="w-full h-11 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black uppercase text-[10px] tracking-widest transition-all shadow-lg shadow-blue-600/20 active:scale-95 flex items-center justify-center">
+                            Access Draft Board
+                        </button>
+                    </div>
+
+                    <!-- Footer Warning -->
+                    <div class="text-[9px] text-slate-600 uppercase font-black tracking-widest text-center mt-6">
+                        Authorized Personnel Only
+                    </div>
+                </div>
+
+                <!-- Home Indicator -->
+                <div class="h-4 bg-slate-950 flex justify-center items-center shrink-0">
+                    <div class="w-24 h-1 bg-slate-800 rounded-full"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= SCREEN 2: PLAYER POOL ================= -->
+        <div class="flex flex-col items-center">
+            <span class="text-xs font-black uppercase tracking-widest text-slate-400 mb-3 bg-slate-800 px-3 py-1 rounded">Screen 2: Player Pool</span>
+            <!-- Outer Phone Frame -->
+            <div class="w-[375px] h-[667px] bg-slate-900 border-[8px] border-slate-800 rounded-[32px] overflow-hidden shadow-2xl relative flex flex-col select-none">
+                <!-- Status Bar -->
+                <div class="h-6 bg-slate-950 px-5 flex justify-between items-center text-[10px] text-slate-400 shrink-0 font-mono">
+                    <span>9:41 AM</span>
+                    <div class="flex items-center gap-1">
+                        <span class="text-emerald-400">● LIVE</span>
+                        <div class="w-4 h-2.5 bg-slate-400 rounded-sm"></div>
+                    </div>
+                </div>
+
+                <!-- Division and Header Ticker -->
+                <div class="bg-slate-950 border-b border-slate-800 shrink-0">
+                    <div class="px-3 py-2 flex justify-between items-center">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs">⚾️</span>
+                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-200">14W Draft (Mustang)</span>
+                        </div>
+                        <span class="text-[9px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded font-black uppercase tracking-wider">
+                            ROUND 3
+                        </span>
+                    </div>
+                    <!-- Current Pick Status Banner -->
+                    <div class="bg-slate-900/60 border-t border-slate-800/60 px-3 py-1.5 flex items-center justify-between text-[10px] font-mono">
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-slate-500">Pick 3.2:</span>
+                            <span class="font-bold text-amber-400">Green Monsters</span>
+                        </div>
+                        <span class="text-slate-500 font-bold">ON THE CLOCK</span>
+                    </div>
+                </div>
+
+                <!-- Main Screen Content -->
+                <div class="flex-1 bg-slate-950 p-3 flex flex-col gap-3 overflow-y-auto preview-scroll">
+                    <!-- Compact Search and Filters -->
+                    <div class="space-y-2 shrink-0">
+                        <div class="relative flex items-center">
+                            <!-- Search Icon (Mockup) -->
+                            <span class="absolute left-3 text-xs text-slate-500">🔍</span>
+                            <input 
+                                type="text" 
+                                placeholder="Search players, tags, skills..." 
+                                value="Sleeper" 
+                                readonly
+                                class="w-full h-9 bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-3 text-xs text-slate-200 outline-none outline-0 font-semibold"
+                            />
+                        </div>
+                        <!-- Skill Filter Badges -->
+                        <div class="flex gap-1.5 overflow-x-auto pb-1 preview-scroll">
+                            <span class="text-[8px] font-black uppercase tracking-wider bg-blue-600 text-white px-2.5 py-1 rounded-full whitespace-nowrap">All Players</span>
+                            <span class="text-[8px] font-black uppercase tracking-wider bg-slate-900 text-slate-400 border border-slate-800 px-2.5 py-1 rounded-full whitespace-nowrap">Sleeper Pitcher</span>
+                            <span class="text-[8px] font-black uppercase tracking-wider bg-slate-900 text-slate-400 border border-slate-800 px-2.5 py-1 rounded-full whitespace-nowrap">Infielders</span>
+                            <span class="text-[8px] font-black uppercase tracking-wider bg-slate-900 text-slate-400 border border-slate-800 px-2.5 py-1 rounded-full whitespace-nowrap">Power Hitters</span>
+                        </div>
+                    </div>
+
+                    <!-- Compact Player Cards List -->
+                    <div class="flex-1 space-y-2">
+                        <!-- Player Card 1 -->
+                        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex justify-between items-center transition-all hover:bg-slate-800/80 active:scale-[0.98]">
+                            <div>
+                                <div class="flex items-center gap-1.5 mb-1">
+                                    <span class="text-[11px] font-black text-white">Danny "Rocket" Vance</span>
+                                    <span class="text-[7px] font-black uppercase tracking-tighter bg-amber-400 text-black px-1.5 py-0.5 rounded">Sleeper Pitcher</span>
+                                </div>
+                                <div class="flex items-center gap-2 text-[9px] text-slate-400 font-semibold">
+                                    <span>Age 10</span>
+                                    <span>•</span>
+                                    <span class="text-blue-400">PITCHING: 5/5</span>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-[12px] font-black text-rose-400 font-mono">4.1 OVR</div>
+                                <div class="text-[8px] font-bold text-emerald-400 uppercase tracking-wider mt-0.5">Avail Mon</div>
+                            </div>
+                        </div>
+
+                        <!-- Player Card 2 -->
+                        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex justify-between items-center transition-all hover:bg-slate-800/80 active:scale-[0.98]">
+                            <div>
+                                <div class="flex items-center gap-1.5 mb-1">
+                                    <span class="text-[11px] font-black text-white">Mickey Mantle Jr.</span>
+                                </div>
+                                <div class="flex items-center gap-2 text-[9px] text-slate-400 font-semibold">
+                                    <span>Age 11</span>
+                                    <span>•</span>
+                                    <span class="text-blue-400">RUNNING: 5/5</span>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-[12px] font-black text-rose-400 font-mono">3.8 OVR</div>
+                                <div class="text-[8px] font-bold text-slate-500 uppercase tracking-wider mt-0.5">No Mon Practice</div>
+                            </div>
+                        </div>
+
+                        <!-- Player Card 3 -->
+                        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex justify-between items-center transition-all hover:bg-slate-800/80 active:scale-[0.98]">
+                            <div>
+                                <div class="flex items-center gap-1.5 mb-1">
+                                    <span class="text-[11px] font-black text-white">Leo "Flash" Garcia</span>
+                                    <span class="text-[7px] font-black uppercase tracking-tighter bg-emerald-500 text-white px-1.5 py-0.5 rounded">Defensive Specialist</span>
+                                </div>
+                                <div class="flex items-center gap-2 text-[9px] text-slate-400 font-semibold">
+                                    <span>Age 9</span>
+                                    <span>•</span>
+                                    <span class="text-blue-400">OUTFIELD: 4.5/5</span>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-[12px] font-black text-rose-400 font-mono">3.5 OVR</div>
+                                <div class="text-[8px] font-bold text-emerald-400 uppercase tracking-wider mt-0.5">Avail Mon</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bottom Tab Navigation Bar (Dual Tab Concept) -->
+                <div class="bg-slate-950 border-t border-slate-800 h-14 flex shrink-0">
+                    <button class="flex-1 flex flex-col items-center justify-center gap-1 text-[9px] font-black uppercase tracking-widest text-blue-500 bg-slate-900 border-t-2 border-blue-500">
+                        <span class="text-base leading-none">⚾️</span>
+                        <span>Player Pool</span>
+                    </button>
+                    <button class="flex-1 flex flex-col items-center justify-center gap-1 text-[9px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-200">
+                        <span class="text-base leading-none">📋</span>
+                        <span>Draft Board</span>
+                    </button>
+                </div>
+
+                <!-- Home Indicator -->
+                <div class="h-4 bg-slate-950 flex justify-center items-center shrink-0">
+                    <div class="w-24 h-1 bg-slate-800 rounded-full"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= SCREEN 3: DRAFT BOARD VIEW ================= -->
+        <div class="flex flex-col items-center">
+            <span class="text-xs font-black uppercase tracking-widest text-slate-400 mb-3 bg-slate-800 px-3 py-1 rounded">Screen 3: Draft Board</span>
+            <!-- Outer Phone Frame -->
+            <div class="w-[375px] h-[667px] bg-slate-900 border-[8px] border-slate-800 rounded-[32px] overflow-hidden shadow-2xl relative flex flex-col select-none">
+                <!-- Status Bar -->
+                <div class="h-6 bg-slate-950 px-5 flex justify-between items-center text-[10px] text-slate-400 shrink-0 font-mono">
+                    <span>9:41 AM</span>
+                    <div class="flex items-center gap-1">
+                        <span class="text-emerald-400">● LIVE</span>
+                        <div class="w-4 h-2.5 bg-slate-400 rounded-sm"></div>
+                    </div>
+                </div>
+
+                <!-- Division and Header Ticker -->
+                <div class="bg-slate-950 border-b border-slate-800 shrink-0">
+                    <div class="px-3 py-2 flex justify-between items-center">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs">⚾️</span>
+                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-200">14W Draft (Mustang)</span>
+                        </div>
+                        <span class="text-[9px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded font-black uppercase tracking-wider">
+                            ROUND 3
+                        </span>
+                    </div>
+                    <!-- Current Pick Status Banner -->
+                    <div class="bg-slate-900/60 border-t border-slate-800/60 px-3 py-1.5 flex items-center justify-between text-[10px] font-mono">
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-slate-500">Pick 3.2:</span>
+                            <span class="font-bold text-amber-400">Green Monsters</span>
+                        </div>
+                        <span class="text-slate-500 font-bold">ON THE CLOCK</span>
+                    </div>
+                </div>
+
+                <!-- Horizontally Scrollable Grid -->
+                <div class="flex-1 bg-slate-950 overflow-x-auto preview-scroll flex">
+                    <!-- Team Column 1 -->
+                    <div class="w-[100px] border-r border-slate-800 shrink-0 flex flex-col h-full bg-slate-950/20">
+                        <div class="p-2 border-b border-slate-800 bg-slate-900/40 text-center shrink-0">
+                            <div class="text-[8px] font-black text-rose-400 uppercase tracking-wider">Pick 1</div>
+                            <div class="text-[9px] font-black text-white truncate">Blue Jays</div>
+                        </div>
+                        <div class="p-1 space-y-1 flex-1 overflow-y-auto preview-scroll">
+                            <div class="bg-slate-900/70 border border-blue-500/25 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-blue-400 uppercase font-bold font-mono">Pick 1.1</div>
+                                <div class="text-[9px] font-bold text-white truncate">Bobby S.</div>
+                            </div>
+                            <div class="bg-slate-900/70 border border-blue-500/25 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-blue-400 uppercase font-bold font-mono">Pick 2.9</div>
+                                <div class="text-[9px] font-bold text-white truncate">Joey G.</div>
+                            </div>
+                            <div class="bg-slate-950/50 border border-dashed border-slate-800 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-slate-600 uppercase font-bold font-mono">Pick 3.1</div>
+                                <div class="text-[8px] font-bold text-slate-500">Pending</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Team Column 2 (Current Turn on Clock) -->
+                    <div class="w-[105px] border-r border-amber-500/20 shrink-0 flex flex-col h-full bg-amber-500/5">
+                        <div class="p-2 border-b border-amber-500/10 bg-amber-500/10 text-center shrink-0">
+                            <div class="text-[8px] font-black text-amber-400 uppercase tracking-wider">Pick 2</div>
+                            <div class="text-[9px] font-black text-white truncate">Green Monsters</div>
+                        </div>
+                        <div class="p-1 space-y-1 flex-1 overflow-y-auto preview-scroll">
+                            <div class="bg-slate-900/70 border border-blue-500/25 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-blue-400 uppercase font-bold font-mono">Pick 1.2</div>
+                                <div class="text-[9px] font-bold text-white truncate">Billy K.</div>
+                            </div>
+                            <div class="bg-slate-900/70 border border-blue-500/25 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-blue-400 uppercase font-bold font-mono">Pick 2.8</div>
+                                <div class="text-[9px] font-bold text-white truncate">Sammy D.</div>
+                            </div>
+                            <div class="bg-amber-400/20 border border-amber-400/50 rounded p-1.5 text-center animate-pulse">
+                                <div class="text-[7px] text-amber-400 uppercase font-black font-mono">Pick 3.2</div>
+                                <div class="text-[8px] font-black text-white">UP NEXT</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Team Column 3 -->
+                    <div class="w-[100px] border-r border-slate-800 shrink-0 flex flex-col h-full">
+                        <div class="p-2 border-b border-slate-800 bg-slate-900/40 text-center shrink-0">
+                            <div class="text-[8px] font-black text-rose-400 uppercase tracking-wider">Pick 3</div>
+                            <div class="text-[9px] font-black text-white truncate">Red Sox</div>
+                        </div>
+                        <div class="p-1 space-y-1 flex-1 overflow-y-auto preview-scroll">
+                            <div class="bg-slate-900/70 border border-blue-500/25 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-blue-400 uppercase font-bold font-mono">Pick 1.3</div>
+                                <div class="text-[9px] font-bold text-white truncate">Mickey R.</div>
+                            </div>
+                            <div class="bg-slate-900/70 border border-blue-500/25 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-blue-400 uppercase font-bold font-mono">Pick 2.7</div>
+                                <div class="text-[9px] font-bold text-white truncate">Toby F.</div>
+                            </div>
+                            <div class="bg-slate-950/50 border border-dashed border-slate-800 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-slate-600 uppercase font-bold font-mono">Pick 3.3</div>
+                                <div class="text-[8px] font-bold text-slate-500">Pending</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Team Column 4 -->
+                    <div class="w-[100px] border-r border-slate-800 shrink-0 flex flex-col h-full">
+                        <div class="p-2 border-b border-slate-800 bg-slate-900/40 text-center shrink-0">
+                            <div class="text-[8px] font-black text-rose-400 uppercase tracking-wider">Pick 4</div>
+                            <div class="text-[9px] font-black text-white truncate">Pirates</div>
+                        </div>
+                        <div class="p-1 space-y-1 flex-1 overflow-y-auto preview-scroll">
+                            <div class="bg-slate-900/70 border border-blue-500/25 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-blue-400 uppercase font-bold font-mono">Pick 1.4</div>
+                                <div class="text-[9px] font-bold text-white truncate">Gerritt C.</div>
+                            </div>
+                            <div class="bg-slate-900/70 border border-blue-500/25 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-blue-400 uppercase font-bold font-mono">Pick 2.6</div>
+                                <div class="text-[9px] font-bold text-white truncate">Andrew M.</div>
+                            </div>
+                            <div class="bg-slate-950/50 border border-dashed border-slate-800 rounded p-1.5 text-center">
+                                <div class="text-[7px] text-slate-600 uppercase font-bold font-mono">Pick 3.4</div>
+                                <div class="text-[8px] font-bold text-slate-500">Pending</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bottom Tab Navigation Bar (Dual Tab Concept) -->
+                <div class="bg-slate-950 border-t border-slate-800 h-14 flex shrink-0">
+                    <button class="flex-1 flex flex-col items-center justify-center gap-1 text-[9px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-200">
+                        <span class="text-base leading-none">⚾️</span>
+                        <span>Player Pool</span>
+                    </button>
+                    <button class="flex-1 flex flex-col items-center justify-center gap-1 text-[9px] font-black uppercase tracking-widest text-blue-500 bg-slate-900 border-t-2 border-blue-500">
+                        <span class="text-base leading-none">📋</span>
+                        <span>Draft Board</span>
+                    </button>
+                </div>
+
+                <!-- Home Indicator -->
+                <div class="h-4 bg-slate-950 flex justify-center items-center shrink-0">
+                    <div class="w-24 h-1 bg-slate-800 rounded-full"></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Info Footer -->
+    <div class="mt-16 text-center max-w-xl text-slate-500 text-xs leading-relaxed">
+        <p class="font-semibold uppercase tracking-wider text-[10px] text-slate-400 mb-2">Architectural Highlights</p>
+        <p>
+            Option B uses a highly responsive bottom navigation selector tailored for mobile touch screens. The horizontal scrolling team grid makes efficient use of small displays without sacrificing complete context, and the login flow has been refactored with larger touch endpoints to conform to modern UX guidelines.
+        </p>
+    </div>
+
+</body>
+</html>

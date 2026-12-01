@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "draftSettings": {
+      "title": "Draft Settings",
+      "description": "Global settings for the draft season",
+      "type": "object",
+      "properties": {
+        "playersSheetUrl": { "type": "string" },
+        "teamsSheetUrl": { "type": "string" },
+        "rounds": { "type": "number" },
+        "phase": { "type": "string", "enum": ["setup", "commissioner_review", "coach_review", "drafting", "complete"] },
+        "theme": { "type": "string" },
+        "lastSync": { "type": "string" }
+      },
+      "required": ["rounds", "phase"]
+    },
+    "team": {
+      "title": "Team",
+      "description": "A draft team",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "owner": { "type": "string" },
+        "practiceDay": { "type": "string" },
+        "coachEmails": { 
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Up to 2 emails allowed per team for private access"
+        }
+      },
+      "required": ["id", "name", "owner"]
+    },
+    "player": {
+      "title": "Player",
+      "description": "A baseball player rostered for the season",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "overall": { "type": "number" },
+        "normalizedScore": { "type": "number" },
+        "projectedRound": { "type": "number" }
+      },
+      "required": ["id", "name", "overall"]
+    },
+    "pick": {
+      "title": "Draft Pick",
+      "description": "An assignment of a player to a team round",
+      "type": "object",
+      "properties": {
+        "round": { "type": "number" },
+        "teamId": { "type": "string" },
+        "playerId": { "type": "string" }
+      },
+      "required": ["round", "teamId", "playerId"]
+    },
+    "draftState": {
+      "title": "Draft State",
+      "description": "The current turn information",
+      "type": "object",
+      "properties": {
+        "currentTurn": { "type": "object" },
+        "turnIndex": { "type": "number" },
+        "turnOrder": { "type": "array" }
+      }
+    },
+    "season": {
+      "title": "Season",
+      "description": "A specific baseball season",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "year": { "type": "number" },
+        "type": { "type": "string", "enum": ["SPRING", "FALL"] },
+        "status": { "type": "string", "enum": ["planning", "live", "completed"] },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "year", "type", "status", "isActive"]
+    },
+    "divisionConfig": {
+      "title": "Division Config",
+      "description": "Configuration for a division in a specific season",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "teamsCount": { "type": "number" },
+        "rosterMax": { "type": "number" },
+        "commishName": { "type": "string" },
+        "commishEmail": { "type": "string" }
+      },
+      "required": ["id", "teamsCount", "rosterMax", "commishName", "commishEmail"]
+    }
+  },
+  "firestore": {
+    "/config/system": { "schema": "object", "description": "Global system configuration" },
+    "/namespaces/{namespaceId}": { "schema": "object", "description": "Root of isolated division environment" },
+    "/namespaces/{namespaceId}/settings/current": { "schema": "draftSettings", "description": "Namespaced draft configuration" },
+    "/namespaces/{namespaceId}/teams/{teamId}": { "schema": "team", "description": "Isolated teams" },
+    "/namespaces/{namespaceId}/players/{playerId}": { "schema": "player", "description": "Isolated players" },
+    "/namespaces/{namespaceId}/picks/{roundTeamKey}": { "schema": "pick", "description": "Namespaced assignments" },
+    "/namespaces/{namespaceId}/state/turn": { "schema": "draftState", "description": "Namespaced turn logic" },
+    "/namespaces/{namespaceId}/admins/{email}": { "schema": "object", "description": "Isolated administrators" },
+    "/namespaces/{namespaceId}/history/{docId}": { "schema": "object", "description": "Draft undo history" }
+  }
+}

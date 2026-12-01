@@ -1,0 +1,85 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- HELPERS ---
+    function isSignedIn() { return request.auth != null; }
+    
+    // Super Admin: Standard hardcoded email check
+    function isSuperAdmin() { 
+      return isSignedIn() && request.auth.token.email == "14thwardyouthbaseball@gmail.com";
+    }
+
+    // Namespace Admin helper
+    function isNamespaceAdmin(namespaceId) {
+      return isSuperAdmin() || (
+        isSignedIn() && 
+        exists(/databases/$(database)/documents/namespaces/$(namespaceId)/admins/$(request.auth.token.email.lower()))
+      );
+    }
+
+    // Relaxed regex to allow dots and @ common in some IDs (like emails)
+    function isValidId(id) { 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.\\@]+$'); 
+    }
+
+    // --- CORE ROUTES ---
+
+    // Public Collections (Global Config)
+    match /config/{docId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // Isolated Namespaces
+    match /namespaces/{namespaceId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+
+      match /settings/{docId} {
+        allow read: if true;
+        allow write: if isNamespaceAdmin(namespaceId);
+      }
+
+      match /teams/{teamId} {
+        allow read: if true;
+        allow write: if isNamespaceAdmin(namespaceId);
+      }
+
+      match /players/{playerId} {
+        allow read: if true;
+        allow write: if isNamespaceAdmin(namespaceId);
+      }
+
+      match /picks/{pickId} {
+        allow read: if true;
+        allow write: if isNamespaceAdmin(namespaceId);
+      }
+
+      match /state/{stateId} {
+        allow read: if true;
+        allow write: if isNamespaceAdmin(namespaceId);
+      }
+
+      match /history/{docId} {
+        allow read: if true;
+        allow write: if isNamespaceAdmin(namespaceId);
+      }
+
+      match /admins/{adminEmail} {
+        allow read: if true;
+        allow write: if isSuperAdmin();
+      }
+
+      // Scout data (Bullpen)
+      match /scout/{teamId} {
+        allow read: if isSignedIn();
+        allow write: if isNamespaceAdmin(namespaceId);
+      }
+    }
+  }
+}
