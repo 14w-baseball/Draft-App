@@ -1,0 +1,52 @@
+# On-demand Claude: mention @claude in an issue, PR comment, or review.
+# Only users with write access to this repo can trigger it (action default).
+# Auth: workload identity federation (GitHub OIDC -> short-lived Claude API token).
+# No API key secret. IDs below are repository *variables* (not secrets):
+#   ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID,
+#   ANTHROPIC_FEDERATION_RULE_ID_PR    (subject repo:14w-baseball/Draft-App:pull_request)
+#   ANTHROPIC_FEDERATION_RULE_ID_MAIN  (subject repo:14w-baseball/Draft-App:ref:refs/heads/main)
+# Setup: https://platform.claude.com/docs/en/manage-claude/workload-identity-federation
+name: Claude (@claude mentions)
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+  issues:
+    types: [opened, assigned]
+
+jobs:
+  claude:
+    if: |
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write        # may push to PR/feature branches; protect `main` so it can never push there
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read          # lets Claude read CI results on PRs
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Run Claude Code
+        uses: anthropics/claude-code-action@v1
+        with:
+          # PR review events may carry the pull_request OIDC subject; comments/issues run on main.
+          anthropic_federation_rule_id: ${{ startsWith(github.event_name, 'pull_request') && vars.ANTHROPIC_FEDERATION_RULE_ID_PR || vars.ANTHROPIC_FEDERATION_RULE_ID_MAIN }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          claude_args: |
+            --max-turns 30
+            --allowedTools "Bash(npm ci),Bash(npm run test),Bash(npm run lint:v2),Bash(npm run build)"
+            --append-system-prompt "Follow AGENTS.md and docs/SPEC.md. Never push to main. Draft logic changes need Vitest tests."
