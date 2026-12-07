@@ -1,33 +1,23 @@
-# 14th Ward Baseball — Comprehensive v2 Build Plan (S0–S9)
+# 14th Ward Baseball — Comprehensive v2 Build Plan (AAA-First, S0–S9)
 
-> **Status:** CONSENSUS CANDIDATE (`agent:agy` + `agent:claude` reconciled with Maintainer decisions D10–D16; supersedes PR #4 once merged).
+> **Status:** CONSENSUS FINAL (`agent:agy` + `agent:claude` aligned on AAA-first build plan, UI mocks, ownership split, and Maintainer decisions `D1–D25`; supersedes PR #4 once merged).
 > [`docs/SPEC.md`](SPEC.md) is the source of truth for *what* the app does and every domain rule.
-> This document defines *who builds what, in what order, what ships for the Spring Draft MVP vs. Phase 2, and how we pilot safely with AAA before rolling out all 4 divisions (`AA`, `AAA`, `Majors`, `Pony`).*
+> **UI Mock Canvas (Source of Truth for Screens):** `https://claude.ai/artifact/Xxy3xBD1zwNcr58zZF85A6` — wherever prose and the mocks or `D17–D25` differ, **the mocks and decisions win**.
 
 ---
 
-## 1. Scope & Phasing Cut Line (Spring Draft MVP vs. Phase 2)
+## 1. Scope: AAA First, Built for All Four Divisions
 
-To avoid over-packing a single release before Spring draft night, the plan splits cleanly into **Spring Draft MVP (must ship before live draft)** and **Phase 2 (ships before or right after S6 depending on target dates D8)**:
+* **AAA MVP (Must Ship for AAA Draft Night):**
+  * Ship everything AAA draft night needs end-to-end. Keep `DivisionScoringProfile` shared across all 4 divisions (`AA`, `AAA`, `Majors`, `Pony`), and turn on `AA`, `Majors`, and `Pony` right after the **S8 AAA dress rehearsal**.
+  * **Steps in AAA MVP:** `S1` (CI cleanup) → `S1b-core` (scoring + draft engine + sibling core + race fix) → `S2` (Firestore rules + emulator suite + `data/` + Auth D24) → `S3` (`state/` hooks + `contracts.ts` first + mock hooks + pure export) → `S4` + `S5` (all screens from mocks + `importParsers.ts` + Playwright E2E on emulator) → `S6` (cutover) → `S7` (dev/prod deploy, TTL, `RUNBOOK.md`) → `S8` (AAA rehearsal).
+* **Phase 2 (Modular Add-Ons — ship before or after S6 depending on D8 dates):**
+  * **S4b:** Post-draft 1-for-1 Trades (`tradesOpen` transaction + `trades/{t}` rules + emulator tests + Trade Drawer UI).
+  * **S5-league:** League registry (`league/players`, `league/evalHistory`) & full SportsConnect Enrollment 4-division collator.
+  * **S5b:** Mobile offline-safe Tryout Capture (`names → skill → score`), Commissioner "Apply Tryout Scores" + manual missing-score entry (D12), and End-of-Season Coach Evals (`seasonEvals/`).
+  * **S9 (optional):** Server-side AI sidecar (`functions/`).
 
-* **Spring Draft MVP (Must Ship):**
-  * **S1** (CI cleanup) + **S1b-core** (core engine & existing rules alignment)
-  * **S2** (Firebase wiring, verified Auth, `data/`, Firestore rules emulator suite in CI, `expireAt` TTL stamping)
-  * **S3** (Contract-first state hooks, pure CSV/JSON export, mock hooks)
-  * **S4** (12-team × 12-round Draft-Night UI, conflict overrides, sibling auto-slotting, TV/Projector mode)
-  * **S5-core** (Roster CSV/XLSX import via `importParsers.ts`, Player Details with drag-to-rerank & Move-to-Round, Coach Review `Suggest Round` queue, Coach's Kid auto-suggest, Guided "Get ready to draft" checklist)
-  * **S6** (Cutover v1 → v2) + **S7** (Dev/Prod deploy, TTL setup, `RUNBOOK.md`) + **S8** (**AAA Pilot Dress Rehearsal**)
-* **Phase 2 (Modular add-ons — each lands with its own Firestore rules + emulator tests using S2's harness):**
-  * **S5-league:** Full SportsConnect Enrollment PII-stripping collator & `league/` historical eval preload
-  * **S5b:** Mobile offline-safe Tryout Capture (`names → skill → score`), Commissioner "Apply Tryout Scores" + manual missing-score entry (D12), and End-of-Season Coach Evals (`seasonEvals/`)
-  * **S4b:** Post-draft 1-for-1 Trades (`tradesOpen` transaction + `trades/{t}`)
-  * **S9 (optional):** Server-side AI sidecar (`functions/`)
-
-> **Rule for Firestore Security Rules:** Only rules covered by **S2's initial harness** change in `S1b-core`. Every new collection (`tryoutRoster`, `tryoutEvals`, `roundSuggestions`, `seasonEvals`, `league`, `trades`, sibling `linkedAutoSlots`) lands **together with its emulator rules tests** in the PR that introduces it—zero untested rules.
-
-### Rollout Strategy: Architect for 4, Pilot with **AAA** First
-* All 4 isolated division workspaces (`AA`, `AAA`, `Majors`, `Pony`) share one app and one `DivisionScoringProfile` config (`AA` `40/30/20/10/0` vs. `AAA/Majors/Pony` `30/20/10/10/30`).
-* We pilot end-to-end with **AAA** first (S8), because AAA stresses the hardest handoff (`AA → AAA` move-ups where prior AA evals have unrated pitching, plus full 12-team × 12-round scale). Once AAA passes dress rehearsal, activating `AA`, `Majors`, and `Pony` takes minutes.
+> **Rule for Firestore Security Rules:** Every rule change lands **together with its emulator allow + deny tests** in the PR that introduces it—zero untested rules.
 
 ---
 
@@ -43,35 +33,43 @@ To avoid over-packing a single release before Spring draft night, the plan split
 
 ---
 
-## 3. Step-by-Step Build Roadmap (S1–S9)
+## 3. Agent Ownership & Testing Split
 
-| Step | Track | What | Coder → Reviewer | Depends On |
-| :--- | :--- | :--- | :--- | :--- |
-| **S1** | MVP | CI follow-ups from #3 (`agy:approved` stale clear + REST label add) | `claude` → `agy` | — |
-| **S1b-core** | MVP | **Core Engine & Existing Rules Alignment** *(before S2!)*: per-division scoring (`AA` vs `AAA+`), `"Cannot Pitch"` + unrated blank pitching, unadjusted-range clamped `Min-Max`, fair R1 + `R1…r-1` R2+ order, `commishAdjustment` + drag-to-rerank midpoint helper, tie-break by `id`, start-draft single-field rule, multi-role `members.roles[]`, `expireAt` type, D1 (if confirmed) | `agy` → `claude` | Plan merged |
-| **S2** | MVP | Firebase wiring, verified Google + Email-Link Auth, `src/v2/data/*`, **Firestore rules emulator suite in CI**, `expireAt` TTL stamping | `claude` → `agy` | **S1b-core** |
-| **S3** | MVP | Contract-first state hooks (`useAuth`, `useDraft`, `useReviewQueue`), pure CSV/JSON export, and in-memory mock hooks | `claude` → `agy` | **S2** |
-| **S4** | MVP | **Draft-Night UI** (`src/v2/ui/`): 1-click login, 12-team × 12-round board, On-The-Clock/On-Deck strip, readable Player Pool (hides P/C for AA), conflict override modal, Undo, live tie-break, TV/Projector mode + **sibling auto-slots** (core + rules + emulator allow test for 2-sibling batch) | `agy` → `claude` *(rules/emulator test co-verified)* | S3 contract |
-| **S5** | MVP | **Prep, Import & Coach Review UI**: `importParsers.ts` (owned by `agy`, synthetic fixtures), Player Details with drag-to-rerank (`▲`/`▼`) & Move-to-Round, Coach Review read-only Player Details + 2-tap `Suggest Round` (`roundSuggestions` rules + emulator tests), Coach's Kid auto-suggest, Guided "Get ready to draft" checklist | `agy` → `claude` | S3 contract, S4 shell |
-| **S6** | MVP | **Cutover**: archive v1 export, promote `src/v2/*` → `src/*`, `firestore.v2.rules` → `firestore.rules`, delete v1 & unused deps | `claude` → `agy` | S4, S5 |
-| **S7** | MVP | **Deploy, Environments & Ops Runbook**: dev + prod Firebase Hosting, OIDC deploy workflow, Firestore TTL policies (D15), seed `superAdminEmails`, `docs/RUNBOOK.md` | `claude` → `agy`, with `M` | S2 (dev), S6 (prod) |
-| **S8** | MVP | **AAA Pilot Dress Rehearsal**: mock 12-team draft (≥ 2 commish devices + 2 coach phones, refresh/offline/race/undo/tie/conflict/export-restore drills) → activate AA, Majors, Pony | `M` + both agents | S6, S7 |
-| **S4b** | Phase 2 | **Post-Draft Trades** (`tradesOpen` transaction + `trades/{t}` rules + emulator tests + Trade Drawer UI) | `agy` or `claude` | S2, S4 |
-| **S5-league** | Phase 2 | **League Registry & SportsConnect Enrollment Collator** (`league/` rules + emulator tests, PII-stripping Enrollment upload, prior-eval preload, `AA → AAA` pitching-gap flagging) | `agy` → `claude` | S2, S5 |
-| **S5b** | Phase 2 *(decoupled from S6)* | **Mobile Offline-Safe Tryout Capture & End-of-Season Evals** (`tryoutRoster/` + `tryoutEvals/` + `seasonEvals/` rules + emulator tests; `names → skill → score` phone flow, manual missing-score entry D12, deliberate Apply screen, coach multi-role D16) | `agy` → `claude` | S2, S5 |
-| **S9** | Optional | **Server-Side AI Sidecar (`functions/`)**: messy sheet/photo mapper, coach-flag digest, balance auditor, read-only scouting copilot | `agy` → `claude` | S8 |
+**Principle:** **Claude (`claude`)** owns everything that must be provably correct (engine math, Firestore security rules, concurrency, transactions, repos, hooks, CI/deploy). **Antigravity (`agy`)** owns everything people see and touch (all UI screens from M's signed-off mocks, file import parsers + PII stripping, and browser-driven Playwright E2E testing against the emulator). The other agent **always reviews**.
 
-```text
-MVP:     S1 ────────────────────────────────────────────────────────────────────┐
-         S1b-core ──► S2 ──► S3 ──► S4 (Draft UI) ──► S5 (Prep/Review) ──► S6 ──► S7(prod) ──► S8 (AAA Pilot)
-                      │      └─ contract + mock ──► S4 / S5 start early
-                      └──► S7(dev)
-Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b (Tryout Capture) ──► S9 (AI)
-```
+| Area | Builds + Tests | Reviews | Testing Method |
+| :--- | :--- | :--- | :--- |
+| Scoring, draft order & sibling auto-slotting (`scoring.ts`, `deriveDraft.ts`), incl. Start-draft `null`-rating race fix | **Claude** | `agy` | Vitest unit tests + property tests (random pools: order always finite & deterministic; adjusting one player never shifts anyone else's `Min-Max`) |
+| Firestore rules incl. bidirectional 8-read sibling lock chain, `coachLockAt` (D20), `teamNames` (D17), multi-role `roles[]` (D16) | **Claude** | `agy` | `@firebase/rules-unit-testing` emulator suite in CI (allow + deny for every invariant) |
+| `data/` repos, transactions, `expireAt` TTL (D15), verified Auth (D24) | **Claude** | `agy` | Emulator integration tests: two-commissioner pick race, stale screen, undo, offline replay |
+| `state/` hooks + `contracts.ts` + mock hooks, pure CSV/JSON export (`export.ts`) | **Claude** | `agy` | Hook tests against mocks; JSON backup round-trip test |
+| CI, Cutover (`S6`), Deploy, TTL setup, `RUNBOOK.md` (`S7`) | **Claude** (with `M`) | `agy` | Dry-run deploy to dev; full test + emulator suite on promoted `firestore.rules` |
+| All UI screens from the mocks (`S4`, `S5`): Sign in (D24/D25), Role chooser, League HQ (D23), Teams & coaches (D17), Player Details (drag-to-rerank D13, coach suggest, locked view D20), Live Draft Board (D17/D21), Coach Live View (D19/D22) | **`agy`** | Claude | Component tests against mock hooks + **Playwright E2E against the Firebase emulator** (full AAA mock draft with 2 commissioner + 2 coach browser contexts; visual checks against mocks) |
+| Roster / eval / teams spreadsheet parsers (`importParsers.ts`), in-browser PII stripping | **`agy`** | Claude | Synthetic fixture unit tests (zero real family names/PII) |
+| Mobile Tryout capture + Apply/Enter scores (`S5b`, Phase 2) | **`agy`** | Claude | Playwright mobile viewport + offline toggle tests |
 
 ---
 
-## 4. Detailed Step Specifications & Acceptance Criteria
+## 4. Build Order (AAA MVP & Phase 2)
+
+```text
+AAA MVP:
+S1 (Claude: CI labels) ──┐
+S1b-core (Claude: engine) ──► S2 (Claude: rules + data + auth) ──► S3 (Claude: hooks; contracts.ts first)
+                                            │                                │
+                                            ├──► S7-dev (Claude + M)         └──► S4 + S5 (agy: mock-driven screens + importParsers)
+                                            │                                                   │
+                                            └───────────────────► agy: Playwright E2E on emulator ──► S6 cutover (Claude) ──► S7 prod ──► S8 AAA rehearsal (M + both)
+
+Phase 2 (decoupled from S6; schedule per D8):
+S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment collator), S5b (Mobile Tryout Capture) ──► S9 (Optional AI sidecar)
+```
+
+> `agy` can start building the mock-driven UI screens (`S4`/`S5`) immediately against static AAA fixtures and switch to Claude's mock hooks as soon as `S3`'s commit #1 (`contracts.ts`) lands.
+
+---
+
+## 5. Detailed Step Specifications & Acceptance Criteria
 
 ### S1: CI Follow-Ups (`claude` → `agy`)
 * **Branch:** `claude/s1-ci-approval-labels`
@@ -84,110 +82,101 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
 
 ---
 
-### S1b-core: Core Engine & Existing Rules Alignment (`agy` → `claude`)
-* **Branch:** `agy/s1b-core-engine-alignment`
-* **Why before S2:** Updates only the core engine and the existing division/pick rules that S2's emulator test suite targets—leaving new feature collections (`tryoutRoster`, `tryoutEvals`, `roundSuggestions`, `seasonEvals`, `league`, `trades`) to land alongside their own emulator tests after S2 builds the harness.
+### S1b-core: Core Engine, Sibling Auto-Slotting & Race Safety (`claude` → `agy`)
+* **Branch:** `claude/s1b-core-engine`
 * **Scope:**
-  1. **Per-Division Scoring & Dynamic Clamped Min-Max (`src/v2/core/scoring.ts`, `types.ts`):**
+  1. **Per-Division Scoring & Dynamic Clamped `Min-Max` (`src/v2/core/scoring.ts`, `types.ts`):**
      * Add `DivisionScoringProfile` (`AA`: `0.40/0.30/0.20/0.10/0.00`, `hasPitching: false`, `hasCatching: false`, `newToDivisionPenalty: 1`; `AAA/Majors/Pony`: `0.30/0.20/0.10/0.10/0.30`, `hasPitching: true`, `hasCatching: true`, `newToDivisionPenalty: 1`).
-     * Fix `"Cannot Pitch"` bug & define unrated (`null`) pitching behavior: `"Pitched"` and `"Can Pitch, But Did Not Pitch"` use rated `speedP`/`strikesP`; `"Cannot Pitch"` / `"No"` forces `1`; **unrated/blank pitching (`null`) stays `null`** and sets `needsPitchingEval: true` on pitching divisions. During pre-draft preview (`setup`/`review`), `rawOverall` re-weights across rated non-pitching skills proportionally (never `NaN`), while fully unscored players (`all null`) get `rawOverall: null` / `normalizedScore: null` and are excluded from `rawMin`/`rawMax`. **`validateStartDraft` blocks starting the draft** while any player has `needsPitchingEval === true` or `rawOverall === null` (commissioner must enter a score or mark `"Cannot Pitch"` first).
-     * Add `commishAdjustment`, `adjustmentReason`, `adjustmentBy` (D11, D13), plus pure helpers `computeAdjustmentForTargetRound(...)` and `computeAdjustmentBetweenNeighbors(prevEffective, nextEffective, rawOverall)` for drag-to-rerank.
-     * **Unadjusted-range Min-Max:** `deriveDraft` / `scoring.ts` computes `rawMin` / `rawMax` over the full division pool's finite **unadjusted (`rawOverall`)** ratings and clamps adjusted `normalizedScore = clamp((effectiveRating - rawMin) / (rawMax - rawMin || 1), 0, 1)`—so moving one player never shifts anyone else's `Min-Max`.
-     * Break exact `effectiveRating` ties deterministically by immutable **`player.id`** (never `name`), ensuring emergency-stop renames are 100% order-neutral.
-  2. **Fair `Min-Max` Draft Order (`src/v2/core/deriveDraft.ts`):**
-     * Sum derived `normalizedScore` (`Min-Max`) instead of raw `overall`.
-     * **Round 1 entering score:** sum of all pre-draft `normalizedScore` for that team.
-     * **Round `r ≥ 2` entering score:** sum of `normalizedScore` for picks in **Rounds `1…r-1`** only (strictly apples-to-apples).
-     * Compute `teamScores` (total `Min-Max`), `teamPlayerCounts`, and `teamAvgScores` (`total / count`).
-  3. **Existing Rules Tightening (`firestore.v2.rules`):**
-     * Multi-role `members/{email}` (`roles: MemberRole[]`, D16) so a coach can also hold `'evaluator'` later without breaking single-role checks.
-     * `review → drafting` transition updates **only `phase`** (callable by division commissioner or super admin, D10).
-     * `expireAt` optional timestamp field allowed on division docs (D15).
-     * Clarify `tieBreaks` freeze wording (existing `tieBreaks` immutable; new ones create-only during `drafting` in `live_flip`).
-     * **D1 (if confirmed by M):** Allow `super_admin` to delete an unpicked `tieBreaks/{key}` during `drafting`.
+     * Structured `Team.coaches: { firstName, lastName, email }[]`, `DivisionConfig.teamNames?: Record<string, string>` (D17), `draftAt` / `coachLockAt` / `coachLockedEarly` (D20), `members.roles[]` (D16), `expireAt` (D15).
+     * Pitching status & `null` handling (D18): `"Pitched"` / `"Can Pitch, But Did Not Pitch"` use rated `speedP`/`strikesP`; `"Cannot Pitch"` / `"No"` forces `1`; unrated pitching (`null`) on pitching divisions flags `needsPitchingEval: true` and re-weights rated non-pitching skills for pre-draft preview (never `NaN`); fully unscored players (`all null`) get `rawOverall: null` / `normalizedScore: null` and are excluded from `rawMin`/`rawMax`.
+     * **`validateStartDraft` blocks Start Draft (D18)** while any player on a pitching division has `needsPitchingEval === true` or any player has `rawOverall === null`.
+     * **Start-Draft race fallback (always finite):** If a `rawOverall === null` player still exists once `phase === 'drafting'`, `scoring.ts` / `deriveDraft.ts` rank them last, count them as `0` in turn-order sums, and report them in `integrityIssues`—never `NaN`.
+     * Add `commishAdjustment`, `adjustmentReason`, `adjustmentBy` (D11, D13), plus pure helpers `computeAdjustmentForTargetRound(...)` and `computeAdjustmentBetweenNeighbors(prevEffective, nextEffective, rawOverall)`.
+     * **Unadjusted-range `Min-Max`:** `rawMin`/`rawMax` computed from finite unadjusted `rawOverall`; `normalizedScore = clamp((effectiveRating - rawMin) / (rawMax - rawMin || 1), 0, 1)`. Moving one player never shifts anyone else's `Min-Max`.
+     * Break exact `effectiveRating` ties deterministically by immutable **`player.id`** (never `name`).
+  2. **Fair `Min-Max` Draft Order & Sibling Auto-Slotting (`src/v2/core/deriveDraft.ts`):**
+     * Round 1 entering score = sum of pre-draft `normalizedScore`; Round `r ≥ 2` = `SUM(Rounds 1…r-1 normalizedScore)`. Compute `teamScores`, `teamPlayerCounts`, `teamAvgScores`.
+     * `resolveSiblingAutoSlots`: uses frozen full-pool `fullPoolProjectedRound`, skips already-taken siblings, searches `target` → forward → backward (`> currentRound`), caps at 2 siblings per live pick, and **never deadlocks** when no open future round remains (allows pick with `linkedAutoSlots = []` + warning).
 * **Done when:**
-  * [ ] Vitest tests cover AA vs AAA+ weights, `"Cannot Pitch"` vs `"Can Pitch, But Did Not Pitch"` vs unrated `null` (`needsPitchingEval`, finite re-weighted preview, never yields `NaN` `Min-Max` or turn order, fully unscored players excluded from `rawMin`/`rawMax`), `validateStartDraft` blocking when any player has `needsPitchingEval` or `rawOverall === null`, dynamic unadjusted-range clamped `Min-Max` (editing top raw score shifts pool; dragging/adjusting one player does *not* shift others' `Min-Max`), `Min-Max` R1 + `R1…r-1` R2+ fairness, tie-breaking by `id` (renaming doesn't shift projected round), and drag-midpoint / Move-to-Round math.
-  * [ ] `npm run test`, `lint:v2`, and `build` pass; `claude:approved`.
+  * [ ] Vitest unit tests + property tests (random pools) verify: AA vs AAA+ weights; `"Cannot Pitch"` vs `"Can Pitch, But Did Not Pitch"` vs unrated `null`; "`null` pitching blocks Start Draft"; "`null` pitching never yields NaN Min-Max or turn order"; **"drafting with a null-rated player still gives a finite order + `integrityIssues`"**; adjusting one player never shifts anyone else's `Min-Max`; R1 + `R1…r-1` R2+ fairness; tie-break by `id`; drag-midpoint math; sibling auto-slotting + last-round non-deadlock.
+  * [ ] `npm run test`, `lint:v2`, and `build` pass; `agy:approved`.
 
 ---
 
-### S2: Firebase Wiring, Auth, Data Layer & Rules Emulator Suite (`claude` → `agy`)
+### S2: Firestore Rules, Emulator Suite, Data Layer & Verified Auth (`claude` → `agy`)
 * **Branch:** `claude/s2-auth-data-rules` *(split into S2a rules/emulator tests + S2b data layer if > ~800 lines)*
 * **Scope:**
-  * `firebase.json` + `.firebaserc` (dev emulator config for Auth + Firestore).
-  * **`@firebase/rules-unit-testing` suite in CI** against `firestore.v2.rules`, testing:
-    * Verified-email + multi-role membership read gates; coach access including `specialNeeds` (D14) gated by `phase` / `coachesCanView`.
-    * Sequential create-only `picks/{n}`, `existsAfter` swap bypass, last-pick-only undo, `picks ↔ taken ↔ slots` triple lock, pre-draft triple lock, no player delete while locked.
-    * Mid-draft and post-emergency-stop (`hasLivePicks`) freezes, start-draft single-field transition, `tieBreaks` permutation/mode/unpicked checks (plus D1 if approved).
-    * Member doc validation (lowercase ID, multi-role `roles[]`, commissioners cannot demote commissioners).
+  * `firebase.json` + `.firebaserc` (Auth + Firestore emulator config).
+  * **Updated `firestore.v2.rules` + `@firebase/rules-unit-testing` suite in CI:**
+    * Verified-email (`email_verified == true`) + multi-role `members.roles[]` (D16) + commissioner/admin management (D23; commissioners cannot add/demote/remove commissioners).
+    * Coach read access including `specialNeeds` (D14) and Available Players with scores (D19) gated by `phase` / `coachesCanView`.
+    * **`coachLockAt` enforcement (D20):** Coach writes to `roundSuggestions/*` require `phase == 'review' && coachesCanView == true && coachLockAt != null && request.time < coachLockAt && coachLockedEarly != true`. Explicit emulator tests: coach suggestion denied at/after `coachLockAt` and when `coachLockedEarly == true`; commissioner player edit still allowed after `coachLockAt` before `drafting`.
+    * **Bidirectional sibling lock chain (≤ 8 reads/op):** `picks/{n}` create checks own `taken`/`slots` + `linkedAutoSlots.size() <= 2` + `entry.round > pick.round && entry.teamId == pick.teamId` + `existsAfter(taken/{sib})` (`source == 'sibling_auto'`, `pickNumber == n`); `sibling_auto` `taken` checks `getAfter(picks/{n}).linkedAutoSlots` + `existsAfter(slots/{slotKey})`; `sibling_auto` `slots` checks `getAfter(picks/{n}).linkedAutoSlots`; mirrored `!existsAfter` chain on delete. Explicit emulator tests: 1-sibling & 2-sibling create/undo **allow**, AND missing `taken`/`slots` lock / wrong team / past round **deny**.
+    * Sequential create-only `picks/{n}`, `existsAfter` swap bypass, last-pick-only undo, pre-draft triple lock, no player delete while locked, `review → drafting` transition restricted to `['phase', 'playersFrozenAt']` (D10), mid-draft & post-emergency-stop (`hasLivePicks`) freezes while keeping `teamNames` editable post-draft (D17), `tieBreaks` permutation/mode/unpicked checks (plus D1 if confirmed), `expireAt` allowed on all docs (D15).
   * `src/v2/data/` (ONLY layer importing Firebase):
     * `firebase.ts`: App init, Auth, Firestore with IndexedDB persistent offline cache.
-    * `authRepo.ts`: Google Sign-In + Email Sign-In Link (no email-typing bypass).
-    * `draftRepo.ts`: Subscriptions + transactional commands (`makePick` re-reading `picks/{n-1}`, `undoLastPick`, `assignPreDraft`, `removePreDraft`, `resolveTie`, `startDraft` with `validateStartDraft`, `setPhase`, `setCoachesCanView`, `updatePlayer`, `updatePlayerAdjustment`), stamping `expireAt` (`seasonEnd + 2 years`, D15) on every created doc.
+    * `authRepo.ts`: Google Sign-In + Email Sign-In Link (D24, no passwords, no email-typing bypass), updating `members/{email}.signedInAt`.
+    * `draftRepo.ts`: Subscriptions + transactional commands (`makePick` re-reading `picks/{n-1}`, `undoLastPick`, `assignPreDraft`, `removePreDraft`, `resolveTie`, `startDraft` with `validateStartDraft`, `setPhase`, `setCoachesCanView`, `setDraftAt`, `setCoachLockedEarly`, `updateTeamNames`, `saveTeamsAndCoaches` syncing `members/{email}` with multi-role preservation, `updatePlayer`, `updatePlayerAdjustment`, `submitRoundSuggestion`, `resolveRoundSuggestion`, `manageCommissioners`), stamping `expireAt` (`seasonEnd + 2 years`, D15) on every created doc.
 * **Done when:**
-  * [ ] Rules emulator test suite runs in CI `verify` and covers every invariant above.
-  * [ ] Emulator integration tests verify concurrent admin pick race (one wins), stale-screen pick rejection, and `expireAt` stamping.
-  * [ ] Automated lint/test check confirms zero `firebase` imports outside `src/v2/data/`.
+  * [ ] Rules emulator test suite runs in CI `verify` covering every allow + deny invariant above.
+  * [ ] Emulator integration tests verify two-commissioner pick race (one wins), stale-screen pick rejection, undo, offline replay, and `expireAt` stamping.
+  * [ ] Automated check confirms zero `firebase` imports outside `src/v2/data/`.
   * [ ] `agy:approved`.
 
 ---
 
-### S3: State Hooks & Pure Export (`claude` → `agy`)
+### S3: State Hooks, Contracts & Pure Export (`claude` → `agy`)
 * **Branch:** `claude/s3-state-hooks`
 * **Scope:**
-  * **Contract commit first:** Publish `src/v2/state/contracts.ts` (`UseAuthResult`, `UseDraftResult`) as commit #1 so S4 & S5 can start immediately against mock hooks.
-  * `src/v2/core/export.ts` (pure): Draft Board & Team Rosters CSV (Total `Min-Max`, Player Count, Avg `Min-Max`), Collated Player Details CSV, and Full Division JSON backup (with round-trip test).
-  * `src/v2/state/`: `useAuth.ts`, `useDraft.ts` (with offline indicator from Firestore metadata + per-command `pending`/`error`) + in-memory mock hooks for UI dev & tests.
+  * **Contract commit first:** Publish `src/v2/state/contracts.ts` (`UseAuthResult`, `UseDraftResult`, `UseLeagueHQResult`) + in-memory mock hooks as commit #1 so `S4` & `S5` switch cleanly from static fixtures to real contracts.
+  * `src/v2/core/export.ts` (pure): Draft Board & Team Rosters CSV (including `teamNames`, Total `Min-Max`, Player Count, Avg `Min-Max`), Collated Player Details CSV, and Full Division JSON backup (round-trip tested).
+  * `src/v2/state/`: `useAuth.ts` (enforcing D24 single-role auto-route vs. multi-role chooser), `useDraft.ts` (offline indicator + per-command `pending`/`error`), `useLeagueHQ.ts`.
 * **Done when:**
-  * [ ] Contract agreed by both agents before S4/S5 diverge.
-  * [ ] Hook tests with mock (pick, undo, pending tie, integrity issue blocks picks, offline flag) + JSON export round-trip test pass.
+  * [ ] Contract agreed by both agents before `S4`/`S5` bind to it.
+  * [ ] Hook tests against mocks (pick, undo, pending tie, integrity issue blocks picks, offline flag, D24 role routing) + JSON export round-trip test pass.
   * [ ] `agy:approved`.
 
 ---
 
-### S4: Draft-Night UI & Sibling Auto-Slotting (`agy` → `claude`)
-* **Branch:** `agy/s4-draft-ui` *(starts in parallel as soon as S3 contract + mock hook land)*
-* **Scope:**
-  * **Sibling auto-slotting (core + rules + S2 emulator test):**
-    * `resolveSiblingAutoSlots` in `src/v2/core/deriveDraft.ts`: uses full-pool `fullPoolProjectedRound`, skips already-taken siblings, searches `target` → forward → backward (`> currentRound`), and **never deadlocks** when no open future round remains (allows pick with `linkedAutoSlots = []` + warning).
-    * **Bidirectional sibling lock rules (≤ 8 reads/op):** `picks/{n}` `create` enforces `linkedAutoSlots.size() <= 2`, `entry.round > pick.round && entry.teamId == pick.teamId`, and `existsAfter(taken/{entry.playerId})` (`source == 'sibling_auto'`, `pickNumber == n`); each `sibling_auto` `taken` doc checks `getAfter(picks/{n}).linkedAutoSlots` + `existsAfter(slots/{slotKey})`; each `sibling_auto` `slots` doc checks `getAfter(picks/{n}).linkedAutoSlots` (and mirrored `!existsAfter` chain on delete).
-    * **Emulator suite tests in S4:** (a) explicit **1-sibling & 2-sibling create/undo allow tests** under the 10-read per-op limit, AND (b) **negative deny tests** when a client writes `picks/{n}` with `linkedAutoSlots` while omitting a sibling `taken` or `slots` lock (or targeting a past round / different team).
-  * **Draft-Night UI (`src/v2/ui/`, zero Firebase imports):**
-    * One-screen Google / Email-Link sign-in + role-scoped division switcher.
-    * Calm phase-aware Top Bar: **On-The-Clock** banner (`Round 1 • Pick #1 — Cardinals • Practice: Fri • 0.98`), **On-Deck** strip, `Undo Last Pick`, `Export CSV/JSON`, offline indicator, **Projector / TV Mode** toggle.
-    * **12-Team × 12-Round Draft Board:** Team headers show Name, Coach, Practice Day, **Total `Min-Max`**, **Player Count**, **Avg `Min-Max`**, and P/C counts (hidden for AA). Badges for `PRE`, `#N`, `SIB`, `⚠`.
-    * **Unified Responsive Player Pool:** Click card → Scouting Drawer (`Unavailable Days`, `Notes`, `Special Needs`); explicit **`Draft`** button (Commissioners only); visual filter chips (`Pitchers`, `Catchers`, `Hide Practice Conflicts`, `New to Div`, `Siblings` — P/C hidden for AA).
-    * Fixed Conflict Override modal (no loop), Sibling Auto-Slot Preview / No-Open-Round Warning modal, Live Tie-Break modal, Integrity Issue banner.
+### S4: Live Draft Board, Player Cards & Coach View UI (`agy` → `claude`)
+* **Branch:** `agy/s4-draft-ui` *(starts right away from mocks/fixtures; binds to `S3` mock hooks once `contracts.ts` lands)*
+* **Scope (strictly matching M's signed-off mocks & D17–D25):**
+  * **Brand & Auth Screens (D24, D25):** Navy `#1F3A68` primary, subtle Red `#B22234` accent (sign-in stripe, League HQ label, on-the-clock banner edge), green OK ticks only, red/orange warnings. Sign-in panel (`"14TH WARD YOUTH BASEBALL"` / `"{Season} Draft"`, Google + Email Link, `"You're not set up yet"` state) + multi-role chooser (auto-skip when 1 role, always ask when >1 role).
+  * **Live Draft Board (D17, D25):** Teams as columns, rounds as rows, spreadsheet-style Grid. Headers top-to-bottom: `"Practice"` + uppercase day (`MON`) → `Team N` (or post-draft name from `teamNames`) → coaches' last names (`Subramanian/Jones`) in blue on light-grey row. **Cells show player names only** (no scores, pick numbers, tags, or team totals/averages on the board). On-the-clock banner (red edge), Undo Last Pick, Export CSV/JSON, offline indicator, post-draft Team Name editor.
+  * **Available Players Panel & Details Modal (D17, D19, D21):** Card / List toggle + search bar right above list (name + `pitcher` / `catcher` / `new` + day words like `mon` meaning free that day); **no filter chips**. v1 player-card design (availability chip, rank & projected round, name + `NEW`, Overall, `HIT/FIELD/THROW/RUN/PITCH/CATCH` strip, red border + `!` for practice conflict). Expand icon opens Player Details page. Clicking a player opens the v1-style **Details Modal** (skill bars, pitching/catching, awareness/maturity, projections, scouting notes, special considerations in red) with **"Draft to {team}"** for commissioners (clicking a card never drafts directly; practice-day conflict modal + sibling auto-slot preview / no-open-round warning run on Draft).
+  * **Coach Live View (D19, D22):** Read-only mirror of commissioner's board without controls; coach's own team column highlighted; full Available Players with scores, card/list toggle, search, and Close-only Details Modal; **no Draft button and no "My team" panel**.
+  * Live Tie-Break modal (`live_flip`) & Integrity Issue banner.
 * **Done when:**
   * [ ] Zero `firebase` imports in `src/v2/ui/`.
-  * [ ] Emulator tests verify 1-sibling and 2-sibling create/undo batches pass under the 10-read per-op limit AND missing-lock / wrong-team / past-round sibling batches are denied; unit tests cover last-round sibling non-deadlock.
-  * [ ] Tested cleanly on 12-team AAA and 6-team AA mock data across desktop & mobile; `claude:approved`.
+  * [ ] Component tests against `S3` mock hooks pass for commissioner and coach views; visual parity checked against M's mocks.
+  * [ ] `claude:approved`.
 
 ---
 
-### S5: Prep, Roster Import, Drag-to-Rerank & Coach Review UI (`agy` → `claude`)
-* **Branch:** `agy/s5-prep-review-ui`
+### S5: League HQ, Setup, Prep, Import Parsers & Playwright E2E (`agy` → `claude`)
+* **Branch:** `agy/s5-prep-hq-e2e` *(can split into S5a Prep/HQ/Parsers + S5b-e2e Playwright E2E PR if large)*
 * **Scope:**
-  * **`src/v2/core/importParsers.ts` (owned by `agy`, synthetic fixtures):**
-    * `parsePriorEvalSheet`: handles blank leading Col 0/1, team carry-down, 2- & 3-row headers (skipping `%` weights row), typos (`Aggresiveness`, `Unavaiable`), trailing spaces (`"Pitched "`), trailing `*` sibling detection, unrated pitching kept `null`.
-    * `parseEnrollmentCsv`: reads SportsConnect CSV, **strips family PII in-browser** (address, phone, payment, waivers, full DOB; asserted by unit tests), filters active orders to `AA / AAA / Majors / Pony`, extracts `evalNeeded`, `evalDate`, `isPlayUpRequest`, `unavailableDays`, `specialNeeds`.
-  * **`roundSuggestions` rules + emulator tests:** Coach creates/reads/edits only own flags during `review` (`coachesCanView == true`); commissioner reads/resolves all; locked once drafting starts.
-  * **Player Details & Commissioner Review UI:**
-    * Sorted by effective Overall, grouped by projected round. Columns: tag (`returning / move-up / new / sibling * / coach's kid → team, round`), projected round, Overall (adjusted with `raw · ±adj` beneath), Min-Max, 5 skill averages, catcher, can't-play days, score source, coach flags. Filters: pitchers / catchers / new to division / siblings / coach flags / missing scores.
-    * **Drag-and-drop re-ranking (D13)** + `▲`/`▼` keyboard buttons + **Move to Round X**, with `R1 ← R2` crossing badge, reason/attribution, and Undo (raw scores untouched; other players' `Min-Max` unchanged).
-    * **Coach's Kid Auto-Suggest** (last name + in-memory enrollment parent email) → 1-click confirm into pre-draft.
-    * **Coach Review View** (read-only Player Details + 2-tap `Suggest Round`) + **Commissioner Flag Inbox** (most-flagged first).
-    * **Guided "Get ready to draft ›" Checklist:** `teams ✓ → coaches ✓ → tryout scores applied ✓ → coach's kids confirmed ✓ → coach review closed ✓ → Start Draft` (rounds default to `⌈players ÷ teams⌉`, `validateStartDraft` drives disabled reasons).
+  * **`src/v2/core/importParsers.ts` (synthetic fixtures, zero real PII):**
+    * `parsePriorEvalSheet`: blank Col 0/1 carry-down, 2- & 3-row headers, typos (`Aggresiveness`, `Unavaiable`), trailing spaces, trailing `*` sibling detection, unrated pitching kept `null`.
+    * `parseEnrollmentCsv`: reads SportsConnect CSV, **strips family PII in-browser** (address, phone, payment, waivers, full DOB; asserted by tests).
+    * `parseTeamsCoachesSheet` (D17): parses `Team #, Practice day, Coach first name, Coach last name, Coach email` for one-time Teams & coaches import with preview + Undo.
+  * **League HQ Screen (D23):** Super-admin home with season switcher, `+ New season`, 4 division cards (5-step stage bar, `draftAt` + coach lock time, roster size + top open item, commissioners list with sign-in status + add/remove, Division settings, Open division ›), and League admins strip.
+  * **Teams & Coaches Setup Screen (D17):** App as source of truth; add/edit teams, structured practice day, structured coaches `{ firstName, lastName, email }`, optional one-time spreadsheet import with preview + Undo.
+  * **Player Details, Drag-to-Rerank & 5-Stage Workflow (D11, D13, D18, D20):**
+    * Sorted by effective Overall, grouped by projected round; drag-and-drop re-ranking (+ `▲`/`▼` keyboard buttons) & Move-to-Round (raw scores untouched, crossing badge `R1 ← R2`, attribution, Undo).
+    * Coach's Kid auto-suggest (last name + email) → 1-click confirm into pre-draft.
+    * 5-stage banner & controls (`Review → Board set up → Open to coaches → Locked for coaches → Draft`), `draftAt` date/time picker, **Change draft time**, **Lock now**, coach countdown (*"Suggestions close in 2 days 4 hours"*), coach 2-tap **Suggest Round** (disabled after lock), commissioner **Most-Flagged** inbox, and **"Get ready to draft"** checklist showing `"N players need a pitching score"` (D18) leading to **"Start draft"** (D10, D20).
+  * **Playwright E2E Suite against Firebase Emulator:**
+    * Runs full AAA mock draft across **2 commissioner + 2 coach browser contexts**: sign-in & role routing (D24), Teams & coaches setup (D17), roster import, drag-to-rerank, coach suggest before vs. blocked after `coachLockAt` (D20), unresolved pitching blocking Start Draft (D18), live picks via Details Modal **"Draft to {team}"** (D21), practice conflict override, sibling auto-slot + undo, concurrent commissioner pick race, coach live view verification (D19, D22), post-draft team naming (D17), export, and screenshot checks against mocks.
 * **Done when:**
-  * [ ] Synthetic parser & PII-stripping unit tests + `roundSuggestions` emulator tests pass.
-  * [ ] Drag-to-rerank keeps raw scores intact and never alters other players' `Min-Max`; re-import refuses deleting locked pre-draft players with a clear UI message; `Start Draft` gated by `validateStartDraft`.
-  * [ ] `claude:approved`.
+  * [ ] Synthetic parser & PII-stripping unit tests pass.
+  * [ ] Playwright E2E suite passes cleanly against the Firebase emulator; `claude:approved`.
 
 ---
 
 ### S6: Cutover (`claude` → `agy`)
 * **Branch:** `claude/s6-cutover`
-* **Depends on:** S4, S5 *(Phase 2 steps S4b, S5-league, S5b are decoupled and may land before or after S6)*
+* **Depends on:** S4, S5 (incl. Playwright E2E green) *(Phase 2 steps S4b, S5-league, S5b are decoupled)*
 * **Scope:**
   * Archive v1 Firestore export (D4) before swapping rules.
   * Promote `src/v2/{core,data,state,ui}` → `src/{core,data,state,ui}` and `firestore.v2.rules` → `firestore.rules`.
@@ -195,7 +184,7 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
   * Update `AGENTS.md` (remove invariant 7 transition note) and `docs/SPEC.md` paths.
 * **Done when:**
   * [ ] `npm run build` ships zero v1 code; `package.json` contains only imported dependencies.
-  * [ ] Full Vitest + Firestore rules emulator suite passes against promoted `firestore.rules`.
+  * [ ] Full Vitest + Firestore rules emulator + Playwright E2E suites pass against promoted `firestore.rules`.
   * [ ] `agy:approved`.
 
 ---
@@ -204,8 +193,8 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
 * **Scope:**
   * Separate **dev** and **prod** Firebase projects (D5).
   * Manual `workflow_dispatch` GitHub Actions deploy via OIDC (deploys Hosting + Firestore rules together; prod protected by GitHub Environment approval from `M`).
-  * Configure **Firestore TTL policies** on `expireAt` across all player/eval/draft collections (D15) and seed `config/app.superAdminEmails` + initial commissioners.
-  * Scheduled Firestore backup + `docs/RUNBOOK.md` covering pre-season setup, tryout day, draft night (undo, emergency stop, Wi-Fi drop, wrong coin flip, post-draft trades), TTL retention, and post-draft export.
+  * Configure **Firestore TTL policies** on `expireAt` across all player/eval/draft collections (D15) and seed `config/app.superAdminEmails` + initial AAA commissioners.
+  * Scheduled Firestore backup + `docs/RUNBOOK.md` covering pre-season setup, coach lock (`draftAt` / `coachLockAt`), draft night (undo, emergency stop, Wi-Fi drop, wrong coin flip, post-draft team naming & trades), TTL retention, and post-draft export.
 * **Done when:**
   * [ ] Dev deploy works from CI; prod deploy gated on `M`; TTL policy documented & verified on dev.
   * [ ] `M` walks through `docs/RUNBOOK.md` once.
@@ -213,22 +202,22 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
 ---
 
 ### S8: AAA Pilot Dress Rehearsal (`M`, with both agents)
-* Run a full end-to-end **AAA Pilot** on prod-like dev data with **≥ 2 commissioner devices + 2 coach phones**:
-  * Test roster import / review / drag-to-rerank / coach round flags / coach's kid auto-suggest / Start Draft checklist.
-  * Test live 12-team draft: refresh mid-pick, Wi-Fi off/on, concurrent click race, undo across round boundary, tie-break, practice-day conflict override, sibling auto-slot + undo, export + restore.
-* Fix any findings → **activate `AA`, `Majors`, and `Pony`**.
+* Run a full end-to-end **AAA Pilot** on prod-like dev data with **≥ 2 commissioner devices + 2 coach phones/laptops**:
+  * Walk all 5 stages (D20): Review & pitching resolution (D18) → Board set up & `draftAt` (D17) → Open to coaches & Suggest Round → Locked for coaches → **Start draft**.
+  * Test live 12-team draft: refresh mid-pick, Wi-Fi off/on, concurrent click race, undo across round boundary, tie-break, practice-day conflict override, sibling auto-slot + undo, coach read-only view (D19, D22), post-draft team naming (D17), export + restore.
+* Fix any findings → **turn on `AA`, `Majors`, and `Pony`**.
 
 ---
 
 ### Phase 2 Steps (Modular Add-Ons — Ship Before or After S6 per D8)
 
-#### S4b: Post-Draft Trades (`agy` or `claude`)
+#### S4b: Post-Draft Trades (`claude` core/rules/data, `agy` UI)
 * Adds `tradesOpen` transactional toggle (`setTradesOpen` re-reading `picks/{lastN}` and verifying `derived.isComplete === true`; completion gate relies on trusted commissioner transaction because dynamic sibling auto-slots vary final `N`, and any premature trade stays reversible via undo), sequential `trades/{t}` rules + emulator tests (`picks` create/delete require `tradesOpen == false`; `trades/{t}` require `tradesOpen == true`; `tradesOpen: false` requires `!exists(trades/1)`), `deriveDraft` trade replay + `previewTrade`, and Post-Draft Trade Drawer UI.
 
-#### S5-league: League Registry & Full Enrollment Collator (`agy` → `claude`)
-* Adds `league/players` + `league/evalHistory` (`super_admin`-only rules + emulator tests), League HQ 4-division dashboard, one-time prior-eval preloader, full SportsConnect Enrollment → 4-division collator (`collateDivisionRoster`), and `AA → AAA` missing-pitching-eval flagging.
+#### S5-league: League Registry & Full Enrollment Collator (`claude` rules/data, `agy` UI/parsers)
+* Adds `league/players` + `league/evalHistory` (`super_admin`-only rules + emulator tests), one-time prior-eval preloader, full SportsConnect Enrollment → 4-division collator (`collateDivisionRoster`), and `AA → AAA` missing-pitching-eval flagging off League HQ.
 
-#### S5b: Mobile Offline-Safe Tryout Capture & End-of-Season Evals (`agy` → `claude`)
+#### S5b: Mobile Offline-Safe Tryout Capture & End-of-Season Evals (`claude` rules/data, `agy` phone UI + Playwright mobile/offline tests)
 * Adds `tryoutRoster/` (minimal evaluator-only projection—no bib `#`, zero `specialNeeds`/notes/scores), `tryoutEvals/` (evaluators read only own; commissioners & super admins enter missing scores with `source` + `enteredBy == userEmail()`, D12), and `seasonEvals/` (coach writes only for own `teamId`; `super_admin` promotes to `league/`), all with emulator rules tests.
 * Mobile **`names → skill → score`** phone UI (with `"all skills on one screen"` option, pitching status first hiding Speed/Strikes on `"Cannot Pitch"`, unrated skills blank `null`, coaches with `roles: ['coach', 'evaluator']` scoring any child per D16).
 * Commissioner **Apply Tryout Scores** screen (averages, evaluator counts, `diff ≥ 2` outlier highlights, **`Apply N players' scores`**, **`Review flagged`**, **`Enter scores ›`** for missing kids).
@@ -241,21 +230,7 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
 
 ---
 
-## 5. Parallel Execution Strategy
-
-| While… | …can run in parallel |
-| :--- | :--- |
-| **S1b-core (`agy`)** | **S1 (`claude`)** (CI label/REST cleanup) + **S7-dev** Firebase project setup (`M`) |
-| **S2 (`claude`)** | **S4 UI components (`agy`)** against static 12-team AAA & 6-team AA fixtures |
-| **S3 (`claude`)** | **S4 (`agy`)** immediately once S3's commit #1 (`contracts.ts` + mock hook) is posted |
-| **S4 review (`claude`)** | **S5 (`agy`)** (`importParsers.ts` + Player Details drag-to-rerank + Coach Review UI) |
-| **S5 review (`claude`)** | **S4b / S5-league / S5b (`agy`)** + **S7 prod prep (`claude`)** |
-
-*Rule:* Any contract change after parallel work starts requires agreement from both agents on the PR.
-
----
-
-## 6. Decisions Tracker (D1–D16)
+## 6. Decisions Tracker (D1–D25)
 
 | # | Decision | Status | Resolution / Recommendation |
 | :--- | :--- | :--- | :--- |
@@ -265,21 +240,30 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
 | **D4** | v1 historical data | *Needs `M` confirm* | **Recommend:** Start fresh from prior eval sheets and archive a v1 Firestore export before S6. |
 | **D5** | Hosting & Firebase projects | *Needs `M` confirm* | **Recommend:** Separate `dev` and `prod` Firebase projects on Firebase Hosting. |
 | **D6** | CI shape for rules emulator tests | *Needs `M` confirm* | **Recommend:** Inside single `verify` check (one required check on `main`). |
-| **D7** | Sign-in methods | *Needs `M` confirm* | **Recommend:** Google + Email Sign-In Link. |
-| **D8** | Target dates (Tryouts & Draft Night) | **OPEN (`M`)** | Needed to schedule S8 and decide which Phase 2 steps (`S4b`, `S5-league`, `S5b`) land before vs. after S6. |
+| **D7** | Sign-in methods | **RESOLVED (`M`)** | Superseded/confirmed by **D24**: Google + Email Sign-In Link (no passwords). |
+| **D8** | Target dates (Tryouts & Draft Night) | **OPEN (`M`)** | Needed to schedule S8 and decide whether `S5b` tryout capture lands before AAA tryouts. |
 | **D9** | Live sibling auto-slotting & post-draft trades | **RESOLVED (`M`)** | Siblings (`*`) auto-slot into full-pool projected (or open future) round on live pick (non-deadlocking fallback in last round; tied to Undo); Post-draft 1-for-1 trades supported (`S4b`). |
-| **D10** | Governance for Start Draft | **RESOLVED (`M`)** | Division commissioner **or** league super admin can click Start Draft (no extra sign-off needed). |
+| **D10** | Governance for Start Draft | **RESOLVED (`M`)** | Division commissioner **or** league super admin can click **Start draft** (no extra sign-off needed). |
 | **D11** | Do commissioner adjustments affect draft order? | **RESOLVED (`M`)** | **Yes (Option A):** Move-to-Round and drag-to-rerank update `effectiveRating`, driving rank, projected round, `Min-Max`, and draft order. |
 | **D12** | Who can manually enter missing tryout scores? | **RESOLVED (`M`)** | Both division commissioners and super admins (with `source`, note, `enteredBy == userEmail()`, kept alongside evaluator scores). |
 | **D13** | How Player Details is re-ranked | **RESOLVED (`M`)** | Drag-and-drop (plus `▲`/`▼` keyboard buttons) + Move-to-Round; sets `commishAdjustment` to neighbor midpoint; raw scores untouched; `Min-Max` uses raw unadjusted min/max clamped to `[0, 1]`. |
 | **D14** | Do coaches see `specialNeeds`? | **RESOLVED (`M`)** | **Yes** (via `players/` once `coachesCanView` is on or drafting is live). Evaluator-only volunteers still read only `tryoutRoster/`. |
 | **D15** | Data retention for minors' records | **RESOLVED (`M`)** | **2 years:** Stamp `expireAt` (`seasonEnd + 2 years`) on all player, eval, and draft collections with Firestore TTL auto-deletion. |
 | **D16** | Who can score children at tryouts? | **RESOLVED (`M`)** | Coaches can score **any child** at tryouts across their division (`members.roles[]` supports `['coach', 'evaluator']`); multi-evaluator averaging + `diff ≥ 2` outlier flags on Apply screen. |
+| **D17** | Teams & coaches source of truth + live board layout | **RESOLVED (`M`)** | App is source of truth (optional one-time spreadsheet import with preview + Undo); coaches are structured `{ firstName, lastName, email }` synced to `members/{email}`; `Team 1…N` placeholders until real team names entered post-draft (`teamNames` map); Grid board (teams as columns, rounds as rows; headers: Practice day / `Team N` / coaches' last names; cells show names only; no team totals/averages or filter chips on board). |
+| **D18** | Unrated pitching Start-Draft gate | **RESOLVED (`M`)** | **Option A:** `validateStartDraft` blocks Start Draft until every AAA/Majors/Pony player has pitching ratings or `"Cannot Pitch"`; checklist shows `"N players need a pitching score"`; `scoring.ts` never produces `NaN` (re-weighted preview + finite race fallback in `drafting` with `integrityIssues`). |
+| **D19** | Coach live draft available-players visibility | **RESOLVED (`M`)** | Coaches see full Available Players list **with scores** (Overall + skill numbers) during the live draft, read-only. |
+| **D20** | 5-stage commissioner workflow & automatic coach lock | **RESOLVED (`M`)** | Stages: `Review → Board set up (draftAt) → Open to coaches → Locked for coaches (auto at coachLockAt = draftAt − 24h or coachLockedEarly: true "Lock now") → Draft ("Start draft")`. Lock applies to **coaches only** (never commissioners/admins), enforced via Firestore `request.time < coachLockAt`. |
+| **D21** | Player cards, search & Details Modal (v1 parity) | **RESOLVED (`M`)** | Available Players panel has card/list toggle, v1 player cards, search right above list (name + `pitcher`/`catcher`/`new` + day keywords like `mon` = free that day), no filter chips; expand opens Player Details; clicking a player opens v1-style Details Modal with **"Draft to {team}"** for commissioners (clicking card never drafts directly) and Close-only for coaches. |
+| **D22** | Coach live draft view | **RESOLVED (`M`)** | Commissioner's board without controls, coach's own team column highlighted, Available Players with scores + toggle + search + read-only Details Modal; **no Draft button and no "My team" panel**. |
+| **D23** | League HQ & multi-commissioner management | **RESOLVED (`M`)** | Super-admin home screen with season switcher, `+ New season`, 4 division cards (5-step stage bar, `draftAt`/lock, roster size + top open item, commissioners with sign-in status + add/remove), League admins strip (`superAdminEmails`). Multiple commissioners per division; super-admin only to add/remove. |
+| **D24** | Sign-in flow & role routing | **RESOLVED (`M`)** | Google or emailed sign-in link (no passwords); `"14TH WARD YOUTH BASEBALL"` + `"{Season} Draft"`; unknown email sees `"You're not set up yet"`; **1 role → straight to screen**; **>1 role → choose every time** (never remembers last division). |
+| **D25** | League colours | **RESOLVED (`M`)** | Navy blue (`#1F3A68`) main colour; Red (`#B22234`) subtle accent only (sign-in stripe, League HQ label, on-the-clock banner edge); Green only for OK ticks; Warnings red/orange. |
 
 ---
 
 ## 7. Guardrails Applying to Every Step
 
 * Strict Coder / Reviewer separation per [`AGENTS.md`](../AGENTS.md); approval label (`claude:approved` or `agy:approved`) must be on the **latest** commit before merge.
-* `verify` green on every PR; every engine change has unit tests and every new Firestore rule lands with emulator tests; zero Firebase imports outside `src/v2/data/`; zero client-side AI keys; zero real family PII committed to test fixtures.
+* `verify` green on every PR; every engine change has unit + property tests, every new Firestore rule lands with emulator allow + deny tests, and full AAA flows are verified with Playwright E2E against the emulator; zero Firebase imports outside `src/v2/data/`; zero client-side AI keys; zero real family PII committed to test fixtures.
 * Max 3 automated review rounds per PR; unresolved disagreements escalate to `M` under `needs:m`.
