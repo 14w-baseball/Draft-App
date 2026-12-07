@@ -12,7 +12,7 @@
    * **Coaches see `specialNeeds`** (D14) via `players/` once `coachesCanView` is on or drafting is live.
    * **Evaluator-only volunteers** read **only** a minimal `tryoutRoster/{playerId}` projection (`playerId`, `name`, `division`, `evalDate`, `isPlayUpRequest`) and have **zero read access** to `players/` (never seeing `specialNeeds`, notes, or prior scores).
    * Raw SportsConnect Enrollment CSV fields containing sensitive family PII (home street address, phone, parent email, payment/order fields, waivers, full DOB) are **stripped in-browser on upload** and never persisted to division player documents.
-   * **2-Year Data Retention (D15):** Stamp `expireAt` (`seasonEnd + 2 years`, Firestore Timestamp) on `league/players`, `league/evalHistory`, and all division collections (`players`, `tryoutRoster`, `tryoutEvals`, `roundSuggestions`, `seasonEvals`, `preDraft`, `picks`, `taken`, `slots`, `tieBreaks`, `trades`), enforced automatically via Firestore TTL policies.
+   * **2-Year Data Retention (D15):** Each division stores `seasonEnd` (Timestamp) and `expireAt` (`seasonEnd + 2 years`, Timestamp) on `divisions/{divisionId}`—**set/updated only by `super_admin`** (and `expireAt > seasonEnd`). Every division subcollection document (`players`, `tryoutRoster`, `tryoutEvals`, `roundSuggestions`, `seasonEvals`, `preDraft`, `picks`, `taken`, `slots`, `tieBreaks`, `trades`) must match `request.resource.data.expireAt == divisionDoc(divisionId).expireAt` on `create` and keep `expireAt` **immutable** on `update`, preventing a buggy client from writing a past `expireAt` that lets Firestore TTL delete live picks or locked players mid-season. `league/players` and `league/evalHistory` (`super_admin`-only) also stamp `expireAt`.
    * Never commit real player/family data as test fixtures; all tests use synthetic data.
 4. **Survives Draft-Night Chaos:** Page refreshes, dropped Wi-Fi (Firestore offline cache + CSV/JSON export), and multiple admins viewing simultaneously all derive the exact same board from the same pick log.
 5. **Modular & Nimble:** Keep the codebase clean, readable, and strictly decoupled across 4 one-way layers (`core` ← `data` ← `state` ← `ui`), with all critical draft logic in pure, 100%-tested TypeScript.
@@ -42,7 +42,7 @@ Dependency rule: `ui → state → data → core` (and `ui` may import pure type
 
 ## 3. Firestore Data Model (One App, Two Layers)
 
-One app serves all 4 divisions (`AA`, `AAA`, `Majors`, `Pony`)—piloting **AAA** first—with strict database-enforced isolation per division and a Super-Admin-only `league/` registry for cross-season player evaluation history (Phase 2). Every data document includes `expireAt` (`seasonEnd + 2 years`, D15) for automated Firestore TTL cleanup:
+One app serves all 4 divisions (`AA`, `AAA`, `Majors`, `Pony`)—piloting **AAA** first—with strict database-enforced isolation per division and a Super-Admin-only `league/` registry for cross-season player evaluation history (Phase 2). Every data document includes `expireAt` (`seasonEnd + 2 years`, D15, locked to `divisions/{divisionId}.expireAt`) for automated Firestore TTL cleanup:
 
 ```text
 config/app                                        { activeSeasonId, seasonLabel, superAdminEmails[] }
@@ -52,11 +52,12 @@ league/evalHistory/{evalId}                       Historical post-season & tryou
 
 divisions/{divisionId}                            DivisionConfig (
                                                     season, division, scoringProfile,
+                                                    seasonEnd, expireAt,  // Timestamp; super_admin-only; expireAt = seasonEnd + 2y (D15)
                                                     teams: { id, slotIndex, practiceDay, coaches: { firstName, lastName, email }[] }[],
                                                     teamNames?: Record<teamId, string>,   // optional post-draft display names; UI falls back to "Team {slotIndex}" (D17)
                                                     rounds, phase: 'setup'|'review'|'drafting',
                                                     coachesCanView, draftAt?, coachLockAt?, coachLockedEarly?,  // D20: coachLockAt = draftAt - 24h
-                                                    tradesOpen, tieBreakSeed, tieBreakMode, playersFrozenAt?, expireAt
+                                                    tradesOpen, tieBreakSeed, tieBreakMode, playersFrozenAt?
                                                   )
 divisions/{divisionId}/members/{email}            { email, name, roles: ('commissioner' | 'coach' | 'evaluator')[], teamId?, signedInAt? }  // lowercase email ID; multi-role (D16, D17, D23)
 divisions/{divisionId}/players/{playerId}         Player (UUID, normalized day enums, raw eval ratings [null when unrated], awareness?, maturity?, commishAdjustment?, adjustmentReason?, adjustmentBy?, siblingGroupId?, evalStatus, evalDate?, isPlayUpRequest?, scoreSource?, notes, specialNeeds, expireAt; frozen at Start Draft)
@@ -77,11 +78,11 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
 * **Dynamic `Min-Max` & full-pool `projectedRound` (unadjusted range, clamped to `[0, 1]`, finite in every phase):**
   * `deriveDraft` (via `scoring.ts`) **always computes** `rawOverall`, `effectiveRating = rawOverall + (commishAdjustment ?? 0)`, `normalizedScore` (`Min-Max`), and `fullPoolProjectedRound` over the **full current division pool** (never over the shrinking remaining pool, and never trusting stale stored copies on player docs).
   * **Normalization range (D11, D13):** Pool `rawMin` and `rawMax` are computed from finite **unadjusted (`rawOverall`)** ratings (players with `rawOverall === null` are excluded from `rawMin`/`rawMax` so unscored registrants never produce `NaN`). Each rated player's `normalizedScore = clamp((effectiveRating - rawMin) / (rawMax - rawMin || 1), 0, 1)`. Moving or dragging one player never shifts any other player's `Min-Max` score!
-  * **Start-Draft race safety (always finite):** Even if a client-side `validateStartDraft` check races with a second commissioner screen adding an unscored player as Start Draft is clicked, `scoring.ts` / `deriveDraft.ts` still produce a finite, deterministic order: any `rawOverall === null` player in `phase: 'drafting'` is ranked last, contributes `0` to turn-order sums, and is reported in `integrityIssues`.
+  * **Start-Draft race safety & recovery (always finite):** Even if a client-side `validateStartDraft` check races with a second commissioner screen adding an unscored player as Start Draft is clicked, `scoring.ts` / `deriveDraft.ts` still produce a finite, deterministic order: any `rawOverall === null` player in `phase: 'drafting'` is ranked last, contributes `0` to turn-order sums, and is reported in `integrityIssues` (blocking live picks via `validateLivePick`). **Recovery path:** super admin runs an emergency stop (`drafting → review`) → scores or removes the player (fully allowed because `hasLivePicks()` is still `false`) → resumes `review → drafting` (documented in `docs/RUNBOOK.md`).
   * Ratings freeze when the draft starts (`playersFrozenAt`), so `normalizedScore` and `fullPoolProjectedRound` never shift during live drafting.
 * **Triple atomic lock on live picks & bidirectional sibling lock chain (≤ 8 reads per operation):**
   * Writing live pick `n` atomically creates `picks/{n}`, `taken/{playerId}`, and `slots/{round}-{teamId}` (plus `taken` + `slots` for up to 2 `linkedAutoSlots` siblings).
-  * **Bidirectional read-budget safe lock chain (≤ 10 reads per op, ≤ 20 per batch):**
+  * **Bidirectional lock chain (at most 8 reads per operation, safely under Firestore's 10-read per-op and 20-read per-batch limits):**
     * **On create:** `picks/{n}` checks its own `taken`/`slots`, `picks/{n-1}` (`existsAfter`), `divisions/{id}` (`tradesOpen == false`), `members/{email}`, `config/app` (6 reads), plus `linkedAutoSlots.size() <= 2`, and for each entry `i` verifies `round > pick.round && round <= division.rounds`, `teamId == pick.teamId`, `slotKey == string(round) + '-' + teamId`, and `existsAfter(taken/{entry.playerId})` with `source == 'sibling_auto' && pickNumber == n && slotKey == entry.slotKey` (+1 cached doc read per sibling = **8 reads max**). Each `sibling_auto` `taken/{sibId}` verifies the matching entry in `getAfter(picks/{n}).data.linkedAutoSlots` **and** requires `existsAfter(slots/{slotKey})` with `source == 'sibling_auto' && pickNumber == n`. Each `sibling_auto` `slots/{sibSlot}` verifies the matching entry in `getAfter(picks/{n}).data.linkedAutoSlots`. Leaving out *any* lock doc causes the batch to fail.
     * **On delete (undo):** `picks/{n}` checks `!existsAfter(picks/{n+1})`, `!existsAfter` on its own `taken` + `slots`, and `!existsAfter(taken/{entry.playerId})` for each `linkedAutoSlots` entry (**8 reads max**). Each `sibling_auto` `taken/{sibId}` delete requires `!existsAfter(picks/{n}) && !existsAfter(slots/{slotKey})`, and each `sibling_auto` `slots/{sibSlot}` delete requires `!existsAfter(picks/{n})`. Deleting `picks/{n}` therefore forces deletion of every sibling `taken` and `slots` lock with zero orphaned locks.
   * Sequential create (`existsAfter(picks/{n-1})`) and last-pick-only undo (`!existsAfter(picks/{n+1})`) prevent concurrent overwrites and swap bypasses.
@@ -105,7 +106,7 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
 
 ## 4. End-to-End Season Workflow, UI Spec & Draft Rules
 
-> **UI Design Source of Truth:** M's signed-off mock canvas (`https://claude.ai/artifact/Xxy3xBD1zwNcr58zZF85A6`) and decisions **D17–D25** define the visual layout and controls.
+> **UI Design Reference:** This section and decisions **D17–D25** capture M's approved mock screens (to be exported/committed under `docs/mocks/` before `S4`/`S5` visual verification so all visual specs are versioned in-repo).
 > **League Colours (D25):** Navy blue (`#1F3A68`) is the primary brand colour. Red (`#B22234`) is a subtle accent only (a stripe on sign-in, the League HQ label, and the on-the-clock banner edge). Green is used only for "OK" ticks. Warnings stay red/orange.
 
 ### A. Sign-In, Roles & League HQ (D16, D23, D24)
@@ -145,7 +146,7 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
    * `"Cannot Pitch"` (or `"No"`) always defaults pitching to `1`, ignoring any stray numbers in `speedP` / `strikesP`.
    * **Unrated (`null`) pitching on AAA+ divisions:** Never defaults to `1` and never produces `NaN`. During `setup`/`review` preview, the player is flagged `needsPitchingEval: true` and their preview `rawOverall` re-weights proportionally across the rated non-pitching skills (AAA+: `0.30/0.70`, `0.20/0.70`, `0.10/0.70`, `0.10/0.70` minus `newToDivisionPenalty`). If *all* skills are `null` (brand-new registrant before tryouts), `rawOverall = null` and `normalizedScore = null` (excluded from `rawMin`/`rawMax`).
    * **Hard Start-Draft gate (`validateStartDraft`, D18):** `validateStartDraft` **blocks starting the draft** while any player on a pitching division has `needsPitchingEval === true` or any player has `rawOverall === null`. The commissioner resolves each player by entering scores or marking `"Cannot Pitch"`.
-   * **Start-Draft race fallback (always finite):** If a race lets a `rawOverall === null` player into `phase: 'drafting'`, `scoring.ts` / `deriveDraft.ts` still never produce `NaN`: the player is ranked last, contributes `0` to turn-order sums, and is reported in `integrityIssues`.
+   * **Start-Draft race fallback & recovery (always finite):** If a race lets a `rawOverall === null` player into `phase: 'drafting'`, `scoring.ts` / `deriveDraft.ts` still never produce `NaN`: the player is ranked last, contributes `0` to turn-order sums, and is reported in `integrityIssues` (blocking live picks via `validateLivePick`). Recovery: super admin runs an emergency stop (`drafting → review`), scores or removes the player (allowed while `!hasLivePicks()`), and resumes `review → drafting`.
 3. **New-to-Division Penalty:** `-1.0` applied to `rawOverall` across all 4 divisions when `newToDivision === true`.
 4. **Transparent Commissioner Adjustments & Drag-to-Rerank (D11, D13):**
    * Commissioners re-rank Player Details by **drag-and-drop** (plus `▲`/`▼` keyboard buttons) OR **1-click "Move to Round X"**.
@@ -195,7 +196,7 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
 4. **Live Sibling Auto-Slotting (D9 — Unambiguous & Deadlock-Free):**
    * Triggered when drafting a player whose `siblingGroupId` matches other undrafted players in the division. Already-taken siblings are skipped.
    * Uses the sibling's frozen full-pool `fullPoolProjectedRound`:
-     1. If `target = fullPoolProjectedRound > currentRound` and slot `(target, teamId)` is open → place at `target`.
+     1. If `target = fullPoolProjectedRound` satisfies **`currentRound < target && target <= config.rounds`** and slot `(target, teamId)` is open → place at `target`.
      2. Else search forward (`Math.max(target, currentRound + 1) .. config.rounds`) for the nearest open slot on `teamId`.
      3. Else search backward (`Math.min(target - 1, config.rounds) .. currentRound + 1`, strictly future rounds `> currentRound`) for the nearest open slot on `teamId`.
      4. **No open future round left on `teamId` (e.g., final round):** Do **not** deadlock! Allow the pick with `linkedAutoSlots = []` and surface a warning (*resolve via post-draft trade if needed*).
