@@ -1,21 +1,21 @@
 # 14th Ward Baseball Draft App — v2 Architecture & Specification
 
 > Synthesized from independent codebase reviews and consensus design by Antigravity (`agy`), Claude Code (`claude`), and Maintainer (`M`), validated against real 14th Ward Enrollment, Evaluation, Collated Player Details, 12-team Draft Sheet workflows, and M's signed-off UI mocks (`D1–D25`).
-> This document is the shared source of truth for *what* v2 does. See [`docs/BUILD_PLAN.md`](BUILD_PLAN.md) for the AAA-first build sequence (`S0–S9`), agent ownership, and testing strategy.
+> This document is the versioned in-repo source of truth for *what* v2 does. See [`docs/BUILD_PLAN.md`](BUILD_PLAN.md) for the AAA-first build sequence (`S0–S9`), agent ownership, and testing strategy.
 
 ## 1. Goals & Non-Negotiable Invariants
 
 1. **Deterministic Draft Core:** All turn order, `Min-Max` normalization, tie-breaking, conflict detection, sibling auto-slotting, post-draft trade replay, and undo logic live in pure, unit-tested TypeScript (`src/v2/core/`). LLMs are **never** in the critical path of recording a pick.
-2. **Database-Enforced Concurrency & Integrity:** No client-side race conditions, duplicate players, or double-filled board slots. Live picks are numbered `1, 2, 3…` and enforced create-only in Firestore Security Rules alongside `taken/{playerId}` and `slots/{round}-{teamId}` lock documents.
+2. **Database-Enforced Concurrency & Integrity:** No client-side race conditions, duplicate players, or double-filled board slots. Live picks (including auto-slotted sibling picks) are numbered sequentially `1, 2, 3…` and enforced create-only in Firestore Security Rules alongside `taken/{playerId}` and `slots/{round}-{teamId}` lock documents.
 3. **Youth Data Privacy, PII Minimization & 2-Year Retention (D14, D15):**
    * Player rosters contain minors' names, evaluations, notes, and `specialNeeds`. **No unauthenticated reads (`allow read: if true`) are permitted anywhere**, and auth requires `email_verified == true`.
    * **Coaches see `specialNeeds`** (D14) via `players/` once `coachesCanView` is on or drafting is live.
-   * **Evaluator-only volunteers** read **only** a minimal `tryoutRoster/{playerId}` projection (`playerId`, `name`, `division`, `evalDate`, `isPlayUpRequest`) and have **zero read access** to `players/` (never seeing `specialNeeds`, notes, or prior scores).
+   * **Evaluator-only volunteers** (Phase 2) read **only** a minimal `tryoutRoster/{playerId}` projection (`playerId`, `name`, `division`, `evalDate`, `isPlayUpRequest`) and have **zero read access** to `players/` (never seeing `specialNeeds`, notes, or prior scores).
    * Raw SportsConnect Enrollment CSV fields containing sensitive family PII (home street address, phone, parent email, payment/order fields, waivers, full DOB) are **stripped in-browser on upload** and never persisted to division player documents.
-   * **2-Year Data Retention (D15):** Each division stores `seasonEnd` (Timestamp) and `expireAt` (`seasonEnd + 2 years`, Timestamp) on `divisions/{divisionId}`—**set/updated only by `super_admin`** (and `expireAt > seasonEnd`). Every division subcollection document (`players`, `tryoutRoster`, `tryoutEvals`, `roundSuggestions`, `seasonEvals`, `preDraft`, `picks`, `taken`, `slots`, `tieBreaks`, `trades`) must match `request.resource.data.expireAt == divisionDoc(divisionId).expireAt` on `create` and keep `expireAt` **immutable** on `update`, preventing a buggy client from writing a past `expireAt` that lets Firestore TTL delete live picks or locked players mid-season. `league/players` and `league/evalHistory` (`super_admin`-only) also stamp `expireAt`.
+   * **2-Year Data Retention (D15):** `draftRepo.ts` stamps `expireAt` (`seasonEnd + 2 years`, Firestore Timestamp) on `divisions/{id}`, `league/*`, and all division subcollection docs for automated Firestore TTL cleanup. Firestore rules enforce one simple 1-line guard on every `create`/`update`: **`request.resource.data.expireAt is timestamp && request.resource.data.expireAt > request.time + duration.value(365, 'd')`**—guaranteeing TTL can never delete a live draft or active-season record mid-season with zero cross-doc coupling or backfill migrations.
    * Never commit real player/family data as test fixtures; all tests use synthetic data.
 4. **Survives Draft-Night Chaos:** Page refreshes, dropped Wi-Fi (Firestore offline cache + CSV/JSON export), and multiple admins viewing simultaneously all derive the exact same board from the same pick log.
-5. **Modular & Nimble:** Keep the codebase clean, readable, and strictly decoupled across 4 one-way layers (`core` ← `data` ← `state` ← `ui`), with all critical draft logic in pure, 100%-tested TypeScript.
+5. **Simple, Modern & Modular:** Keep the codebase clean, readable, and strictly decoupled across 4 one-way layers (`core` ← `data` ← `state` ← `ui`), avoiding unnecessary rules gymnastics or speculative features in the AAA MVP.
 
 ---
 
@@ -30,7 +30,7 @@ src/
 ├── data/       # Layer 2: Persistence & File I/O (ONLY layer allowed to import Firebase)
 │               #   firebase.ts, authRepo.ts, draftRepo.ts, leagueRepo.ts
 ├── state/      # Layer 3: Thin React Hooks (bridges core + data)
-│               #   contracts.ts, useAuth.ts, useDraft.ts, useLeaguePrep.ts, useTryouts.ts
+│               #   contracts.ts, useAuth.ts, useDraft.ts, useLeagueHQ.ts, useTryouts.ts
 └── ui/         # Layer 4: Pure Presentation Components (ZERO Firebase imports)
                 #   layout/, auth/, hq/, setup/, review/, tryouts/, board/, pool/, shared/
 functions/      # Optional (S9): Isolated server-side AI sidecar
@@ -42,7 +42,7 @@ Dependency rule: `ui → state → data → core` (and `ui` may import pure type
 
 ## 3. Firestore Data Model (One App, Two Layers)
 
-One app serves all 4 divisions (`AA`, `AAA`, `Majors`, `Pony`)—piloting **AAA** first—with strict database-enforced isolation per division and a Super-Admin-only `league/` registry for cross-season player evaluation history (Phase 2). Every data document includes `expireAt` (`seasonEnd + 2 years`, D15, locked to `divisions/{divisionId}.expireAt`) for automated Firestore TTL cleanup:
+One app serves all 4 divisions (`AA`, `AAA`, `Majors`, `Pony`)—piloting **AAA** first—with strict database-enforced isolation per division and a Super-Admin-only `league/` registry for cross-season player evaluation history (Phase 2). Every data document includes `expireAt` (`seasonEnd + 2 years`, D15, enforced `> request.time + 365 days`) for automated Firestore TTL cleanup:
 
 ```text
 config/app                                        { activeSeasonId, seasonLabel, superAdminEmails[] }
@@ -52,12 +52,12 @@ league/evalHistory/{evalId}                       Historical post-season & tryou
 
 divisions/{divisionId}                            DivisionConfig (
                                                     season, division, scoringProfile,
-                                                    seasonEnd, expireAt,  // Timestamp; super_admin-only; expireAt = seasonEnd + 2y (D15)
+                                                    seasonEnd, expireAt,  // Timestamp; expireAt defaults to seasonEnd + 2y (D15)
                                                     teams: { id, slotIndex, practiceDay, coaches: { firstName, lastName, email }[] }[],
                                                     teamNames?: Record<teamId, string>,   // optional post-draft display names; UI falls back to "Team {slotIndex}" (D17)
                                                     rounds, phase: 'setup'|'review'|'drafting',
                                                     coachesCanView, draftAt?, coachLockAt?, coachLockedEarly?,  // D20: coachLockAt = draftAt - 24h
-                                                    tradesOpen, tieBreakSeed, tieBreakMode, playersFrozenAt?
+                                                    tradesOpen, tieBreakSeed, playersFrozenAt?
                                                   )
 divisions/{divisionId}/members/{email}            { email, name, roles: ('commissioner' | 'coach' | 'evaluator')[], teamId?, signedInAt? }  // lowercase email ID; multi-role (D16, D17, D23)
 divisions/{divisionId}/players/{playerId}         Player (UUID, normalized day enums, raw eval ratings [null when unrated], awareness?, maturity?, commishAdjustment?, adjustmentReason?, adjustmentBy?, siblingGroupId?, evalStatus, evalDate?, isPlayUpRequest?, scoreSource?, notes, specialNeeds, expireAt; frozen at Start Draft)
@@ -66,10 +66,9 @@ divisions/{divisionId}/tryoutEvals/{evalId}       Per-evaluator or manual commis
 divisions/{divisionId}/roundSuggestions/{id}      Coach Review flags ({ playerId, suggestedRound, note?, coachEmail, status: 'open'|'resolved'|'dismissed', at, expireAt })
 divisions/{divisionId}/seasonEvals/{playerId}     End-of-season coach evals (coach writes only for players on their own `teamId`; super_admin promotes to `league/evalHistory`; expireAt)  // Phase 2
 divisions/{divisionId}/preDraft/{slotKey}         PreDraftPick ({ slotKey: `${round}-${teamId}`, round, teamId, playerId, by, at, expireAt })
-divisions/{divisionId}/picks/{n}                  LivePick ({ n, round, teamId, playerId, linkedAutoSlots?, by, at, conflictOverride?, expireAt })  // n = "1","2","3"...; linkedAutoSlots max length 2
-divisions/{divisionId}/taken/{playerId}           { playerId, source: 'pre_draft' | 'live' | 'sibling_auto', pickNumber?, slotKey?, expireAt }
-divisions/{divisionId}/slots/{slotKey}            { slotKey, round, teamId, source: 'pre_draft' | 'live' | 'sibling_auto', pickNumber?, expireAt }
-divisions/{divisionId}/tieBreaks/{key}            TieBreakResolution ({ key, round, groupKey, orderedTeamIds[], method, resolvedBy, resolvedAt, expireAt })
+divisions/{divisionId}/picks/{n}                  LivePick ({ n, round, teamId, playerId, linkedToPick?, by, at, conflictOverride?, expireAt })  // n = "1","2","3"...; linkedToPick links auto-slotted sibling pick(s) to their triggering pick
+divisions/{divisionId}/taken/{playerId}           { playerId, source: 'pre_draft' | 'live', pickNumber?, slotKey?, expireAt }
+divisions/{divisionId}/slots/{slotKey}            { slotKey, round, teamId, source: 'pre_draft' | 'live', pickNumber?, expireAt }
 divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, playerA, teamA, slotB, playerB, teamB, reason?, by, at, expireAt })  // t = "1","2"... only while tradesOpen == true (Phase 2)
 ```
 
@@ -80,26 +79,25 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
   * **Normalization range (D11, D13):** Pool `rawMin` and `rawMax` are computed from finite **unadjusted (`rawOverall`)** ratings (players with `rawOverall === null` are excluded from `rawMin`/`rawMax` so unscored registrants never produce `NaN`). Each rated player's `normalizedScore = clamp((effectiveRating - rawMin) / (rawMax - rawMin || 1), 0, 1)`. Moving or dragging one player never shifts any other player's `Min-Max` score!
   * **Start-Draft race safety & recovery (always finite):** Even if a client-side `validateStartDraft` check races with a second commissioner screen adding an unscored player as Start Draft is clicked, `scoring.ts` / `deriveDraft.ts` still produce a finite, deterministic order: any `rawOverall === null` player in `phase: 'drafting'` is ranked last, contributes `0` to turn-order sums, and is reported in `integrityIssues` (blocking live picks via `validateLivePick`). **Recovery path:** super admin runs an emergency stop (`drafting → review`) → scores or removes the player (fully allowed because `hasLivePicks()` is still `false`) → resumes `review → drafting` (documented in `docs/RUNBOOK.md`).
   * Ratings freeze when the draft starts (`playersFrozenAt`), so `normalizedScore` and `fullPoolProjectedRound` never shift during live drafting.
-* **Triple atomic lock on live picks & bidirectional sibling lock chain (≤ 8 reads per operation):**
-  * Writing live pick `n` atomically creates `picks/{n}`, `taken/{playerId}`, and `slots/{round}-{teamId}` (plus `taken` + `slots` for up to 2 `linkedAutoSlots` siblings).
-  * **Bidirectional lock chain (at most 8 reads per operation, safely under Firestore's 10-read per-op and 20-read per-batch limits):**
-    * **On create:** `picks/{n}` checks its own `taken`/`slots`, `picks/{n-1}` (`existsAfter`), `divisions/{id}` (`tradesOpen == false`), `members/{email}`, `config/app` (6 reads), plus `linkedAutoSlots.size() <= 2`, and for each entry `i` verifies `round > pick.round && round <= division.rounds`, `teamId == pick.teamId`, `slotKey == string(round) + '-' + teamId`, and `existsAfter(taken/{entry.playerId})` with `source == 'sibling_auto' && pickNumber == n && slotKey == entry.slotKey` (+1 cached doc read per sibling = **8 reads max**). Each `sibling_auto` `taken/{sibId}` verifies the matching entry in `getAfter(picks/{n}).data.linkedAutoSlots` **and** requires `existsAfter(slots/{slotKey})` with `source == 'sibling_auto' && pickNumber == n`. Each `sibling_auto` `slots/{sibSlot}` verifies the matching entry in `getAfter(picks/{n}).data.linkedAutoSlots`. Leaving out *any* lock doc causes the batch to fail.
-    * **On delete (undo):** `picks/{n}` checks `!existsAfter(picks/{n+1})`, `!existsAfter` on its own `taken` + `slots`, and `!existsAfter(taken/{entry.playerId})` for each `linkedAutoSlots` entry (**8 reads max**). Each `sibling_auto` `taken/{sibId}` delete requires `!existsAfter(picks/{n}) && !existsAfter(slots/{slotKey})`, and each `sibling_auto` `slots/{sibSlot}` delete requires `!existsAfter(picks/{n})`. Deleting `picks/{n}` therefore forces deletion of every sibling `taken` and `slots` lock with zero orphaned locks.
+* **Simple triple atomic lock on live picks & sequential sibling batches (6 reads per operation):**
+  * Every live pick `n` atomically creates `picks/{n}`, `taken/{playerId}`, and `slots/{round}-{teamId}` (`source: 'live', pickNumber: n`).
+  * **Auto-slotted siblings use the exact same mechanism—zero custom lock types or rules gymnastics:** When drafting a player with 1 or more undrafted linked siblings (twins, triplets, etc.), the client writes the triggering pick `picks/{n}` AND each auto-slotted sibling as the immediately following sequential pick(s) `picks/{n+1}`, `picks/{n+2}`, … (with `linkedToPick: n`) in **one atomic Firestore batch**.
+    * Every pick in the batch runs the standard 6-read `picks/{k}` rule (`existsAfter(picks/{k-1})`, `taken/{playerId}`, `slots/{round}-{teamId}`, `divisions/{id}`, `members/{email}`, `config/app`), plus `linkedToPick < k` when `linkedToPick` is present.
+    * **Undo:** Undoing a triggering pick with trailing `linkedToPick: n` sibling picks deletes the contiguous trailing group (`picks/{n+k}…picks/{n}` and all their `taken`/`slots` locks) in one atomic batch, reusing the exact same `!existsAfter(picks/{k+1})` last-pick-only delete rule.
   * Sequential create (`existsAfter(picks/{n-1})`) and last-pick-only undo (`!existsAfter(picks/{n+1})`) prevent concurrent overwrites and swap bypasses.
 * **Time-based Coach Lock (`coachLockAt`, D20):**
   * Commissioners set `draftAt` (Timestamp) in Stage 2 (Board set up); `coachLockAt` is stored as `draftAt - 24h` (enforced in rules whenever `draftAt` is set). An optional `coachLockedEarly: true` supports the commissioner's **"Lock now"** button.
-  * **Server-enforced in Firestore rules with `request.time` (zero cron jobs):** Coach creates/updates/deletes on `roundSuggestions/*` require `div.phase == 'review' && div.coachesCanView == true && div.coachLockAt != null && request.time < div.coachLockAt && div.coachLockedEarly != true`.
+  * **Server-enforced in Firestore rules with `request.time` (zero cron jobs):** Coach creates/updates/deletes on `roundSuggestions/*` require `div.phase == 'review' && div.coachesCanView == true && !hasLivePicks(divisionId) && div.coachLockAt != null && request.time < div.coachLockAt && div.coachLockedEarly != true`.
   * **Never locks commissioners or admins:** Commissioner/super-admin edits to `players/`, `preDraft/`, `draftAt`, `coachLockedEarly`, etc. remain gated solely by `phase != 'drafting'` and `!hasLivePicks()`, never by `coachLockAt`.
 * **Mutual exclusion between live picks and post-draft trades (`tradesOpen`, Phase 2 S4b):**
-  * `tradesOpen` starts `false`. Opening trades (`setTradesOpen(true)`) runs inside a **Firestore transaction** that re-reads `picks/{lastN}` and verifies `derived.isComplete === true` (so a stale screen racing with another admin's undo retries and fails cleanly).
-  * In Firestore rules, **`picks/{n}` create and delete require `divisionDoc(id).tradesOpen == false`**; **`trades/{t}` create and delete require `divisionDoc(id).phase == 'drafting' && divisionDoc(id).tradesOpen == true`** (with sequential `existsAfter(trades/{t-1})` on create and `!existsAfter(trades/{t+1})` on undo); and **closing trades (`tradesOpen: false`) requires `!exists(trades/1)`** (all trades undone first). Together these inductively guarantee `!exists(trades/1)` whenever `tradesOpen == false`, preventing any pick/trade interleaving without an extra `trades/1` read on every pick.
-  * **Accepted trade-off:** Because dynamic sibling auto-slots vary the final pick count `N`, Firestore rules cannot directly compute `derived.isComplete` when `tradesOpen` is toggled to `true`. Enforcing completion before opening trades relies on the trusted commissioner client transaction (`setTradesOpen`); any premature trade remains fully reversible via undo before closing trades.
+  * `tradesOpen` starts `false`. Opening trades (`setTradesOpen(true)`) runs inside a **Firestore transaction** that re-reads `picks/{lastN}` and verifies `derived.isComplete === true`.
+  * In Firestore rules, **`picks/{n}` create and delete require `divisionDoc(id).tradesOpen == false`**; **`trades/{t}` create and delete require `divisionDoc(id).phase == 'drafting' && divisionDoc(id).tradesOpen == true`** (with sequential `existsAfter(trades/{t-1})` on create and `!existsAfter(trades/{t+1})` on undo); and **closing trades (`tradesOpen: false`) requires `!exists(trades/1)`** (all trades undone first).
+  * **Accepted trade-off:** Gating `tradesOpen: true` on draft completion relies on the trusted commissioner transaction (`setTradesOpen`); any premature trade remains fully reversible via undo before closing trades.
 * **Atomic locks on pre-draft assignments:** Creating `preDraft/{slotKey}` verifies `players/{playerId}` exists and atomically creates `taken/{playerId}` and `slots/{slotKey}`. Deleting `players/{playerId}` is blocked while `taken/{playerId}` exists.
 * **Frozen mid-draft & post-emergency-stop config:**
   * Transitioning `review → drafting` updates **only `['phase', 'playersFrozenAt']`** and requires `validateStartDraft(config, derived)` (callable by division commissioner or super admin, D10).
-  * Once live picks exist (`exists(picks/1)`), order-affecting division fields (`teams`, `rounds`, `tieBreakSeed`, `tieBreakMode`, `scoringProfile`), `preDraft/`, `roundSuggestions/`, and player scores/adds/deletes remain frozen even after a `super_admin` emergency stop (`drafting → review`).
+  * Once live picks exist (`exists(picks/1)`), order-affecting division fields (`teams`, `rounds`, `tieBreakSeed`, `scoringProfile`), `preDraft/`, `roundSuggestions/`, and player scores/adds/deletes remain frozen even after a `super_admin` emergency stop (`drafting → review`).
   * **Post-draft team display naming (D17):** `teamNames` (a map `teamId → displayName` on `divisions/{id}`) is order-neutral and remains editable by commissioners during `drafting` (e.g., naming `"Team 1"` → `"Cardinals"` after the draft) without unfreezing `teams[]` structure or practice days.
-  * **Tie-breaks while live picks exist:** Existing `tieBreaks/` are immutable and cannot be deleted while live picks exist (except D1 if approved: `super_admin` may delete an unpicked `tieBreaks/{key}` during `drafting`); **new** `tieBreaks/` remain create-only during `drafting` in `live_flip` mode.
   * **Post-emergency-stop player metadata edits:** Only these exact 7 order-neutral fields on `players/{playerId}` may be updated during an emergency stop: `['name', 'notes', 'specialNeeds', 'unavailableDays', 'availabilityRaw', 'potentialFieldPosition', 'potentialDraftPick']`. Because rating ties are broken by immutable **`player.id`** (never `name`), none of these 7 fields can alter `effectiveRating`, `Min-Max`, or `fullPoolProjectedRound`.
 
 ---
@@ -164,9 +162,9 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
 | # | Stage | Commissioner / Admin | Coaches |
 | :--- | :--- | :--- | :--- |
 | **1** | **Review** (`setup`) | Review Player Details; resolve missing scores, pitching answers (D18), availability | No access |
-| **2** | **Board set up** (`setup`/`review`, `coachesCanView: false`) | Configure Teams & coaches (D17), place coach's kids in pre-draft slots, check projected rounds, **enter draft date & time (`draftAt`)** | No access |
+| **2** | **Board set up** (`setup`/`review`, `coachesCanView: false`) | Configure Teams & coaches (D17), place coach's kids in pre-draft slots, check projected rounds, optionally re-roll `tieBreakSeed`, **enter draft date & time (`draftAt`)** | No access |
 | **3** | **Open to coaches** (`review`, `coachesCanView: true`, `now < coachLockAt`) | View/edit freely; triage coach suggestions in **Most-Flagged** inbox | View board & Player Details (incl. `specialNeeds`, D14); submit 2-tap **Suggest Round** flags (`R4 → R2` + note); see countdown (*"Suggestions close in 2 days 4 hours"*) |
-| **4** | **Locked for coaches** (`review`, `now >= coachLockAt` or `coachLockedEarly: true`) | **Still edits freely** (lock never applies to commissioners/admins). Sees *"Draft: Sat 6:00 PM · locks for coaches Fri 6:00 PM"*, **Change draft time**, **Lock now**. | View board, Player Details, toggles, search; **no suggestions** (enforced by Firestore rules `request.time < coachLockAt`) |
+| **4** | **Locked for coaches** (`review`, `now >= coachLockAt` or `coachLockedEarly: true`) | **Still edits freely** (lock never applies to commissioners/admins). Sees *"Draft: Sat 6:00 PM · locks for coaches Fri 6:00 PM"*, **Change draft time**, **Lock now**. | View board, Player Details, toggles, search; **no suggestions** (enforced by Firestore rules `request.time < coachLockAt && !hasLivePicks()`) |
 | **5** | **Draft** (`drafting`) | Click **Start draft** (D10, gated by `validateStartDraft`), then draft by round & team; freezes apply | Read-only live view (D19, D22) |
 
 ### E. Live Draft Board, Player Cards & Coach Live View (D17, D19, D21, D22)
@@ -193,19 +191,17 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
    * Scores are rounded to integer basis points before comparison to eliminate IEEE-754 float drift. Lowest score picks first.
    * Engine still computes `teamScores` (total `Min-Max`), `teamPlayerCounts`, and `teamAvgScores` (`Total / Count`) for exports and audit views.
 3. **Pre-Draft & Sibling Slot Skipping:** Teams that already hold a pre-draft pick or auto-slotted sibling in Round `r` are excluded from Round `r`'s live turn order.
-4. **Live Sibling Auto-Slotting (D9 — Unambiguous & Deadlock-Free):**
-   * Triggered when drafting a player whose `siblingGroupId` matches other undrafted players in the division. Already-taken siblings are skipped.
-   * Uses the sibling's frozen full-pool `fullPoolProjectedRound`:
+4. **Live Sibling Auto-Slotting (D9 — Simple Sequential Batch Picks, Any Sibling Count, Deadlock-Free):**
+   * Triggered when drafting a player whose `siblingGroupId` matches one or more undrafted players in the division (ordered descending by `effectiveRating`, tie-broken by `player.id`). Already-taken siblings are skipped.
+   * For each undrafted sibling, `resolveSiblingAutoSlots` uses the sibling's frozen full-pool `fullPoolProjectedRound` (tracking slots already claimed by earlier siblings in the same batch):
      1. If `target = fullPoolProjectedRound` satisfies **`currentRound < target && target <= config.rounds`** and slot `(target, teamId)` is open → place at `target`.
      2. Else search forward (`Math.max(target, currentRound + 1) .. config.rounds`) for the nearest open slot on `teamId`.
      3. Else search backward (`Math.min(target - 1, config.rounds) .. currentRound + 1`, strictly future rounds `> currentRound`) for the nearest open slot on `teamId`.
-     4. **No open future round left on `teamId` (e.g., final round):** Do **not** deadlock! Allow the pick with `linkedAutoSlots = []` and surface a warning (*resolve via post-draft trade if needed*).
-   * Capped at **2** `linkedAutoSlots` per live pick; bidirectionally locked in Firestore rules (≤ 8 reads/op); atomically undone with the triggering pick.
-5. **Sequential Replay & Integrity Checks:** `deriveDraft` replays all picks (including `linkedAutoSlots`) in `n` order, never overwrites occupied slots, flags anomalies (including any raced `null`-rated player) in `integrityIssues: string[]`, and blocks further picks via `validateLivePick` until resolved/undone.
-6. **Tie-Breaking (Zero Skipped Teams):**
-   * Every tied group expands into individual turns so no tied team is ever skipped.
-   * **Mode `'seeded'` (default):** Deterministic hash of `${tieBreakSeed}:${round}:${teamId}`.
-   * **Mode `'live_flip'` (optional):** Surfaces `pendingTie` until resolved in `tieBreaks/{key}` (exact permutation enforced in rules; reused if undo returns to the same tie).
+     4. **No open future round left on `teamId` (e.g., final round):** Do **not** deadlock! Omit that sibling from the batch and surface a warning (*sibling stays in pool; resolve via post-draft trade if needed*).
+   * **Storage & Undo:** Auto-slotted siblings are written as sequential picks `picks/{n+1}`, `picks/{n+2}`, … (`linkedToPick: n`) in the **same atomic batch** as `picks/{n}`, reusing standard `picks ↔ taken ↔ slots` locks (6 reads/op, works for twins, triplets, or more). Undoing deletes the triggering pick and all its trailing `linkedToPick: n` picks together in one atomic batch.
+5. **Sequential Replay & Integrity Checks:** `deriveDraft` replays all `picks/{1…N}` in order (verifying regular picks match the active turn and `linkedToPick` picks reference an earlier pick on the same `teamId` in a future round `<= config.rounds`), never overwrites occupied slots, flags anomalies (including any raced `null`-rated player) in `integrityIssues: string[]`, and blocks further picks via `validateLivePick` until resolved/undone.
+6. **Deterministic Tie-Breaking (Zero Skipped Teams, Zero Mid-Draft Pauses):**
+   * Every tied group expands into individual turns ordered by deterministic hash of `${tieBreakSeed}:${round}:${teamId}` (commissioners can re-roll `tieBreakSeed` anytime before Start Draft; frozen once `picks/1` exists). No `tieBreaks/` collection or live coin-flip pause is needed for AAA MVP.
 7. **Practice-Day Conflict Detection:** Normalized `DayOfWeek[]` (`MON`–`SUN`) exact intersection; conflict modal requires explicit commissioner confirmation and logs `conflictOverride: true`.
 8. **Post-Draft Trades (`trades/{t}`, Phase 2 S4b):** Once complete and `tradesOpen: true`, commissioners execute sequential append-only 1-for-1 swaps (with preview & Undo) without mutating immutable `picks/{1…N}`. Final CSV/JSON exports reflect all trades.
 
@@ -217,7 +213,7 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
 * **Server-Enforced Multi-Role Membership (`roles: MemberRole[]`, D16, D17, D23):**
   * `super_admin`: listed in `config/app.superAdminEmails` (or custom claim `superAdmin == true`). Sole access to `league/`, creating/deleting divisions, managing commissioners (`members` with `'commissioner'`), promoting `seasonEvals/` to `league/evalHistory`, and emergency `drafting → review` stop.
   * `commissioner`: `'commissioner' in member.roles`. Runs their own division (`review → drafting`, Teams & coaches setup, `draftAt` / `coachLockedEarly`, manual missing-score entry, review triage, picks, undo, post-draft `teamNames` & trades, writing `tryoutRoster/`). Cannot add/demote/remove commissioners.
-  * `coach`: `'coach' in member.roles`. Read-only on division (including `specialNeeds`, D14, and Available Players with scores, D19) once `coachesCanView == true` or `phase == 'drafting'`; may create/edit/delete only their own `roundSuggestions` while `phase == 'review' && coachesCanView == true && request.time < coachLockAt && coachLockedEarly != true` (D20); may submit end-of-season `seasonEvals` only for players on their own `teamId` (Phase 2).
+  * `coach`: `'coach' in member.roles`. Read-only on division (including `specialNeeds`, D14, and Available Players with scores, D19) once `coachesCanView == true` or `phase == 'drafting'`; may create/edit/delete only their own `roundSuggestions` while `phase == 'review' && coachesCanView == true && !hasLivePicks() && request.time < coachLockAt && coachLockedEarly != true` (D20); may submit end-of-season `seasonEvals` only for players on their own `teamId` (Phase 2).
   * `evaluator`: `'evaluator' in member.roles` (alone or combined as `['coach', 'evaluator']`, D16). Evaluator-only members read **only** `tryoutRoster/{playerId}` and read/write **only their own** `tryoutEvals/{evalId}` during `setup`/`review` before live picks exist—strictly denied `players/`, `members/`, `preDraft/`, `picks/`, and `trades/`.
   * Unauthenticated or unverified users: **denied everywhere**.
 
