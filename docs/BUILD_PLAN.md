@@ -90,9 +90,9 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
 * **Scope:**
   1. **Per-Division Scoring & Dynamic Clamped Min-Max (`src/v2/core/scoring.ts`, `types.ts`):**
      * Add `DivisionScoringProfile` (`AA`: `0.40/0.30/0.20/0.10/0.00`, `hasPitching: false`, `hasCatching: false`, `newToDivisionPenalty: 1`; `AAA/Majors/Pony`: `0.30/0.20/0.10/0.10/0.30`, `hasPitching: true`, `hasCatching: true`, `newToDivisionPenalty: 1`).
-     * Fix `"Cannot Pitch"` bug: `"Pitched"` and `"Can Pitch, But Did Not Pitch"` use rated `speedP`/`strikesP`; `"Cannot Pitch"` / `"No"` forces `1`; **unrated/blank pitching (`null`) stays `null`** and sets `needsPitchingEval: true` on pitching divisions (never silently scored `1`).
+     * Fix `"Cannot Pitch"` bug & define unrated (`null`) pitching behavior: `"Pitched"` and `"Can Pitch, But Did Not Pitch"` use rated `speedP`/`strikesP`; `"Cannot Pitch"` / `"No"` forces `1`; **unrated/blank pitching (`null`) stays `null`** and sets `needsPitchingEval: true` on pitching divisions. During pre-draft preview (`setup`/`review`), `rawOverall` re-weights across rated non-pitching skills proportionally (never `NaN`), while fully unscored players (`all null`) get `rawOverall: null` / `normalizedScore: null` and are excluded from `rawMin`/`rawMax`. **`validateStartDraft` blocks starting the draft** while any player has `needsPitchingEval === true` or `rawOverall === null` (commissioner must enter a score or mark `"Cannot Pitch"` first).
      * Add `commishAdjustment`, `adjustmentReason`, `adjustmentBy` (D11, D13), plus pure helpers `computeAdjustmentForTargetRound(...)` and `computeAdjustmentBetweenNeighbors(prevEffective, nextEffective, rawOverall)` for drag-to-rerank.
-     * **Unadjusted-range Min-Max:** `deriveDraft` / `scoring.ts` computes `rawMin` / `rawMax` over the full division pool's **unadjusted (`rawOverall`)** ratings and clamps adjusted `normalizedScore = clamp((effectiveRating - rawMin) / (rawMax - rawMin || 1), 0, 1)`—so moving one player never shifts anyone else's `Min-Max`.
+     * **Unadjusted-range Min-Max:** `deriveDraft` / `scoring.ts` computes `rawMin` / `rawMax` over the full division pool's finite **unadjusted (`rawOverall`)** ratings and clamps adjusted `normalizedScore = clamp((effectiveRating - rawMin) / (rawMax - rawMin || 1), 0, 1)`—so moving one player never shifts anyone else's `Min-Max`.
      * Break exact `effectiveRating` ties deterministically by immutable **`player.id`** (never `name`), ensuring emergency-stop renames are 100% order-neutral.
   2. **Fair `Min-Max` Draft Order (`src/v2/core/deriveDraft.ts`):**
      * Sum derived `normalizedScore` (`Min-Max`) instead of raw `overall`.
@@ -106,7 +106,7 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
      * Clarify `tieBreaks` freeze wording (existing `tieBreaks` immutable; new ones create-only during `drafting` in `live_flip`).
      * **D1 (if confirmed by M):** Allow `super_admin` to delete an unpicked `tieBreaks/{key}` during `drafting`.
 * **Done when:**
-  * [ ] Vitest tests cover AA vs AAA+ weights, `"Cannot Pitch"` vs `"Can Pitch, But Did Not Pitch"` vs unrated `null` (`needsPitchingEval`), dynamic unadjusted-range clamped `Min-Max` (editing top raw score shifts pool; dragging/adjusting one player does *not* shift others' `Min-Max`), `Min-Max` R1 + `R1…r-1` R2+ fairness, tie-breaking by `id` (renaming doesn't shift projected round), and drag-midpoint / Move-to-Round math.
+  * [ ] Vitest tests cover AA vs AAA+ weights, `"Cannot Pitch"` vs `"Can Pitch, But Did Not Pitch"` vs unrated `null` (`needsPitchingEval`, finite re-weighted preview, never yields `NaN` `Min-Max` or turn order, fully unscored players excluded from `rawMin`/`rawMax`), `validateStartDraft` blocking when any player has `needsPitchingEval` or `rawOverall === null`, dynamic unadjusted-range clamped `Min-Max` (editing top raw score shifts pool; dragging/adjusting one player does *not* shift others' `Min-Max`), `Min-Max` R1 + `R1…r-1` R2+ fairness, tie-breaking by `id` (renaming doesn't shift projected round), and drag-midpoint / Move-to-Round math.
   * [ ] `npm run test`, `lint:v2`, and `build` pass; `claude:approved`.
 
 ---
@@ -150,7 +150,8 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
 * **Scope:**
   * **Sibling auto-slotting (core + rules + S2 emulator test):**
     * `resolveSiblingAutoSlots` in `src/v2/core/deriveDraft.ts`: uses full-pool `fullPoolProjectedRound`, skips already-taken siblings, searches `target` → forward → backward (`> currentRound`), and **never deadlocks** when no open future round remains (allows pick with `linkedAutoSlots = []` + warning).
-    * Firestore rules (`linkedAutoSlots.size() <= 2` on `picks/{n}`; reversed `getAfter(picks/{pickNumber})` checks on `sibling_auto` `taken`/`slots` docs keeping every op ≤ 10 reads) + explicit **2-sibling batch allow test** in the emulator suite.
+    * **Bidirectional sibling lock rules (≤ 8 reads/op):** `picks/{n}` `create` enforces `linkedAutoSlots.size() <= 2`, `entry.round > pick.round && entry.teamId == pick.teamId`, and `existsAfter(taken/{entry.playerId})` (`source == 'sibling_auto'`, `pickNumber == n`); each `sibling_auto` `taken` doc checks `getAfter(picks/{n}).linkedAutoSlots` + `existsAfter(slots/{slotKey})`; each `sibling_auto` `slots` doc checks `getAfter(picks/{n}).linkedAutoSlots` (and mirrored `!existsAfter` chain on delete).
+    * **Emulator suite tests in S4:** (a) explicit **1-sibling & 2-sibling create/undo allow tests** under the 10-read per-op limit, AND (b) **negative deny tests** when a client writes `picks/{n}` with `linkedAutoSlots` while omitting a sibling `taken` or `slots` lock (or targeting a past round / different team).
   * **Draft-Night UI (`src/v2/ui/`, zero Firebase imports):**
     * One-screen Google / Email-Link sign-in + role-scoped division switcher.
     * Calm phase-aware Top Bar: **On-The-Clock** banner (`Round 1 • Pick #1 — Cardinals • Practice: Fri • 0.98`), **On-Deck** strip, `Undo Last Pick`, `Export CSV/JSON`, offline indicator, **Projector / TV Mode** toggle.
@@ -159,7 +160,7 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
     * Fixed Conflict Override modal (no loop), Sibling Auto-Slot Preview / No-Open-Round Warning modal, Live Tie-Break modal, Integrity Issue banner.
 * **Done when:**
   * [ ] Zero `firebase` imports in `src/v2/ui/`.
-  * [ ] Emulator test explicitly verifies 1-sibling and 2-sibling live pick batches pass under the 10-read per-op limit, and unit tests cover last-round sibling non-deadlock.
+  * [ ] Emulator tests verify 1-sibling and 2-sibling create/undo batches pass under the 10-read per-op limit AND missing-lock / wrong-team / past-round sibling batches are denied; unit tests cover last-round sibling non-deadlock.
   * [ ] Tested cleanly on 12-team AAA and 6-team AA mock data across desktop & mobile; `claude:approved`.
 
 ---
@@ -222,7 +223,7 @@ Phase 2: S2/S4/S5 ──► S4b (Trades), S5-league (Enrollment + league/), S5b 
 ### Phase 2 Steps (Modular Add-Ons — Ship Before or After S6 per D8)
 
 #### S4b: Post-Draft Trades (`agy` or `claude`)
-* Adds `tradesOpen` transactional toggle (`setTradesOpen` re-reading `picks/{lastN}`), sequential `trades/{t}` rules + emulator tests (`picks` create/delete require `tradesOpen == false`; `trades/{t}` require `tradesOpen == true`; `tradesOpen: false` requires `!exists(trades/1)`), `deriveDraft` trade replay + `previewTrade`, and Post-Draft Trade Drawer UI.
+* Adds `tradesOpen` transactional toggle (`setTradesOpen` re-reading `picks/{lastN}` and verifying `derived.isComplete === true`; completion gate relies on trusted commissioner transaction because dynamic sibling auto-slots vary final `N`, and any premature trade stays reversible via undo), sequential `trades/{t}` rules + emulator tests (`picks` create/delete require `tradesOpen == false`; `trades/{t}` require `tradesOpen == true`; `tradesOpen: false` requires `!exists(trades/1)`), `deriveDraft` trade replay + `previewTrade`, and Post-Draft Trade Drawer UI.
 
 #### S5-league: League Registry & Full Enrollment Collator (`agy` → `claude`)
 * Adds `league/players` + `league/evalHistory` (`super_admin`-only rules + emulator tests), League HQ 4-division dashboard, one-time prior-eval preloader, full SportsConnect Enrollment → 4-division collator (`collateDivisionRoster`), and `AA → AAA` missing-pitching-eval flagging.
