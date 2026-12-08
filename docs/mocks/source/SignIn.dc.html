@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1F3A68}a:hover{color:#152A4D}
+</style>
+</helmet>
+<div style="width: 1280px; height: 820px; box-sizing: border-box; background: #F5F6F8; font-family: Inter, system-ui, sans-serif; color: #12161C; display: flex">
+<div style="width: 460px; background: #1F3A68; border-top: 6px solid #B22234; color: #FFFFFF; padding: 50px 48px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between">
+<div style="display: flex; flex-direction: column; gap: 14px">
+<span style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; color: #DCE6F4">14TH WARD YOUTH BASEBALL</span>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 40px; font-weight: 700; line-height: 1.1">Spring 2027 Draft</span>
+</div>
+</div>
+<div style="flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 18px">
+<div style="width: 420px; background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 16px; padding: 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06)">
+<sc-if value="{{isStart}}" hint-placeholder-val="{{ true }}">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 700">Sign in</h1>
+<span style="font-size: 14px; color: #4B5563">Use the email your commissioner or league admin added.</span>
+<button onClick="{{google}}" style="font: inherit; font-size: 15px; font-weight: 600; min-height: 48px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C; cursor: pointer">Continue with Google</button>
+<div style="display: flex; align-items: center; gap: 10px; font-size: 12px; color: #6B7280"><span style="flex: 1; height: 1px; background: #E2E5EA"></span>or use any email<span style="flex: 1; height: 1px; background: #E2E5EA"></span></div>
+<label for="email" style="font-size: 13px; font-weight: 600; color: #374151">Email</label>
+<input id="email" type="email" placeholder="you@example.com" value="{{email}}" onChange="{{onEmail}}" style="font: inherit; font-size: 15px; height: 48px; padding: 0 14px; border: 1.5px solid #C9CED6; border-radius: 10px; margin-top: -8px">
+<button onClick="{{sendLink}}" style="font: inherit; font-size: 15px; font-weight: 700; min-height: 48px; border-radius: 10px; border: none; background: #1F3A68; color: #FFFFFF; cursor: pointer">Email me a sign-in link</button>
+<span style="font-size: 12px; color: {{errFg}}">{{err}}</span>
+</sc-if>
+<sc-if value="{{isSent}}" hint-placeholder-val="{{ false }}">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 700">Check your email</h1>
+<span style="font-size: 15px; color: #374151; line-height: 1.5">We sent a sign-in link to <b>{{email}}</b>. Open it on this device to sign in. The link works once and expires in 1 hour.</span>
+<span style="font-size: 13px; color: #6B7280; line-height: 1.5">Don’t see it? Check spam or promotions, or resend.</span>
+<div style="display: flex; gap: 10px">
+<button onClick="{{restart}}" style="font: inherit; flex: 1; font-size: 14px; font-weight: 600; min-height: 44px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C; cursor: pointer">Use a different email</button>
+<button style="font: inherit; flex: 1; font-size: 14px; font-weight: 600; min-height: 44px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C">Resend link</button>
+</div>
+<button onClick="{{openLink}}" style="font: inherit; font-size: 13px; font-weight: 600; min-height: 40px; border-radius: 10px; border: 1.5px dashed #9CA3AF; background: #F9FAFB; color: #4B5563; cursor: pointer">Mock only: pretend I clicked the link in the email</button>
+</sc-if>
+<sc-if value="{{isNotFound}}" hint-placeholder-val="{{ false }}">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 700">You’re not set up yet</h1>
+<span style="font-size: 15px; color: #374151; line-height: 1.5"><b>{{email}}</b> isn’t on any division’s list for Spring 2027.</span>
+<span style="font-size: 14px; color: #4B5563; line-height: 1.5">Ask your division commissioner to add this email (coaches), or your league admin (commissioners). If you use a different email for baseball, try that one.</span>
+<button onClick="{{restart}}" style="font: inherit; font-size: 15px; font-weight: 700; min-height: 48px; border-radius: 10px; border: none; background: #1F3A68; color: #FFFFFF; cursor: pointer">Try another email</button>
+</sc-if>
+<sc-if value="{{isInSingle}}" hint-placeholder-val="{{ false }}">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 700">Signed in</h1>
+<span style="font-size: 15px; color: #374151; line-height: 1.5">Opening <b>{{single.title}}</b> ({{single.sub}}) for {{user.email}}…</span>
+<span style="font-size: 13px; color: #6B7280">One role, so no choice screen: the app goes straight there. You’ll stay signed in on this device.</span>
+<a href="{{single.href}}" style="display: flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 10px; background: #1F3A68; color: #FFFFFF; font-size: 15px; font-weight: 700; text-decoration: none">Go now ›</a>
+</sc-if>
+<sc-if value="{{isIn}}" hint-placeholder-val="{{ false }}">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 700">Welcome, {{user.first}}</h1>
+<span style="font-size: 14px; color: #4B5563">Signed in as {{user.email}}. You’ll stay signed in on this device.</span>
+<span style="font-size: 12px; font-weight: 700; color: #4B5563; letter-spacing: 0.04em">YOUR ACCESS · SPRING 2027</span>
+<sc-for list="{{user.roles}}" as="r" hint-placeholder-count="1">
+<a href="{{r.href}}" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 1px solid #E2E5EA; border-radius: 10px; padding: 12px 14px; text-decoration: none; color: #12161C">
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px; font-weight: 700">{{r.title}}</span><span style="font-size: 13px; color: #4B5563">{{r.sub}}</span></span>
+<span style="font-size: 14px; font-weight: 700; color: #1F3A68">Open ›</span>
+</a>
+</sc-for>
+<button onClick="{{restart}}" style="font: inherit; font-size: 13px; font-weight: 600; min-height: 40px; border: none; background: transparent; color: #4B5563; cursor: pointer">Sign out</button>
+</sc-if>
+</div>
+<span style="font-size: 12px; color: #6B7280; max-width: 420px; text-align: center; line-height: 1.5">Mock: try dan.jones@example.com (one role: goes straight to his board), karen.doyle@example.com (two roles: picks one) or any other email (not set up). “Continue with Google” signs in as Karen.</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { step: 'start', email: '', err: '' }; }
+  renderVals() {
+    const people = {
+      'dan.jones@example.com': { first: 'Dan', roles: [{ title: 'AAA · Coach', sub: 'Team 1 · Subramanian/Jones', href: 'CoachView.dc.html' }] },
+      'karen.doyle@example.com': { first: 'Karen', roles: [{ title: 'AAA · Commissioner', sub: 'Player Details, board and draft', href: 'PlayerDetails.dc.html' }, { title: 'Majors · Coach', sub: 'Team 4 · Doyle/Kim', href: 'CoachView.dc.html' }] }
+    };
+    const email = this.state.email;
+    const who = people[(this.state.signedInAs || email).trim().toLowerCase()];
+    return {
+      email,
+      isStart: this.state.step === 'start', isSent: this.state.step === 'sent', isNotFound: this.state.step === 'notfound',
+      isIn: this.state.step === 'in' && !!who && who.roles.length > 1,
+      isInSingle: this.state.step === 'in' && !!who && who.roles.length === 1,
+      single: who && who.roles.length === 1 ? who.roles[0] : { title: '', sub: '', href: '#' },
+      err: this.state.err, errFg: '#B91C1C',
+      onEmail: (ev) => this.setState({ email: ev && ev.target ? ev.target.value : '', err: '' }),
+      sendLink: () => {
+        const e = email.trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { this.setState({ err: 'Enter a full email address, like you@example.com.' }); return; }
+        this.setState({ step: people[e] ? 'sent' : 'notfound', email: e, signedInAs: null });
+      },
+      google: () => this.setState({ step: 'in', signedInAs: 'karen.doyle@example.com', email: 'karen.doyle@example.com' }),
+      openLink: () => this.setState({ step: 'in', signedInAs: email }),
+      restart: () => this.setState({ step: 'start', email: '', err: '', signedInAs: null }),
+      user: who ? { first: who.first, email: this.state.signedInAs || email, roles: who.roles } : { first: '', email: '', roles: [] }
+    };
+  }
+}
+</script>
+</body>
+</html>

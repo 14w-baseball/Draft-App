@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Player Details</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1F3A68}a:hover{color:#152A4D}
+</style>
+</helmet>
+<div style="width: 1280px; height: 1120px; box-sizing: border-box; background: #F5F6F8; font-family: Inter, system-ui, sans-serif; color: #12161C; padding: 28px 32px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; align-items: flex-end">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<a href="{{backHref}}" style="font-size: 13px; font-weight: 700; text-decoration: none; margin-bottom: 2px">‹ Back to draft board</a>
+<span style="font-size: 13px; font-weight: 600; color: #1F3A68; letter-spacing: 0.04em">AAA · SPRING · {{roleLabel}}</span>
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 30px; font-weight: 700">Player Details</h1>
+<span style="font-size: 14px; color: #4B5563">{{subtitle}}</span>
+</div>
+<div style="display: flex; gap: 10px; align-items: center">
+<button style="font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C">Export CSV</button>
+<sc-if value="{{canEdit}}" hint-placeholder-val="{{ true }}"><button style="font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C">Change draft time</button><button style="font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C">Lock now</button></sc-if>
+<sc-if value="{{isCommish}}" hint-placeholder-val="{{ true }}"><a href="#" style="display: flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 10px; background: #1F3A68; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none">Start draft ›</a></sc-if>
+</div>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; border-radius: 12px; padding: 10px 14px; font-size: 14px; background: {{banner.bg}}; border: 1px solid {{banner.bd}}; color: {{banner.fg}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="{{banner.shackle}}"></path></svg><span><b>{{banner.title}}</b> {{banner.text}}</span></div>
+<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+<sc-for list="{{chips}}" as="c" hint-placeholder-count="7">
+<button style="font: inherit; font-size: 13px; font-weight: 600; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1.5px solid {{c.bd}}; background: {{c.bg}}; color: {{c.fg}}">{{c.label}}</button>
+</sc-for>
+<span style="margin-left: auto; font-size: 13px; font-weight: 600; color: #7A3A00; background: #FDE7D3; padding: 6px 12px; border-radius: 999px">{{adjCount}}</span>
+</div>
+<div style="background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column">
+<div style="display: grid; grid-template-columns: 20px 36px minmax(0, 1fr) 52px 96px 60px 40px 40px 40px 40px 40px 60px 112px 176px; gap: 8px; padding: 10px 14px; background: #F9FAFB; border-bottom: 1px solid #E2E5EA; font-size: 11px; font-weight: 700; color: #4B5563; letter-spacing: 0.03em">
+<span></span><span>#</span><span>PLAYER</span><span>PROJ. RD</span><span>OVERALL</span><span>MIN-MAX</span><span>HIT</span><span>FIELD</span><span>THROW</span><span>BASE</span><span>PITCH</span><span>CAN’T PLAY</span><span>SCORES FROM</span><span>{{adjustHeader}}</span>
+</div>
+<div style="padding: 8px 14px; background: #F9FAFB; border-bottom: 1px solid #E2E5EA; font-size: 13px; color: #4B5563">Ranks 1–6 (Round 1) collapsed · showing the Round 1 → Round 2 line</div>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="14">
+<sc-if value="{{r.isGroup}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 8px 14px; background: #EEF3FA; border-bottom: 1px solid #E2E5EA; font-size: 13px; font-weight: 700; color: #152A4D">{{r.label}}</div>
+</sc-if>
+<sc-if value="{{r.isPlayer}}" hint-placeholder-val="{{ true }}">
+<div draggable="{{r.draggable}}" onDragStart="{{r.onDragStart}}" onDragOver="{{r.onDragOver}}" onDrop="{{r.onDrop}}" onDragEnd="{{r.onDragEnd}}" style="display: grid; grid-template-columns: 20px 36px minmax(0, 1fr) 52px 96px 60px 40px 40px 40px 40px 40px 60px 112px 176px; gap: 8px; padding: 8px 14px; border-bottom: 1px solid #EEF1F4; border-top: 3px solid {{r.dropLine}}; background: {{r.rowBg}}; font-size: 13px; align-items: center; cursor: {{r.cursor}}">
+<span aria-hidden="true" style="color: #9CA3AF; font-size: 16px; line-height: 1; letter-spacing: -2px">{{r.grip}}</span>
+<span style="color: #4B5563">{{r.rank}}</span>
+<span style="display: flex; flex-direction: column; gap: 3px">
+<span style="font-size: 14px; font-weight: 700">{{r.name}}</span>
+<span style="font-size: 11px; font-weight: 600; color: {{r.tagFg}}; background: {{r.tagBg}}; align-self: flex-start; padding: 2px 6px; border-radius: 5px">{{r.tag}}</span>
+</span>
+<span style="font-weight: 700; color: {{r.projFg}}">{{r.proj}}</span>
+<span style="display: flex; flex-direction: column">
+<span style="font-weight: 700">{{r.eff}}</span>
+<span style="font-size: 11px; font-weight: 600; color: #7A3A00">{{r.adjText}}</span>
+</span>
+<span style="font-weight: 600">{{r.mm}}</span>
+<span>{{r.h}}</span><span>{{r.f}}</span><span>{{r.t}}</span><span>{{r.b}}</span><span>{{r.p}}</span>
+<span>{{r.out}}</span>
+<span style="font-size: 12px; color: #374151">{{r.src}}</span>
+<span style="display: flex; gap: 6px; align-items: center">
+<sc-if value="{{canSuggest}}" hint-placeholder-val="{{ false }}"><button style="font: inherit; font-size: 12px; font-weight: 700; height: 32px; padding: 0 12px; border-radius: 8px; border: 1.5px solid #93C5FD; background: #EFF6FF; color: #1D4ED8; cursor: pointer">Suggest change</button></sc-if>
+<sc-if value="{{isLocked}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; color: #6B7280">View only</span></sc-if>
+<sc-if value="{{canEdit}}" hint-placeholder-val="{{ true }}">
+<button onClick="{{r.up}}" aria-label="{{r.upLabel}}" style="font: inherit; font-size: 13px; width: 36px; height: 32px; border-radius: 8px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C; cursor: pointer">▲</button>
+<button onClick="{{r.down}}" aria-label="{{r.downLabel}}" style="font: inherit; font-size: 13px; width: 36px; height: 32px; border-radius: 8px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C; cursor: pointer">▼</button>
+<sc-if value="{{r.hasAdj}}" hint-placeholder-val="{{ false }}">
+<button onClick="{{r.undo}}" style="font: inherit; font-size: 12px; font-weight: 700; height: 32px; padding: 0 10px; border-radius: 8px; border: none; background: #FDE7D3; color: #7A3A00; cursor: pointer">Undo</button>
+</sc-if>
+</sc-if>
+</span>
+</div>
+</sc-if>
+</sc-for>
+</div>
+<div style="font-size: 12px; color: #4B5563; line-height: 1.5">Raw Overall = 30% hitting + 20% fielding + 10% throwing + 10% base running + 30% pitching, −1 if new to AAA — it never changes when you move a player. Moving saves an adjustment (with your name) so the player lands between their new neighbours; the adjusted score sets rank, projected round, Min-Max and draft order. Min-Max uses the raw high and low of the whole pool, so moving one player never shifts anyone else’s score. Adjustments lock when the draft starts.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"role":{"editor":"enum","options":["commissioner","coach"],"default":"commissioner"},"locked":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1120}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.base = [
+      ['owen', 'Owen L.', 'none', 4.05, '5.0', '4.0', '4.5', '4.0', '3.5', 'Sat', 'Fall AAA eval'],
+      ['sofia', 'Sofia R.', 'sib', 4.02, '4.0', '4.5', '4.0', '4.0', '3.5', 'Tue', 'Fall AAA eval'],
+      ['ella', 'Ella F.', 'none', 3.70, '4.0', '3.5', '3.5', '4.0', '3.5', '—', 'Fall AAA eval'],
+      ['lucas', 'Lucas W.', 'coach', 3.95, '4.0', '4.0', '4.0', '3.5', '4.0', '—', 'Fall AAA eval'],
+      ['ben', 'Ben C.', 'none', 3.90, '3.5', '4.0', '4.0', '4.5', '3.5', 'Fri', 'Fall AAA eval'],
+      ['ivy', 'Ivy N.', 'fresh', 3.88, '4.5', '3.5', '4.0', '4.0', '4.5', '—', 'Tryout · 3 evaluators'],
+      ['max', 'Max R.', 'sib2', 3.80, '4.0', '3.5', '3.5', '3.5', '4.0', 'Tue', 'Fall AAA eval'],
+      ['nora', 'Nora G.', 'none', 3.72, '3.5', '4.0', '3.5', '4.0', '3.5', '—', 'Fall AAA eval'],
+      ['theo', 'Theo J.', 'up', 3.66, '4.0', '3.5', '3.0', '3.5', '3.5', 'Wed', 'Tryout · 2 evaluators'],
+      ['ruby', 'Ruby D.', 'fresh', 3.60, '3.5', '3.5', '3.5', '4.5', '3.0', '—', 'Entered by commissioner'],
+      ['sam', 'Sam K.', 'none', 3.55, '3.5', '3.0', '3.5', '3.5', '3.5', 'Mon', 'Fall AAA eval'],
+      ['ada', 'Ada V.', 'none', 3.50, '3.0', '3.5', '3.5', '3.0', '3.5', '—', 'Fall AAA eval']
+    ];
+    this.state = { adj: { ella: 0.30 }, drag: null, over: null };
+  }
+  eff(id) {
+    const b = this.base.find((x) => x[0] === id);
+    return Math.round((b[3] + (this.state.adj[id] || 0)) * 100) / 100;
+  }
+  order() {
+    return this.base.map((b) => b[0]).sort((a, c) => this.eff(c) - this.eff(a) || a.localeCompare(c));
+  }
+  moveTo(id, index) {
+    const ids = this.order().filter((x) => x !== id);
+    const i = Math.max(0, Math.min(index, ids.length));
+    const above = i > 0 ? this.eff(ids[i - 1]) : 4.12;
+    const below = i < ids.length ? this.eff(ids[i]) : 3.40;
+    const target = Math.round(((above + below) / 2) * 100) / 100;
+    const b = this.base.find((x) => x[0] === id);
+    const delta = Math.round((target - b[3]) * 100) / 100;
+    const adj = { ...this.state.adj };
+    if (Math.abs(delta) < 0.005) delete adj[id]; else adj[id] = delta;
+    this.setState({ adj, drag: null, over: null });
+  }
+  renderVals() {
+    const tags = {
+      none: { tag: 'Returning', tagBg: '#EEF1F4', tagFg: '#374151' },
+      sib: { tag: '* Sibling of Max R.', tagBg: '#FCE7F3', tagFg: '#831843' },
+      sib2: { tag: '* Sibling of Sofia R.', tagBg: '#FCE7F3', tagFg: '#831843' },
+      coach: { tag: 'Coach’s kid · Cardinals (pre-draft R1)', tagBg: '#E0EAFF', tagFg: '#1E3A8A' },
+      up: { tag: 'Move-up from AA', tagBg: '#EDE9FE', tagFg: '#4C1D95' },
+      fresh: { tag: 'New to league', tagBg: '#E0EAFF', tagFg: '#1E3A8A' }
+    };
+    const ids = this.order();
+    const rows = [];
+    ids.forEach((id, idx) => {
+      const rank = 7 + idx;
+      if (rank === 7) rows.push({ isGroup: true, label: 'Round 1 · ranks 7–12' });
+      if (rank === 13) rows.push({ isGroup: true, label: 'Round 2 · ranks 13–18' });
+      const b = this.base.find((x) => x[0] === id);
+      const a = this.state.adj[id] || 0;
+      const e = this.eff(id);
+      const rawRound = this.base.map((x) => x[0]).sort((p, q) => this.base.find((z) => z[0] === q)[3] - this.base.find((z) => z[0] === p)[3]).indexOf(id) + 7 <= 12 ? 1 : 2;
+      const round = rank <= 12 ? 1 : 2;
+      rows.push({
+        isPlayer: true, rank, name: b[1], ...tags[b[2]],
+        proj: 'R' + round + (round !== rawRound ? ' ←R' + rawRound : ''),
+        projFg: round !== rawRound ? '#7A3A00' : '#12161C',
+        eff: e.toFixed(2),
+        adjText: a ? 'raw ' + b[3].toFixed(2) + ' · ' + (a > 0 ? '+' : '') + a.toFixed(2) : '',
+        hasAdj: !!a,
+        mm: Math.max(0, Math.min(1, (e - 1.2) / 3.3)).toFixed(2),
+        h: b[4], f: b[5], t: b[6], b: b[7], p: b[8], out: b[9], src: b[10],
+        rowBg: this.state.drag === id ? '#F1F5FB' : (a ? '#FFFBF5' : '#FFFFFF'),
+        dropLine: this.state.over === idx && this.state.drag && this.state.drag !== id ? '#1F3A68' : 'transparent',
+        upLabel: 'Move ' + b[1] + ' up', downLabel: 'Move ' + b[1] + ' down',
+        up: () => this.moveTo(id, Math.max(0, idx - 1)),
+        down: () => this.moveTo(id, idx + 1),
+        undo: () => { const adj = { ...this.state.adj }; delete adj[id]; this.setState({ adj }); },
+        onDragStart: (ev) => { if (ev && ev.dataTransfer) { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', id); } this.setState({ drag: id }); },
+        onDragOver: (ev) => { if (ev) ev.preventDefault(); if (this.state.over !== idx) this.setState({ over: idx }); },
+        onDrop: (ev) => { if (ev) ev.preventDefault(); const d = this.state.drag; if (d && d !== id) { const cur = ids.indexOf(d); this.moveTo(d, cur < idx ? idx : idx); } else this.setState({ drag: null, over: null }); },
+        onDragEnd: () => this.setState({ drag: null, over: null })
+      });
+    });
+    const role = this.props.role ?? 'commissioner';
+    const locked = !!(this.props.locked ?? false);
+    const isCommish = role === 'commissioner';
+    const canEdit = isCommish, canSuggest = !isCommish && !locked;
+    rows.forEach((r) => { if (!r.isPlayer) return; r.draggable = canEdit ? 'true' : 'false'; r.cursor = canEdit ? 'grab' : 'default'; r.grip = canEdit ? '\u22ee\u22ee' : '';
+      if (!canEdit) { const noop = () => {}; r.onDragStart = noop; r.onDragOver = noop; r.onDrop = noop; r.onDragEnd = noop; } });
+    const banner = locked && isCommish
+      ? { title: 'Locked for coaches since Fri, Mar 6 · 6:00 PM.', text: 'Coaches can view but no longer suggest changes. You and league admins can keep editing until you start the draft (Sat, Mar 7 · 6:00 PM).', bg: '#FFF7ED', bd: '#FED7AA', fg: '#7A3A00', shackle: 'M8 11V7a4 4 0 0 1 8 0v4' }
+      : locked
+      ? { title: 'Locked for coaches since Fri, Mar 6 · 6:00 PM (24 hours before the draft).', text: 'Player Details are view-only. Coaches can still browse, search and switch views, but can’t suggest changes.', bg: '#F3F4F6', bd: '#D1D5DB', fg: '#374151', shackle: 'M8 11V7a4 4 0 0 1 8 0v4' }
+      : (isCommish
+        ? { title: 'Draft: Sat, Mar 7 · 6:00 PM.', text: 'The board locks automatically Fri, Mar 6 · 6:00 PM, in 2 days 4 hours. Until then, coaches can view and suggest changes.', bg: '#EEF3FA', bd: '#BACAE3', fg: '#152A4D', shackle: 'M8 11V7a4 4 0 0 1 7.5-2' }
+        : { title: 'Suggestions close in 2 days 4 hours', text: '(Fri, Mar 6 · 6:00 PM, 24 hours before the draft). The commissioner decides on each suggestion.', bg: '#EFF6FF', bd: '#BFDBFE', fg: '#1E3A8A', shackle: 'M8 11V7a4 4 0 0 1 7.5-2' });
+    const sel = (on) => ({ bg: on ? '#1F3A68' : '#FFFFFF', fg: on ? '#FFFFFF' : '#12161C', bd: on ? '#1F3A68' : '#C9CED6' });
+    const chips = ['All 132', 'Pitchers 41', 'Catchers 14', 'New to AAA 23', 'Siblings 6', 'Coach flags 4'].map((label, i) => ({ label, ...sel(i === 0) }));
+    const n = Object.keys(this.state.adj).length;
+    return { canEdit, canSuggest, isCommish, isLocked: locked && !isCommish, banner,
+      roleLabel: isCommish ? 'COMMISSIONER' : 'COACH',
+      backHref: isCommish ? 'DraftBoard.dc.html' : 'CoachView.dc.html',
+      adjustHeader: canEdit ? 'ADJUST' : (canSuggest ? 'SUGGEST' : ''),
+      subtitle: canEdit ? '132 players · 12 teams · 11 rounds · drag a player up or down to change their projected round — raw scores never change' : '132 players · 12 teams · 11 rounds · sorted by Overall, grouped by projected round',
+      rows, chips, adjCount: n + (n === 1 ? ' player adjusted' : ' players adjusted') };
+  }
+}
+</script>
+</body>
+</html>

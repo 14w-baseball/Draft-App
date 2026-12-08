@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Score at a station</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1F3A68;text-decoration:none}a:hover{color:#152A4D}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F6F8; font-family: Inter, system-ui, sans-serif; color: #12161C; display: flex; flex-direction: column">
+<div style="background: #FFFFFF; border-bottom: 1px solid #E2E5EA; padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px">
+<a href="PickSkill.dc.html" style="font-size: 14px; font-weight: 600; min-height: 32px; display: flex; align-items: center">‹ Back to Mia's skills</a>
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 700">Mia T.</h1>
+<div style="display: flex; gap: 6px; flex-wrap: wrap">
+<span style="font-size: 12px; font-weight: 600; color: #4C1D95; background: #EDE9FE; padding: 3px 8px; border-radius: 6px">Move-up from AA</span>
+<span style="font-size: 12px; font-weight: 600; color: #7A3A00; background: #FDE7D3; padding: 3px 8px; border-radius: 6px">Needs pitching eval</span>
+</div>
+</div>
+<div style="padding: 10px 16px 0; display: flex; justify-content: space-between; align-items: center">
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 22px; font-weight: 700">{{station}}</span>
+<a href="PickSkill.dc.html" style="font-size: 14px; font-weight: 600; min-height: 44px; display: flex; align-items: center">Change skill</a>
+</div>
+<div style="flex: 1; padding: 14px 16px 0; display: flex; flex-direction: column; gap: 16px">
+<sc-if value="{{isPitching}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 15px; font-weight: 700">Pitching status</span>
+<div style="display: flex; gap: 6px">
+<sc-for list="{{pitchStatus}}" as="p" hint-placeholder-count="3">
+<button onClick="{{p.pick}}" style="font: inherit; font-size: 12px; font-weight: 600; flex: 1; min-height: 44px; padding: 0 6px; border-radius: 10px; border: 1.5px solid {{p.bd}}; background: {{p.bg}}; color: {{p.fg}}; cursor: pointer">{{p.label}}</button>
+</sc-for>
+</div>
+</div>
+</sc-if>
+<sc-for list="{{skills}}" as="k" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: baseline">
+<span style="font-size: 15px; font-weight: 700">{{k.label}}</span>
+<span style="font-size: 12px; color: #4B5563">{{k.hint}}</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{k.buttons}}" as="b" hint-placeholder-count="5">
+<button onClick="{{b.pick}}" aria-label="{{b.aria}}" style="font: inherit; font-size: 20px; font-weight: 700; height: 56px; border-radius: 12px; border: 1.5px solid {{b.bd}}; background: {{b.bg}}; color: {{b.fg}}; cursor: pointer">{{b.n}}</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+<div style="display: flex; justify-content: space-between; font-size: 12px; color: #4B5563">
+<span>1 = Beginner</span><span>3 = Average for AAA</span><span>5 = Advanced</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label for="note" style="font-size: 12px; font-weight: 600; color: #4B5563">NOTE (OPTIONAL)</label>
+<textarea id="note" rows="2" placeholder="e.g. strong opposite-field swing" style="font: inherit; font-size: 15px; padding: 10px 12px; border: 1.5px solid #C9CED6; border-radius: 10px; background: #FFFFFF; resize: none"></textarea>
+</div>
+</div>
+<div style="padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 8px; background: #FFFFFF; border-top: 1px solid #E2E5EA">
+<a href="PickSkill.dc.html" style="display: flex; align-items: center; justify-content: center; min-height: 52px; border-radius: 12px; background: #1F3A68; color: #FFFFFF; font-size: 16px; font-weight: 700">Save · pick next skill</a>
+<a href="Main.dc.html" style="display: flex; align-items: center; justify-content: center; min-height: 44px; font-size: 14px; font-weight: 600">Save &amp; go to next player</a>
+<span style="font-size: 12px; color: #4B5563; text-align: center">Saved on this phone · syncs automatically when back online</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { station: 'Hitting', ratings: { power: 4 }, pitch: 'Pitched' };
+  }
+  renderVals() {
+    const defs = {
+      'Hitting': [['power', 'Power', 'How hard it comes off the bat'], ['contact', 'Contact', 'Solid, consistent contact']],
+      'Fielding': [['infield', 'Infield', 'Grounders, footwork'], ['outfield', 'Outfield', 'Fly balls, routes']],
+      'Throwing': [['accuracy', 'Accuracy', 'Hits the target'], ['arm', 'Arm strength', 'Carry and speed']],
+      'Base running': [['speed', 'Speed', 'Home to first'], ['aggr', 'Aggressiveness', 'Reads, takes extra base']],
+      'Pitching': [['pspeed', 'Pitch speed', 'Velocity for age'], ['strikes', 'Strikes', 'Throws strikes']]
+    };
+    const sel = (on) => ({ bg: on ? '#1F3A68' : '#FFFFFF', fg: on ? '#FFFFFF' : '#12161C', bd: on ? '#1F3A68' : '#C9CED6' });
+    const stations = Object.keys(defs).map((label) => ({ label, pick: () => this.setState({ station: label }), ...sel(this.state.station === label) }));
+    const isPitching = this.state.station === 'Pitching';
+    const cannot = isPitching && this.state.pitch === 'Cannot pitch';
+    const pitchStatus = ['Pitched', 'Can pitch, didn’t', 'Cannot pitch'].map((label) => ({ label, pick: () => this.setState({ pitch: label }), ...sel(this.state.pitch === label) }));
+    const skills = cannot ? [] : defs[this.state.station].map(([key, label, hint]) => ({
+      label, hint,
+      buttons: [1, 2, 3, 4, 5].map((n) => ({ n, aria: label + ' ' + n + ' of 5',
+        pick: () => this.setState({ ratings: { ...this.state.ratings, [key]: n } }),
+        ...sel(this.state.ratings[key] === n) }))
+    }));
+    return { station: this.state.station, skills, isPitching, pitchStatus };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Board cell style options</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1440px; height: 740px; box-sizing: border-box; background: #F5F6F8; font-family: Inter, system-ui, sans-serif; color: #12161C; padding: 28px 32px; display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 28px; font-weight: 700">Draft board: player cell styles</h1>
+<span style="font-size: 14px; color: #4B5563">Same 4 teams × 4 rounds in each style. The live board has a “cellStyle” tweak to switch between them.</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px">
+<sc-for list="{{options}}" as="o" hint-placeholder-count="4">
+<div style="background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between; align-items: baseline">
+<span style="font-size: 16px; font-weight: 700">{{o.title}}</span>
+<span style="font-size: 12px; color: #4B5563">{{o.desc}}</span>
+</div>
+<div style="border: 1px solid #E2E5EA; border-radius: 8px; overflow: hidden">
+<sc-for list="{{o.hdrRows}}" as="h" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 64px repeat(4, minmax(0, 1fr)); column-gap: {{o.gap}}; padding: 0 8px; background: {{h.bg}}; border-bottom: {{h.line}}">
+<span style="font-size: 9px; font-weight: 700; color: #4B5563; display: flex; align-items: center; padding: 5px 0">{{h.label}}</span>
+<sc-for list="{{h.cells}}" as="c" hint-placeholder-count="4">
+<span style="padding: 5px 6px; color: {{c.color}}; background: {{c.bg}}; border-left: {{c.vline}}; display: flex; flex-direction: column; justify-content: center; align-items: {{c.align}}; text-align: {{c.talign}}"><sc-if value="{{c.hasKicker}}" hint-placeholder-val="{{ false }}"><span style="font-size: 9px; font-weight: 500; color: #6B7280; line-height: 1.1">{{c.kicker}}</span></sc-if><span style="font-size: {{c.size}}; font-weight: {{c.weight}}; font-style: {{c.fstyle}}">{{c.text}}</span></span>
+</sc-for>
+</div>
+</sc-for>
+<sc-for list="{{o.rows}}" as="r" hint-placeholder-count="4">
+<div style="display: grid; grid-template-columns: 64px repeat(4, minmax(0, 1fr)); gap: {{o.gap}}; padding: {{o.rowPad}}; background: {{r.bg}}; border-bottom: 1px solid #E2E5EA">
+<span style="font-size: 12px; font-weight: 700; display: flex; align-items: center">{{r.label}}</span>
+<sc-for list="{{r.cells}}" as="c" hint-placeholder-count="4">
+<span style="font-size: 13px; font-weight: 600; color: {{c.fg}}; padding: 6px 8px; min-height: 32px; box-sizing: border-box; display: flex; align-items: center; border-radius: {{c.radius}}; background: {{c.bg}}; border: {{c.border}}; border-left: {{c.vline}}">{{c.name}}</span>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":740}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const teams = [['Subramanian/Jones', 'Fri'], ['Rivera/Chen', 'Mon'], ['Lee/Okafor', 'Tue'], ['Patel', 'Wed']];
+    const grid = [['Lucas W.', 'Jack H.', 'Owen L.', 'Ella F.'], ['Ada V.', 'Leah Q.', 'Aria W.', 'Finn A.'], [null, '', '', ''], ['', '', '', '']];
+    const S = {
+      Grid: { title: 'A · Grid ✓ chosen', desc: 'Spreadsheet look: thin lines between every cell', gap: '0px', rowPad: '0 8px', radius: '0', vline: '1px solid #E2E5EA', border: 'none', filled: '#FFFFFF', zebra: false },
+      Lines: { title: 'B · Row lines', desc: 'Names only, a line under each round', gap: '0px', rowPad: '0 8px', radius: '0', vline: 'none', border: 'none', filled: 'transparent', zebra: false },
+      Zebra: { title: 'C · Striped rounds', desc: 'Alternate rounds shaded, no cell borders', gap: '0px', rowPad: '0 8px', radius: '0', vline: 'none', border: 'none', filled: 'transparent', zebra: true },
+      Pills: { title: 'D · Pills (old)', desc: 'Each name in its own rounded box', gap: '4px', rowPad: '3px 8px', radius: '7px', vline: 'none', border: '1.5px solid #E2E5EA', filled: '#FFFFFF', zebra: false }
+    };
+    const options = Object.keys(S).map((k) => {
+      const s = S[k];
+      const hdr = (label, fn, size, weight, fstyle, color, last, kicker) => ({ label, line: last ? '2px solid #9CA3AF' : '1px solid #D5D9E0', bg: last ? '#E5E7EB' : '#F9FAFB',
+        cells: teams.map((t, i) => ({ text: fn(t, i), size, weight, fstyle, color, bg: i === 0 ? '#E1E9F6' : 'transparent', kicker: kicker || '', hasKicker: !!kicker, align: last ? 'flex-start' : 'center', talign: last ? 'left' : 'center', vline: last && s.vline !== 'none' ? '1px solid #BFC5CE' : s.vline })) });
+      const hdrRows = [
+        hdr('', (t) => t[1].toUpperCase(), '12px', '700', 'normal', '#7A3A00', false, 'Practice'),
+        hdr('', (t, i) => 'Team ' + (i + 1), '12px', '600', 'normal', '#374151'),
+        hdr('', (t) => t[0].replace('/', '/​'), '14px', '700', 'normal', '#1D4ED8', true)
+      ];
+      const rows = grid.map((names, ri) => ({
+        label: 'R' + (ri + 1),
+        bg: ri === 2 ? '#F4F7FC' : (s.zebra && ri % 2 === 1 ? '#F3F5F8' : '#FFFFFF'),
+        cells: names.map((n) => n === null
+          ? { name: 'On clock', fg: '#152A4D', bg: '#F1F5FB', border: '1.5px dashed #1F3A68', vline: '1.5px dashed #1F3A68', radius: s.radius }
+          : { name: n, fg: '#12161C', bg: n ? s.filled : (k === 'Pills' ? '#FAFAFB' : 'transparent'), border: n ? s.border : (k === 'Pills' ? '1.5px solid #EEF1F4' : 'none'), vline: s.vline, radius: s.radius })
+      }));
+      return { ...s, hdrRows, rows };
+    });
+    return { options };
+  }
+}
+</script>
+</body>
+</html>
