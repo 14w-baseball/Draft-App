@@ -323,8 +323,25 @@ describe('parsePriorEvalSheet', () => {
     expect(byName.get('Solo Foster')!.siblingGroupId).toBeUndefined();
     expect(byName.get('Regular Foster')!.siblingGroupId).toBeUndefined();
     expect(result.warnings.some((w) => w.includes('Solo Foster'))).toBe(true);
-    // 3+ `*`-marked players with the same last name emit a verify-one-family warning
+    // All `*`-inferred sibling groups (both 2-player and 3+-player) are surfaced for preview confirmation
+    expect(result.warnings.some((w) => w.includes('2 players with last name "rivera"'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('3 players with last name "lee"'))).toBe(true);
+  });
+
+  it('does not mistake an unrated first data row whose notes/catcher contain header words for a sub-header row', () => {
+    const csv = [
+      'Team,Player Name,Hitting Power,Hitting Contact,Fielding Infield,Baserunning Speed,Pitcher,Catcher,Notes',
+      'Cubs,New Kid,,,,,,Catcher,"good speed, some power"',
+      'Cubs,Rated Kid,3,4,3,2,Pitched,No,ok',
+    ].join('\n');
+
+    const result = parsePriorEvalSheet(csv, { generateId: makeSequentialIdGen('p') });
+    expect(result.warnings).toEqual([]);
+    expect(result.players.map((p) => p.name)).toEqual(['New Kid', 'Rated Kid']);
+    expect(result.players[0].isCatcher).toBe(true);
+    expect(result.players[0].notes).toBe('good speed, some power');
+    expect(result.players[0].powerH).toBeNull();
+    expect(result.players[1].powerH).toBe(3);
   });
 
   it('dedupes repeated player names and warns with both row numbers', () => {
@@ -686,6 +703,8 @@ describe('parseTeamsCoachesSheet (D17)', () => {
     expect(result.teams[1].id).toBe('keep-team-2');
     expect(result.teams[1].practiceDay).toBe('MON');
     expect(result.teams[1].coaches).toHaveLength(2); // duplicate skipped
+    expect(result.teams[2].coaches).toHaveLength(0); // cross-team duplicate kept on Team 2 only
+    expect(result.coachCount).toBe(3);
     expect(result.practiceDayCount).toBe(2); // teams 2 & 3 have practice days; team 1 had none
     expect(result.warnings.some((w) => w.includes('conflicting practice day'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('duplicate coach'))).toBe(true);

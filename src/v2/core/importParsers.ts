@@ -186,27 +186,6 @@ const EVAL_CATEGORIES = [
   'intangibles',
 ] as const;
 
-const SUBHEADER_TOKENS = [
-  'player name',
-  'power',
-  'contact',
-  'infield',
-  'outfield',
-  'accuracy',
-  'speed',
-  'aggressiveness',
-  'aggr',
-  'pitcher',
-  'strikes',
-  'catcher',
-  'unavailable',
-  'availability',
-  'awareness',
-  'maturity',
-  'notes',
-  'special needs',
-];
-
 function countCategoryHits(row: readonly string[]): number {
   const joined = row.map(normalizeHeader).join(' | ');
   let hits = 0;
@@ -216,19 +195,83 @@ function countCategoryHits(row: readonly string[]): number {
   return hits;
 }
 
-function isSubHeaderRow(row: readonly string[]): boolean {
-  const normalized = row.map(normalizeHeader);
-  const nonEmpty = normalized.filter(Boolean);
-  if (nonEmpty.length === 0) return false;
-  const numericCount = nonEmpty.filter((c) => /^\d+(\.\d+)?$/.test(c)).length;
-  if (numericCount >= nonEmpty.length / 2) return false;
+const EXACT_SUBHEADER_LABELS = new Set([
+  'power',
+  'power h',
+  'power (h)',
+  'power t',
+  'power (t)',
+  'contact',
+  'contact h',
+  'infield',
+  'infield f',
+  'outfield',
+  'outfield f',
+  'accuracy',
+  'accuracy t',
+  'arm',
+  'arm strength',
+  'speed',
+  'speed b',
+  'speed (b)',
+  'speed p',
+  'speed (p)',
+  'velocity',
+  'aggressiveness',
+  'aggr',
+  'pitcher',
+  'pitcher?',
+  'pitcher status',
+  'pitching status',
+  'can pitch',
+  'strikes',
+  'strikes p',
+  'strike',
+  'control',
+  'catcher',
+  'catcher?',
+  'catching',
+  'awareness',
+  'game iq',
+  'baseball iq',
+  'intangibles',
+  'coachability',
+  'maturity',
+  'rating',
+  'ratings',
+  'overall',
+  'min-max',
+  'rank',
+  'projected round',
+  'position',
+  'preferred position',
+  'notes',
+  'comments',
+  'scouting notes',
+  'coach notes',
+  'new',
+  'new?',
+  '#',
+  'team #',
+  'eval date',
+  'evaluation date',
+]);
 
-  const joined = normalized.join(' | ');
-  let tokenHits = 0;
-  for (const tok of SUBHEADER_TOKENS) {
-    if (joined.includes(tok)) tokenHits++;
-  }
-  return tokenHits >= 2;
+function isSubHeaderCell(normalizedCell: string): boolean {
+  if (!normalizedCell || normalizedCell.length > 36) return false;
+  if (normalizedCell.includes(',')) return false;
+  if (/^\d+(\.\d+)?$/.test(normalizedCell)) return false;
+  return (
+    EXACT_SUBHEADER_LABELS.has(normalizedCell) ||
+    looksLikeColumnHeaderLabel(normalizedCell) ||
+    EVAL_CATEGORIES.some((cat) => normalizedCell === cat)
+  );
+}
+
+function isSubHeaderRow(row: readonly string[]): boolean {
+  const nonEmpty = row.map(normalizeHeader).filter(Boolean);
+  if (nonEmpty.length < 2) return false;
+  return nonEmpty.every(isSubHeaderCell);
 }
 
 function isPropagatableCategory(normalizedCell: string): boolean {
@@ -718,12 +761,10 @@ export function parsePriorEvalSheet(
     if (lastKey && indices.length >= 2) {
       const groupId = generateId();
       for (const idx of indices) drafts[idx].rawInput.siblingGroupId = groupId;
-      if (indices.length >= 3) {
-        const names = indices.map((i) => drafts[i].rawInput.name).join(', ');
-        warnings.push(
-          `Sibling marker '*' matched ${indices.length} players with last name "${lastKey}" (${names}); verify they are one family in preview.`,
-        );
-      }
+      const names = indices.map((i) => drafts[i].rawInput.name).join(', ');
+      warnings.push(
+        `Sibling marker '*' grouped ${indices.length} players with last name "${lastKey}" (${names}); verify they are one family in preview.`,
+      );
     } else {
       for (const idx of indices) {
         const d = drafts[idx];
@@ -1291,17 +1332,13 @@ export function parseTeamsCoachesSheet(
       const coachKey = rawEmail || `${firstName.toLowerCase()}|${lastName.toLowerCase()}`;
       if (bucket.seenCoachKeys.has(coachKey)) {
         warnings.push(`Row ${rowNumber}: duplicate coach "${rawEmail || `${firstName} ${lastName}`.trim()}" on Team ${slotIndex}; skipping duplicate.`);
+      } else if (rawEmail && seenEmailToTeam.has(rawEmail) && seenEmailToTeam.get(rawEmail) !== slotIndex) {
+        const prevTeam = seenEmailToTeam.get(rawEmail)!;
+        warnings.push(
+          `Row ${rowNumber}: coach email "${rawEmail}" is listed on both Team ${prevTeam} and Team ${slotIndex}; keeping on Team ${prevTeam} only.`,
+        );
       } else {
-        if (rawEmail) {
-          const prevTeam = seenEmailToTeam.get(rawEmail);
-          if (prevTeam !== undefined && prevTeam !== slotIndex) {
-            warnings.push(
-              `Row ${rowNumber}: coach email "${rawEmail}" is listed on both Team ${prevTeam} and Team ${slotIndex}; each coach can only belong to one team.`,
-            );
-          } else {
-            seenEmailToTeam.set(rawEmail, slotIndex);
-          }
-        }
+        if (rawEmail) seenEmailToTeam.set(rawEmail, slotIndex);
         bucket.seenCoachKeys.add(coachKey);
         bucket.coaches.push({ firstName, lastName, email: rawEmail });
       }
