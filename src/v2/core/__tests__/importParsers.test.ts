@@ -323,6 +323,22 @@ describe('parsePriorEvalSheet', () => {
     expect(byName.get('Solo Foster')!.siblingGroupId).toBeUndefined();
     expect(byName.get('Regular Foster')!.siblingGroupId).toBeUndefined();
     expect(result.warnings.some((w) => w.includes('Solo Foster'))).toBe(true);
+    // 3+ `*`-marked players with the same last name emit a verify-one-family warning
+    expect(result.warnings.some((w) => w.includes('3 players with last name "lee"'))).toBe(true);
+  });
+
+  it('dedupes repeated player names and warns with both row numbers', () => {
+    const csv = [
+      'Player Name,Power H,Contact H',
+      'Ann Lee,4,4',
+      'Jordan Kim,3,3',
+      '  ann  lee ,5,5',
+    ].join('\n');
+
+    const result = parsePriorEvalSheet(csv, { generateId: makeSequentialIdGen('p') });
+    expect(result.players.map((p) => p.name)).toEqual(['Ann Lee', 'Jordan Kim']);
+    expect(result.skippedRowCount).toBe(1);
+    expect(result.warnings.some((w) => w.includes('Row 4') && w.includes('row 2'))).toBe(true);
   });
 
   it('preserves existing UUIDs on re-import and warns on out-of-range rating cells', () => {
@@ -582,6 +598,37 @@ describe('parseEnrollmentCsv (in-browser PII stripping)', () => {
     expect(result.records.map((r) => r.name)).toEqual(['Two Player']);
     expect(result.skippedOtherDivisionCount).toBe(2);
   });
+
+  it('dedupes duplicate active enrollment rows with both row numbers and never treats blank Returning Player as newToDivision', () => {
+    const csv = [
+      'Player First Name,Player Last Name,Division Name,Order Status,Returning Player,Player Birth Date',
+      'Ann,Lee,AAA,Paid,,05/12/16',
+      'Ann,Lee,AAA,Paid,Yes,2016-05-12',
+      'Sam,Chen,AAA,Paid,No,2017-03-01',
+      'Sam,Chen,AAA,Paid,Yes,2016-09-10',
+    ].join('\n');
+
+    const result = parseEnrollmentCsv(csv);
+    // Ann Lee duplicate active row is skipped (even though row 2 lacked birthYear and row 3 had 2016)
+    // Two distinct Sam Chens with different known birthYears (2017 vs 2016) are both kept
+    expect(result.records.map((r) => `${r.name}:${r.birthYear ?? 'none'}`)).toEqual([
+      'Ann Lee:none',
+      'Sam Chen:2017',
+      'Sam Chen:2016',
+    ]);
+    expect(result.skippedDuplicateCount).toBe(1);
+
+    // Blank Returning Player stays newToDivision: false (with a warning), explicit No -> true, Yes -> false
+    expect(result.records[0].newToDivision).toBe(false);
+    expect(result.records[1].newToDivision).toBe(true);
+    expect(result.records[2].newToDivision).toBe(false);
+
+    expect(result.warnings.some((w) => w.includes('Row 3') && w.includes('row 2') && w.includes('Ann Lee'))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('blank Returning Player'))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('could not extract a 4-digit birth year'))).toBe(true);
+    // Unparseable DOB warning must never leak the raw DOB text
+    expect(JSON.stringify(result)).not.toContain('05/12/16');
+  });
 });
 
 describe('parseTeamsCoachesSheet (D17)', () => {
@@ -619,13 +666,14 @@ describe('parseTeamsCoachesSheet (D17)', () => {
     expect(result.teams[2].coaches).toHaveLength(2);
   });
 
-  it('warns on conflicting practice days, missing practice day, invalid emails, and skips duplicate coaches', () => {
+  it('warns on conflicting practice days, missing practice day, invalid emails, same-team duplicates, and cross-team coach emails', () => {
     const csv = [
       'Team #,Practice day,Coach first name,Coach last name,Coach email',
       '2,Mon,Luis,Rivera,luis@example.com',
       '2,Wed,Mei,Chen,mei@example.com',
       '2,Mon,Luis,Rivera,LUIS@EXAMPLE.COM',
       '1,,Raj,Patel,not-an-email',
+      '3,Thu,Mei,Chen,mei@example.com',
     ].join('\n');
 
     const result = parseTeamsCoachesSheet(csv, {
@@ -633,15 +681,16 @@ describe('parseTeamsCoachesSheet (D17)', () => {
       generateId: makeSequentialIdGen('t'),
     });
 
-    // Sorted by slotIndex (1 then 2) and preserves existing UUID for slot 2
-    expect(result.teams.map((t) => t.slotIndex)).toEqual([1, 2]);
+    // Sorted by slotIndex (1, 2, 3) and preserves existing UUID for slot 2
+    expect(result.teams.map((t) => t.slotIndex)).toEqual([1, 2, 3]);
     expect(result.teams[1].id).toBe('keep-team-2');
     expect(result.teams[1].practiceDay).toBe('MON');
     expect(result.teams[1].coaches).toHaveLength(2); // duplicate skipped
-    expect(result.practiceDayCount).toBe(1); // team 1 had no practice day
+    expect(result.practiceDayCount).toBe(2); // teams 2 & 3 have practice days; team 1 had none
     expect(result.warnings.some((w) => w.includes('conflicting practice day'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('duplicate coach'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('invalid coach email'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('no practice day'))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('both Team 2 and Team 3'))).toBe(true);
   });
 });

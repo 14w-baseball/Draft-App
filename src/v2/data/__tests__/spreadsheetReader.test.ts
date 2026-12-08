@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
-import { parsePriorEvalSheet, parseTeamsCoachesSheet } from '../../core/importParsers';
+import { parseEnrollmentCsv, parsePriorEvalSheet, parseTeamsCoachesSheet } from '../../core/importParsers';
 import { readSpreadsheetFile, readWorkbookBuffer } from '../spreadsheetReader';
 
 function makeXlsxBuffer(sheets: Record<string, unknown[][]>): ArrayBuffer {
@@ -61,6 +61,21 @@ describe('spreadsheetReader', () => {
     expect(parsed.players[0].name).toBe('Alex Mercer');
     expect(parsed.players[0].powerH).toBe(4);
     expect(parsed.players[0].contactH).toBe(5);
+  });
+
+  it('preserves 4-digit birthYear from Excel date cells when reading .xlsx enrollments', () => {
+    const buffer = makeXlsxBuffer({
+      Enrollment: [
+        ['Division Name', 'Player First Name', 'Player Last Name', 'Player Birth Date'],
+        ['AAA Baseball', 'Alex', 'Mercer', new Date(Date.UTC(2016, 4, 12))],
+      ],
+    });
+
+    const read = readWorkbookBuffer(buffer);
+    const parsed = parseEnrollmentCsv(read.rows);
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.records).toHaveLength(1);
+    expect(parsed.records[0].birthYear).toBe(2016);
   });
 
   it('reads a .csv file via text() and parses cleanly', async () => {

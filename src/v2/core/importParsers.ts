@@ -588,6 +588,7 @@ export function parsePriorEvalSheet(
   }
 
   const drafts: ParsedRowDraft[] = [];
+  const seenPlayerRows = new Map<string, number>();
   let skippedRowCount = 0;
 
   for (let r = dataStartIdx; r < grid.length; r++) {
@@ -629,6 +630,17 @@ export function parsePriorEvalSheet(
       skippedRowCount++;
       continue;
     }
+
+    const nameKey = cleanedName.toLowerCase().replace(/\s+/g, ' ');
+    const firstSeenRow = seenPlayerRows.get(nameKey);
+    if (firstSeenRow !== undefined) {
+      warnings.push(
+        `Row ${rowNumber}: duplicate player "${cleanedName}" (already seen on row ${firstSeenRow}); skipping duplicate.`,
+      );
+      skippedRowCount++;
+      continue;
+    }
+    seenPlayerRows.set(nameKey, rowNumber);
 
     let priorTeam: string | undefined;
     if (carryTeamCol === 0) priorTeam = cell(0) || carriedCol0 || undefined;
@@ -706,6 +718,12 @@ export function parsePriorEvalSheet(
     if (lastKey && indices.length >= 2) {
       const groupId = generateId();
       for (const idx of indices) drafts[idx].rawInput.siblingGroupId = groupId;
+      if (indices.length >= 3) {
+        const names = indices.map((i) => drafts[i].rawInput.name).join(', ');
+        warnings.push(
+          `Sibling marker '*' matched ${indices.length} players with last name "${lastKey}" (${names}); verify they are one family in preview.`,
+        );
+      }
     } else {
       for (const idx of indices) {
         const d = drafts[idx];
@@ -768,6 +786,7 @@ export interface EnrollmentImportResult {
   strippedColumns: string[];
   skippedInactiveCount: number;
   skippedOtherDivisionCount: number;
+  skippedDuplicateCount: number;
   warnings: string[];
 }
 
@@ -822,6 +841,7 @@ export function parseEnrollmentCsv(
       strippedColumns: [],
       skippedInactiveCount: 0,
       skippedOtherDivisionCount: 0,
+      skippedDuplicateCount: 0,
       warnings: grid.length === 0 ? [] : ['Enrollment CSV contains no data rows.'],
     };
   }
@@ -843,6 +863,7 @@ export function parseEnrollmentCsv(
       strippedColumns: [],
       skippedInactiveCount: 0,
       skippedOtherDivisionCount: 0,
+      skippedDuplicateCount: 0,
       warnings,
     };
   }
@@ -925,16 +946,26 @@ export function parseEnrollmentCsv(
       strippedColumns,
       skippedInactiveCount: 0,
       skippedOtherDivisionCount: 0,
+      skippedDuplicateCount: 0,
       warnings,
     };
   }
 
+  interface SeenEnrollment {
+    rowNumber: number;
+    birthYear?: number;
+    newToDivision: boolean;
+  }
+
   const records: EnrollmentRecord[] = [];
+  const seenByNameDiv = new Map<string, SeenEnrollment[]>();
   let skippedInactiveCount = 0;
   let skippedOtherDivisionCount = 0;
+  let skippedDuplicateCount = 0;
 
   for (let r = headerIdx + 1; r < grid.length; r++) {
     const row = grid[r];
+    const rowNumber = r + 1;
     const cell = (idx: number) => (idx >= 0 && idx < row.length ? row[idx].trim() : '');
 
     if (colStatus !== -1) {
@@ -957,19 +988,57 @@ export function parseEnrollmentCsv(
         : cell(colFullName);
 
     if (!name) {
-      warnings.push(`Row ${r + 1}: skipped enrollment row with blank player name.`);
+      warnings.push(`Row ${rowNumber}: skipped enrollment row with blank player name.`);
       continue;
     }
 
     const availabilityRaw = colAvail !== -1 ? cell(colAvail) || 'None' : 'None';
-    const birthYear = colDob !== -1 ? extractBirthYear(cell(colDob)) : undefined;
+    const dobRaw = colDob !== -1 ? cell(colDob) : '';
+    const birthYear = colDob !== -1 ? extractBirthYear(dobRaw) : undefined;
+    if (colDob !== -1 && dobRaw && birthYear === undefined) {
+      warnings.push(
+        `Row ${rowNumber}: could not extract a 4-digit birth year for "${name}" (raw DOB stripped).`,
+      );
+    }
     const evalDate = colEvalDate !== -1 ? cell(colEvalDate) || undefined : undefined;
-    const newToDivision =
-      colNewToDiv !== -1
-        ? parseNewToDivisionFlag(cell(colNewToDiv))
-        : colReturning !== -1
-          ? !parseBooleanFlag(cell(colReturning))
-          : false;
+
+    let newToDivision = false;
+    if (colNewToDiv !== -1) {
+      newToDivision = parseNewToDivisionFlag(cell(colNewToDiv));
+    } else if (colReturning !== -1) {
+      const returningRaw = cell(colReturning);
+      if (!returningRaw) {
+        warnings.push(
+          `Row ${rowNumber}: blank Returning Player cell for "${name}"; leaving newToDivision as false (review before draft).`,
+        );
+      } else if (/^(no|n|false|0|new\b)/i.test(returningRaw)) {
+        newToDivision = true;
+      } else if (parseBooleanFlag(returningRaw) || /return/i.test(returningRaw)) {
+        newToDivision = false;
+      } else {
+        warnings.push(
+          `Row ${rowNumber}: unrecognized Returning Player value "${returningRaw}" for "${name}"; leaving newToDivision as false.`,
+        );
+      }
+    }
+
+    // Dedupe active rows by normalized name + division (+ birthYear when both rows provide one)
+    const nameDivKey = `${name.toLowerCase().replace(/\s+/g, ' ')}|${division}`;
+    const existingList = seenByNameDiv.get(nameDivKey) ?? [];
+    const dup = existingList.find(
+      (e) => e.birthYear === birthYear || e.birthYear === undefined || birthYear === undefined,
+    );
+    if (dup) {
+      const diffNote =
+        dup.newToDivision !== newToDivision ? ' (note: rows disagree on newToDivision)' : '';
+      warnings.push(
+        `Row ${rowNumber}: duplicate active enrollment for "${name}" in ${division.toUpperCase()} (already seen on row ${dup.rowNumber})${diffNote}; skipping duplicate.`,
+      );
+      skippedDuplicateCount++;
+      continue;
+    }
+    existingList.push({ rowNumber, birthYear, newToDivision });
+    seenByNameDiv.set(nameDivKey, existingList);
 
     const record: EnrollmentRecord = {
       name,
@@ -993,6 +1062,7 @@ export function parseEnrollmentCsv(
     strippedColumns,
     skippedInactiveCount,
     skippedOtherDivisionCount,
+    skippedDuplicateCount,
     warnings,
   };
 }
@@ -1131,6 +1201,7 @@ export function parseTeamsCoachesSheet(
   }
 
   const buckets = new Map<number, TeamBucket>();
+  const seenEmailToTeam = new Map<string, number>();
   let lastSlotIndex: number | null = null;
   let lastPracticeDayRaw = '';
   let skippedRowCount = 0;
@@ -1221,6 +1292,16 @@ export function parseTeamsCoachesSheet(
       if (bucket.seenCoachKeys.has(coachKey)) {
         warnings.push(`Row ${rowNumber}: duplicate coach "${rawEmail || `${firstName} ${lastName}`.trim()}" on Team ${slotIndex}; skipping duplicate.`);
       } else {
+        if (rawEmail) {
+          const prevTeam = seenEmailToTeam.get(rawEmail);
+          if (prevTeam !== undefined && prevTeam !== slotIndex) {
+            warnings.push(
+              `Row ${rowNumber}: coach email "${rawEmail}" is listed on both Team ${prevTeam} and Team ${slotIndex}; each coach can only belong to one team.`,
+            );
+          } else {
+            seenEmailToTeam.set(rawEmail, slotIndex);
+          }
+        }
         bucket.seenCoachKeys.add(coachKey);
         bucket.coaches.push({ firstName, lastName, email: rawEmail });
       }

@@ -27,7 +27,7 @@ export function readWorkbookBuffer(
   buffer: ArrayBuffer | Uint8Array,
   requestedSheetName?: string,
 ): SpreadsheetReadResult {
-  const workbook = XLSX.read(buffer, { type: 'array' });
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
   const availableSheets = workbook.SheetNames;
   if (availableSheets.length === 0) {
     return { rows: [], sheetName: '', availableSheets: [] };
@@ -43,11 +43,17 @@ export function readWorkbookBuffer(
     header: 1,
     defval: '',
     blankrows: false,
-    raw: false,
+    raw: true,
   });
 
   const rows = rawRows.map((row) =>
-    row.map((cell) => (cell === null || cell === undefined ? '' : String(cell))),
+    row.map((cell) => {
+      if (cell === null || cell === undefined) return '';
+      if (cell instanceof Date && !Number.isNaN(cell.getTime())) {
+        return cell.toISOString().slice(0, 10);
+      }
+      return String(cell);
+    }),
   );
 
   return { rows, sheetName, availableSheets };
