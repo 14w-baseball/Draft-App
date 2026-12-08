@@ -59,11 +59,20 @@ export interface CommandState {
  * - `loading`: auth state not known yet.
  * - `signed_out`: show the sign-in panel.
  * - `email_link_sent`: show "Check your email" for `emailLinkSentTo`.
+ * - `confirm_email`: a sign-in link was opened on a device that didn't request it; ask for
+ *   the email it was sent to and call `confirmEmailLink(email)`.
  * - `not_set_up`: signed in, but no division role and not a league admin ("You're not set up yet").
  * - `choose_role`: more than one choice; ask every time (D24).
  * - `ready`: `active` is set; route to its screen.
  */
-export type AuthStatus = 'loading' | 'signed_out' | 'email_link_sent' | 'not_set_up' | 'choose_role' | 'ready';
+export type AuthStatus =
+  | 'loading'
+  | 'signed_out'
+  | 'email_link_sent'
+  | 'confirm_email'
+  | 'not_set_up'
+  | 'choose_role'
+  | 'ready';
 
 export interface UseAuthResult {
   status: AuthStatus;
@@ -79,6 +88,8 @@ export interface UseAuthResult {
   sendEmailLink(email: string): Promise<CommandResult>;
   /** "Use a different email": back to `signed_out` from `email_link_sent`. */
   cancelEmailLink(): void;
+  /** Finishes a sign-in link opened on another device (`confirm_email`). */
+  confirmEmailLink(email: string): Promise<CommandResult>;
   chooseRole(choice: RoleChoice): void;
   /** Back to the chooser; only offered when `choices.length > 1`. */
   switchRole(): void;

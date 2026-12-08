@@ -1,13 +1,12 @@
 import { RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, Firestore, getDoc, setDoc, Timestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import { doc, Firestore, getDoc, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DivisionConfig } from '../../src/v2/core';
 import { loadRoleChoices, stampSignedIn } from '../../src/v2/data/authRepo';
-import { computeExpireAt, divisionToDoc, playerToDoc } from '../../src/v2/data/convert';
 import { Actor, createDraftCommands, DivisionData, DivisionSnapshot, subscribeDivision } from '../../src/v2/data/draftRepo';
 import { createLeagueCommands, LeagueSnapshot, subscribeLeague } from '../../src/v2/data/leagueRepo';
 import { buildAaaFixture, MOCK_AAA_ID, MOCK_COACH, MOCK_COMMISSIONER, MOCK_SUPER_ADMIN } from '../../src/v2/state/mock/fixtures';
 import { as, setupEnv } from '../rules/helpers';
+import { ADMIN, BACKUP, COACH, COMMISH, DAY, NOW, seed } from './seed';
 
 let env: RulesTestEnvironment;
 beforeAll(async () => {
@@ -16,47 +15,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await env.cleanup();
 });
-
-const DAY = 86_400_000;
-const NOW = Date.now();
-const COMMISH: Actor = { email: MOCK_COMMISSIONER, isSuperAdmin: false, isCommissioner: true, isCoach: true };
-const BACKUP: Actor = { email: 'backup@example.com', isSuperAdmin: false, isCommissioner: true, isCoach: false };
-const ADMIN: Actor = { email: MOCK_SUPER_ADMIN, isSuperAdmin: true, isCommissioner: false, isCoach: false };
-const COACH: Actor = { email: MOCK_COACH, isSuperAdmin: false, isCommissioner: false, isCoach: true };
-
-/** 4 teams × 17 rounds (68 players incl. twins p-021/p-065), draft in 3 days. */
-function fixture(phase: DivisionConfig['phase'] = 'review') {
-  const f = buildAaaFixture({ phase, teamCount: 4, rounds: 17, now: NOW });
-  return f;
-}
-
-async function seed(phase: DivisionConfig['phase'] = 'review'): Promise<void> {
-  const f = fixture(phase);
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.firestore() as unknown as Firestore;
-    await setDoc(doc(db, 'config/app'), {
-      superAdminEmails: [MOCK_SUPER_ADMIN],
-      activeSeasonId: '2027_SPRING',
-      seasons: [{ id: '2027_SPRING', year: 2027, type: 'SPRING', label: 'Spring 2027' }],
-    });
-    await setDoc(doc(db, `divisions/${MOCK_AAA_ID}`), divisionToDoc(f.config));
-    const expireAt = computeExpireAt(f.config);
-    let batch = writeBatch(db);
-    for (const p of f.players) batch.set(doc(db, `divisions/${MOCK_AAA_ID}/players/${p.id}`), playerToDoc(p, expireAt));
-    for (const m of [...f.members, { email: BACKUP.email, name: 'Backup', roles: ['commissioner'] as const }]) {
-      batch.set(doc(db, `divisions/${MOCK_AAA_ID}/members/${m.email}`), { ...m, expireAt });
-    }
-    await batch.commit();
-    batch = writeBatch(db);
-    for (const x of f.suggestions) batch.set(doc(db, `divisions/${MOCK_AAA_ID}/roundSuggestions/${x.id}`), { ...x, expireAt });
-    for (const p of f.preDraft) {
-      batch.set(doc(db, `divisions/${MOCK_AAA_ID}/preDraft/${p.slotKey}`), { ...p, expireAt });
-      batch.set(doc(db, `divisions/${MOCK_AAA_ID}/taken/${p.playerId}`), { playerId: p.playerId, source: 'pre_draft', slotKey: p.slotKey, expireAt });
-      batch.set(doc(db, `divisions/${MOCK_AAA_ID}/slots/${p.slotKey}`), { slotKey: p.slotKey, round: p.round, teamId: p.teamId, source: 'pre_draft', expireAt });
-    }
-    await batch.commit();
-  });
-}
 
 /** Subscribes until the first loaded (or failed) snapshot. */
 function load(db: Firestore, actor: Actor): Promise<DivisionSnapshot> {
@@ -97,7 +55,7 @@ beforeEach(async () => {
 
 describe('subscribeDivision', () => {
   it('gives managers everything and coaches only their own suggestions; hides the board until opened', async () => {
-    await seed('review');
+    await seed(env, 'review');
     const c = await load(as(env, MOCK_COMMISSIONER), COMMISH);
     expect(c.error).toBeNull();
     expect(c.data?.players).toHaveLength(68);
@@ -119,7 +77,7 @@ describe('subscribeDivision', () => {
 
 describe('live draft through the data layer', () => {
   it('starts the draft, drafts twins as one batch, and undoes them together', async () => {
-    await seed('review');
+    await seed(env, 'review');
     const s = await screen(COMMISH);
     expect((await s.cmd.startDraft()).ok).toBe(true);
     await s.refresh();
@@ -139,7 +97,7 @@ describe('live draft through the data layer', () => {
   });
 
   it('two commissioners pick at once from the same screen state: exactly one wins', async () => {
-    await seed('drafting');
+    await seed(env, 'drafting');
     const a = await screen(COMMISH);
     const b = await screen(BACKUP);
     const [ra, rb] = await Promise.all([a.cmd.makePick('p-001'), b.cmd.makePick('p-002')]);
@@ -150,7 +108,7 @@ describe('live draft through the data layer', () => {
   });
 
   it('rejects a pick from a stale screen, then succeeds after refreshing', async () => {
-    await seed('drafting');
+    await seed(env, 'drafting');
     const a = await screen(COMMISH);
     const stale = await screen(BACKUP);
     expect((await a.cmd.makePick('p-001')).ok).toBe(true);
@@ -162,7 +120,7 @@ describe('live draft through the data layer', () => {
   });
 
   it('coaches cannot pick; Start draft is blocked while players are unscored', async () => {
-    await seed('review');
+    await seed(env, 'review');
     const coach = await screen(COACH);
     expect((await coach.cmd.makePick('p-001')).ok).toBe(false);
 
@@ -175,7 +133,7 @@ describe('live draft through the data layer', () => {
   });
 
   it('only a league admin stops the draft once picks exist; team names stay editable', async () => {
-    await seed('drafting');
+    await seed(env, 'drafting');
     const s = await screen(COMMISH);
     await s.cmd.makePick('p-001');
     await s.refresh();
@@ -188,7 +146,7 @@ describe('live draft through the data layer', () => {
 
 describe('board set up through the data layer', () => {
   it('pre-draft assign + remove, draft date + lock, phase moves, seed re-roll', async () => {
-    await seed('review');
+    await seed(env, 'review');
     const s = await screen(COMMISH);
     expect((await s.cmd.assignPreDraft(3, 'team-1', 'p-050')).ok).toBe(true);
     await s.refresh();
@@ -206,7 +164,7 @@ describe('board set up through the data layer', () => {
   });
 
   it('saveTeams syncs coach members and keeps the commissioner role', async () => {
-    await seed('review');
+    await seed(env, 'review');
     const s = await screen(COMMISH);
     const teams = s.data.config.teams.map((t) =>
       t.id === 'team-1' ? { ...t, coaches: [{ firstName: 'New', lastName: 'Coach', email: ' New.Coach@Example.com ' }] } : t,
@@ -224,7 +182,7 @@ describe('board set up through the data layer', () => {
   });
 
   it('imports a full division of players in one call, and records adjustments', async () => {
-    await seed('setup');
+    await seed(env, 'setup');
     const s = await screen(COMMISH);
     const big = buildAaaFixture({ teamCount: 12, rounds: 10, now: NOW }).players.map((p) => ({ ...p, id: `imp-${p.id}` }));
     expect((await s.cmd.importPlayers(big)).ok).toBe(true);
@@ -239,7 +197,7 @@ describe('board set up through the data layer', () => {
   });
 
   it('coach suggestions: submit and delete their own while open', async () => {
-    await seed('review');
+    await seed(env, 'review');
     const coach = await screen(COACH);
     expect((await coach.cmd.submitRoundSuggestion('p-040', 2, 'quick')).ok).toBe(true);
     const mine = (await coach.refresh()).suggestions.find((x) => x.playerId === 'p-040')!;
@@ -252,7 +210,7 @@ describe('board set up through the data layer', () => {
   });
 
   it('commissioners resolve suggestions without touching the stored expireAt', async () => {
-    await seed('review');
+    await seed(env, 'review');
     // A stored expireAt that differs from what computeExpireAt would give today.
     const stored = Timestamp.fromMillis(NOW + 900 * DAY);
     await env.withSecurityRulesDisabled(async (ctx) => {
@@ -268,7 +226,7 @@ describe('board set up through the data layer', () => {
 
 describe('sign-in roles and League HQ', () => {
   it('finds every role for a multi-role email and stamps sign-in', async () => {
-    await seed('review');
+    await seed(env, 'review');
     const db = as(env, MOCK_COMMISSIONER);
     const choices = await loadRoleChoices(db, MOCK_COMMISSIONER);
     expect(choices.map((c) => c.role)).toEqual(['commissioner', 'coach']);
@@ -282,7 +240,7 @@ describe('sign-in roles and League HQ', () => {
   });
 
   it('league admins create a division and add a commissioner; others are refused', async () => {
-    await seed('review');
+    await seed(env, 'review');
     const db = as(env, MOCK_SUPER_ADMIN);
     let latest: LeagueSnapshot | null = null;
     const unsub = subscribeLeague(db, (s) => {

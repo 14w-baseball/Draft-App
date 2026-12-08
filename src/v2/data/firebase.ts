@@ -45,3 +45,6 @@ export function getFirebase(): FirebaseHandles {
   handles = { app, auth, db };
   return handles;
 }
+
+/** The Firestore handle type, for layers above `data/` (which may not import Firebase). */
+export type Db = Firestore;

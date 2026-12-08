@@ -101,6 +101,11 @@ export async function completeEmailLinkIfPresent(
   }
 }
 
+/** True when `url` is a Firebase sign-in link. */
+export function isEmailLink(auth: Auth, url: string): boolean {
+  return isSignInWithEmailLink(auth, url);
+}
+
 export async function signOut(auth: Auth): Promise<CommandResult> {
   try {
     await fbSignOut(auth);
