@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>League HQ</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1F3A68}a:hover{color:#152A4D}
+</style>
+</helmet>
+<div style="width: 1280px; height: 1020px; box-sizing: border-box; background: #F5F6F8; font-family: Inter, system-ui, sans-serif; color: #12161C; padding: 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: flex-end">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 13px; font-weight: 600; color: #B22234; letter-spacing: 0.04em">LEAGUE ADMIN</span>
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 30px; font-weight: 700">League HQ · Spring 2027</h1>
+<span style="font-size: 14px; color: #4B5563">4 divisions · only league admins can add or remove commissioners</span>
+</div>
+<div style="display: flex; gap: 10px">
+<label style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #4B5563">Season
+<select style="font: inherit; font-size: 14px; font-weight: 600; height: 44px; padding: 0 10px; border: 1.5px solid #C9CED6; border-radius: 10px; background: #FFFFFF"><option>Spring 2027</option><option>Fall 2026</option></select>
+</label>
+<button style="font: inherit; font-size: 14px; font-weight: 700; min-height: 44px; padding: 0 16px; border-radius: 10px; border: none; background: #1F3A68; color: #FFFFFF">+ New season</button>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+<sc-for list="{{divisions}}" as="d" hint-placeholder-count="4">
+<div style="background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 22px; font-weight: 700">{{d.name}}</span>
+<span style="font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: {{d.stageBg}}; color: {{d.stageFg}}">{{d.stage}}</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px">
+<sc-for list="{{d.steps}}" as="s" hint-placeholder-count="5">
+<span style="display: flex; flex-direction: column; gap: 4px">
+<span style="height: 6px; border-radius: 999px; background: {{s.bar}}"></span>
+<span style="font-size: 11px; font-weight: {{s.weight}}; color: {{s.fg}}">{{s.label}}</span>
+</span>
+</sc-for>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-size: 13px">
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #6B7280">DRAFT</span><span style="font-weight: 700">{{d.draft}}</span><span style="font-size: 12px; color: #4B5563">{{d.lock}}</span></span>
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #6B7280">ROSTER</span><span style="font-weight: 700">{{d.roster}}</span><span style="font-size: 12px; color: {{d.alertFg}}; font-weight: 600">{{d.alert}}</span></span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 11px; font-weight: 700; color: #4B5563; letter-spacing: 0.04em">COMMISSIONERS</span>
+<sc-for list="{{d.commish}}" as="c" hint-placeholder-count="2">
+<span style="display: flex; align-items: center; gap: 10px; border: 1px solid #E2E5EA; border-radius: 8px; padding: 6px 6px 6px 10px">
+<span style="flex: 1; display: flex; flex-direction: column">
+<span style="font-size: 14px; font-weight: 600">{{c.name}}</span>
+<span style="font-size: 12px; color: #4B5563">{{c.email}}</span>
+</span>
+<span style="font-size: 12px; font-weight: 600; color: {{c.statusFg}}">{{c.status}}</span>
+<button aria-label="{{c.removeLabel}}" style="font: inherit; font-size: 13px; width: 32px; height: 32px; border-radius: 8px; border: none; background: #F3F4F6; color: #374151">✕</button>
+</span>
+</sc-for>
+<a href="#" style="font-size: 13px; font-weight: 700; text-decoration: none">+ Add commissioner</a>
+</div>
+<div style="display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid #F1F5F9; padding-top: 10px">
+<a href="#" style="display: flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1.5px solid #C9CED6; color: #12161C; font-size: 13px; font-weight: 600; text-decoration: none">Division settings</a>
+<a href="{{d.href}}" style="display: flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 10px; background: #1F3A68; color: #FFFFFF; font-size: 13px; font-weight: 700; text-decoration: none">Open {{d.name}} ›</a>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; padding: 12px 18px; display: flex; align-items: center; gap: 16px; font-size: 13px">
+<span style="font-size: 11px; font-weight: 700; color: #4B5563; letter-spacing: 0.04em">LEAGUE ADMINS</span>
+<span><b>League Admin</b> · admin@example.com · ✓ signed in</span>
+<span><b>Sam Ortiz</b> · sam.ortiz@example.com · Invite sent</span>
+<a href="#" style="margin-left: auto; font-weight: 700; text-decoration: none">+ Add league admin</a>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1020}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const labels = ['Review', 'Board set up', 'Open to coaches', 'Locked for coaches', 'Draft'];
+    const stageColors = [['#F3F4F6', '#374151'], ['#E0EAFF', '#1E3A8A'], ['#DCE6F4', '#152A4D'], ['#FFF7ED', '#7A3A00'], ['#1F3A68', '#FFFFFF']];
+    const person = (first, last, status) => ({ name: first + ' ' + last, email: first.toLowerCase() + '.' + last.toLowerCase() + '@example.com',
+      status: status === 'in' ? '✓ Signed in' : 'Invite sent', statusFg: status === 'in' ? '#166534' : '#4B5563', removeLabel: 'Remove ' + first + ' ' + last });
+    const D = (name, at, draft, lock, roster, alert, commish, href) => ({
+      name, stage: labels[at], stageBg: stageColors[at][0], stageFg: stageColors[at][1], draft, lock, roster,
+      alert: alert || 'Nothing missing', alertFg: alert ? '#B45309' : '#166534', commish, href: href || '#',
+      steps: labels.map((label, i) => ({ label, bar: i < at ? '#9DB3D8' : (i === at ? '#1F3A68' : '#E5E7EB'), fg: i === at ? '#152A4D' : '#6B7280', weight: i === at ? '700' : '500' }))
+    });
+    const divisions = [
+      D('AA', 0, 'Sun, Mar 8 · 1:00 PM', 'Locks for coaches Sat, Mar 7 · 1:00 PM', '64 players · 8 teams', '5 players missing scores', [person('Tom', 'Alvarez', 'in')]),
+      D('AAA', 2, 'Sat, Mar 7 · 6:00 PM', 'Locks for coaches in 2 days 4 hours', '132 players · 12 teams', '4 coach suggestions to review', [person('Karen', 'Doyle', 'in'), person('Mike', 'Osei', 'inv')], 'PlayerDetails.dc.html'),
+      D('Majors', 1, 'Sat, Mar 14 · 10:00 AM', 'Locks for coaches Fri, Mar 13 · 10:00 AM', '96 players · 8 teams', '3 players need a pitching score', [person('Jen', 'Park', 'in')]),
+      D('Pony', 3, 'Fri, Mar 6 · 7:00 PM', 'Locked for coaches since Thu, Mar 5 · 7:00 PM', '48 players · 6 teams', '', [person('Dev', 'Rao', 'in')])
+    ];
+    return { divisions };
+  }
+}
+</script>
+</body>
+</html>

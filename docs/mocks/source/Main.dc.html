@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tryout list</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#12161C;text-decoration:none}a:hover{color:#1F3A68}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F6F8; font-family: Inter, system-ui, sans-serif; color: #12161C; display: flex; flex-direction: column">
+<div style="background: #1F3A68; color: #FFFFFF; padding: 20px 20px 16px; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<span style="font-size: 13px; font-weight: 600; letter-spacing: 0.04em">AAA · TRYOUT DAY</span>
+<span style="font-size: 12px; font-weight: 600; background: #FFFFFF; color: #152A4D; padding: 4px 10px; border-radius: 999px">Offline · 3 saved on phone</span>
+</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 28px; font-weight: 700">Sat, Feb 14</h1>
+<span style="font-size: 13px; color: #DCE6F4">You: Coach Rivera · Evaluator</span>
+</div>
+<div style="padding: 14px 16px 6px; display: flex; flex-direction: column; gap: 10px">
+<label for="search" style="font-size: 12px; font-weight: 600; color: #4B5563">FIND A PLAYER</label>
+<input id="search" type="search" placeholder="Search by name" style="font: inherit; font-size: 15px; height: 46px; padding: 0 14px; border: 1.5px solid #C9CED6; border-radius: 10px; background: #FFFFFF">
+<div style="display: flex; justify-content: space-between; font-size: 13px; color: #4B5563">
+<span><b style="color: #12161C">14 of 22</b> fully scored</span>
+<span>Tap a name to start</span>
+</div>
+</div>
+<div style="flex: 1; overflow: hidden; padding: 0 16px; display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{kids}}" as="k" hint-placeholder-count="7">
+<a href="PickSkill.dc.html" style="display: flex; align-items: center; gap: 12px; background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 12px; padding: 10px 12px; min-height: 44px">
+<span style="width: 36px; height: 36px; border-radius: 999px; background: #EEF1F4; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #374151">{{k.initials}}</span>
+<span style="flex: 1; display: flex; flex-direction: column; gap: 3px">
+<span style="font-size: 15px; font-weight: 600">{{k.name}}</span>
+<span style="font-size: 12px; font-weight: 600; color: {{k.tagFg}}; background: {{k.tagBg}}; align-self: flex-start; padding: 2px 8px; border-radius: 6px">{{k.tag}}</span>
+</span>
+<span style="font-size: 12px; font-weight: 600; color: {{k.statusFg}}">{{k.status}}</span>
+</a>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const tags = {
+      new: { tag: 'New to league', tagBg: '#E0EAFF', tagFg: '#1E3A8A' },
+      up: { tag: 'Move-up from AA', tagBg: '#EDE9FE', tagFg: '#4C1D95' },
+      play: { tag: 'Play-up request', tagBg: '#FDE7D3', tagFg: '#7A3A00' }
+    };
+    const status = {
+      todo: { status: 'Not started', statusFg: '#B45309' },
+      mine: { status: 'You: 7 of 7 ✓', statusFg: '#166534' },
+      other: { status: '3 of 7 skills', statusFg: '#4B5563' }
+    };
+    const rows = [
+      ['Mia T.', 'up', 'todo'], ['Leo P.', 'new', 'todo'], ['Ava S.', 'play', 'other'],
+      ['Noah B.', 'up', 'mine'], ['Zoe M.', 'new', 'todo'], ['Eli K.', 'up', 'mine'], ['Ruby D.', 'new', 'other']
+    ];
+    const kids = rows.map(([name, t, s]) => ({ name, initials: name.replace('.', '').split(' ').map((p) => p[0]).join(''), ...tags[t], ...status[s] }));
+    return { kids };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Enter missing scores</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1F3A68}a:hover{color:#152A4D}
+</style>
+</helmet>
+<div style="width: 960px; height: 760px; box-sizing: border-box; background: #F5F6F8; font-family: Inter, system-ui, sans-serif; color: #12161C; padding: 28px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: flex-end">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<a href="ApplyScores.dc.html" style="font-size: 14px; font-weight: 600; text-decoration: none">‹ Tryout results</a>
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 28px; font-weight: 700">Enter scores · Zoe M.</h1>
+<span style="font-size: 14px; color: #4B5563">AAA · New to league · No evaluator scored her on Sat, Feb 14</span>
+</div>
+<span style="font-size: 13px; font-weight: 600; background: #FEE2E2; color: #991B1B; padding: 6px 12px; border-radius: 999px">Missing all skills</span>
+</div>
+<div style="display: flex; gap: 16px; flex: 1; min-height: 0">
+<div style="flex: 1; background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px">
+<sc-for list="{{skills}}" as="k" hint-placeholder-count="10">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 13px; font-weight: 600">{{k.label}}</span>
+<div style="display: flex; gap: 6px">
+<sc-for list="{{k.cells}}" as="c" hint-placeholder-count="5">
+<button aria-label="{{c.aria}}" style="font: inherit; font-size: 15px; font-weight: 700; width: 44px; height: 40px; border-radius: 8px; border: 1.5px solid {{c.bd}}; background: {{c.bg}}; color: {{c.fg}}">{{c.n}}</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px">
+<sc-for list="{{statuses}}" as="g" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 13px; font-weight: 600">{{g.label}}</span>
+<div style="display: flex; gap: 6px">
+<sc-for list="{{g.opts}}" as="o" hint-placeholder-count="3">
+<button style="font: inherit; font-size: 12px; font-weight: 600; flex: 1; min-height: 40px; border-radius: 8px; border: 1.5px solid {{o.bd}}; background: {{o.bg}}; color: {{o.fg}}">{{o.label}}</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+</div>
+<div style="width: 300px; display: flex; flex-direction: column; gap: 12px">
+<div style="background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 14px; font-weight: 700">Where are these scores from?</span>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 14px; min-height: 32px"><input type="radio" name="src" checked> Make-up tryout I ran</label>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 14px; min-height: 32px"><input type="radio" name="src"> Paper score sheet</label>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 14px; min-height: 32px"><input type="radio" name="src"> Last season’s eval</label>
+<label for="why" style="font-size: 12px; font-weight: 600; color: #4B5563; margin-top: 4px">NOTE</label>
+<textarea id="why" rows="3" style="font: inherit; font-size: 14px; padding: 8px 10px; border: 1.5px solid #C9CED6; border-radius: 8px; resize: none">Sick on Feb 14; evaluated Feb 21 with Coach Lee.</textarea>
+</div>
+<div style="background: #EEF3FA; border: 1px solid #BACAE3; border-radius: 14px; padding: 14px 16px; font-size: 13px; color: #152A4D; line-height: 1.45">Division commissioners and league admins can enter scores. Saved as <b>“Entered by commissioner”</b> or <b>“Entered by league admin”</b>, with your name and the time. If evaluator scores arrive later, both sets are kept and shown side by side. Editing closes when the draft starts.</div>
+</div>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; padding: 14px 20px">
+<span style="font-size: 14px; color: #374151">Lots of kids on paper? <a href="#">Upload a score sheet (CSV)</a> instead.</span>
+<div style="display: flex; gap: 10px">
+<a href="ApplyScores.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1.5px solid #C9CED6; color: #12161C; font-size: 14px; font-weight: 600; text-decoration: none">Cancel</a>
+<a href="ApplyScores.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 10px; background: #1F3A68; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none">Save Zoe’s scores</a>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const sel = (on) => ({ bg: on ? '#1F3A68' : '#FFFFFF', fg: on ? '#FFFFFF' : '#12161C', bd: on ? '#1F3A68' : '#C9CED6' });
+    const k = (label, v) => ({ label, cells: [1, 2, 3, 4, 5].map((n) => ({ n, aria: label + ' ' + n + ' of 5', ...sel(v === n) })) });
+    const skills = [
+      k('Hitting · Power', 3), k('Hitting · Contact', 4), k('Fielding · Infield', 3), k('Fielding · Outfield', 3),
+      k('Throwing · Accuracy', 4), k('Throwing · Arm strength', 3), k('Base running · Speed', 4), k('Base running · Aggressiveness', null),
+      k('Pitching · Pitch speed', 2), k('Pitching · Strikes', 3)
+    ];
+    const g = (label, opts, v) => ({ label, opts: opts.map((o) => ({ label: o, ...sel(o === v) })) });
+    const statuses = [
+      g('Pitching status', ['Pitched', 'Can pitch, didn’t', 'Cannot pitch'], 'Pitched'),
+      g('Catching', ['Caught', 'Can catch, didn’t', 'Not a catcher'], 'Not a catcher')
+    ];
+    return { skills, statuses };
+  }
+}
+</script>
+</body>
+</html>

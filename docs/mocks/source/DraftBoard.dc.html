@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live draft board</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&amp;family=Space+Grotesk:wght@600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1F3A68}a:hover{color:#152A4D}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 900px; box-sizing: border-box; background: #F5F6F8; font-family: Inter, system-ui, sans-serif; color: #12161C; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; gap: 14px; align-items: stretch">
+<div style="flex: 1; background: #1F3A68; border-left: 6px solid #B22234; color: #FFFFFF; border-radius: 14px; padding: 14px 20px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: #DCE6F4">ON THE CLOCK · AAA SPRING DRAFT</span>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 28px; font-weight: 700">{{clock.title}}</span>
+</div>
+<div style="width: 330px; background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; font-weight: 700; color: #4B5563; letter-spacing: 0.04em">ON DECK</span>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 22px; font-weight: 700; line-height: 1.2">{{onDeck}}</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; justify-content: center">
+<button onClick="{{undo}}" style="font: inherit; font-size: 14px; font-weight: 700; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C; cursor: pointer">↶ Undo last pick</button>
+<div style="display: flex; gap: 8px">
+<button style="font: inherit; font-size: 13px; font-weight: 600; min-height: 36px; padding: 0 10px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C">Projector</button>
+<button style="font: inherit; font-size: 13px; font-weight: 600; min-height: 36px; padding: 0 10px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C">Export</button>
+</div>
+<span style="font-size: 12px; font-weight: 600; color: #152A4D">● Live · 2 admins, 9 coaches watching</span>
+</div>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; gap: 16px">
+<sc-if value="{{showBoard}}" hint-placeholder-val="{{ true }}">
+<div style="flex: 1; min-width: 0; background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column">
+<sc-for list="{{hdrRows}}" as="h" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 44px repeat(12, minmax(0, 1fr)); column-gap: {{gap}}; padding: 0 10px; background: {{h.bg}}; border-bottom: {{h.line}}; align-items: stretch">
+<span style="font-size: 9px; font-weight: 700; color: #4B5563; letter-spacing: 0.03em; display: flex; align-items: center; padding: 6px 0">{{h.label}}</span>
+<sc-for list="{{h.cells}}" as="c" hint-placeholder-count="12">
+<span style="padding: 6px 6px; min-width: 0; color: {{c.color}}; background: {{c.bg}}; border-left: {{c.vline}}; overflow-wrap: anywhere; line-height: 1.25; display: flex; flex-direction: column; justify-content: center; align-items: {{c.align}}; text-align: {{c.talign}}"><sc-if value="{{c.hasKicker}}" hint-placeholder-val="{{ false }}"><span style="font-size: 9px; font-weight: 500; color: #6B7280; line-height: 1.1">{{c.kicker}}</span></sc-if><span style="font-size: {{c.size}}; font-weight: {{c.weight}}; font-style: {{c.fstyle}}">{{c.text}}</span></span>
+</sc-for>
+</div>
+</sc-for>
+<sc-for list="{{roundRows}}" as="r" hint-placeholder-count="11">
+<div style="display: grid; grid-template-columns: 44px repeat(12, minmax(0, 1fr)); gap: {{gap}}; padding: {{rowPad}}; border-bottom: 1px solid #E2E5EA; background: {{r.rowBg}}; align-items: stretch">
+<span style="display: flex; flex-direction: column; justify-content: center">
+<span style="font-size: 13px; font-weight: 700">{{r.label}}</span>
+<span style="font-size: 9px; font-weight: 700; color: #152A4D">{{r.note}}</span>
+</span>
+<sc-for list="{{r.cells}}" as="c" hint-placeholder-count="12">
+<span style="border-radius: {{c.radius}}; padding: 4px 6px; min-height: {{c.minH}}; min-width: 0; box-sizing: border-box; background: {{c.bg}}; border: {{c.border}}; border-left: {{c.vline}}; display: flex; flex-direction: column; justify-content: center; gap: 1px">
+<span style="font-size: 12px; font-weight: 600; color: {{c.fg}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{c.name}}</span>
+</span>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<div style="width: {{poolW}}; flex: {{poolFlex}}; min-width: 0; background: #FFFFFF; border: 1px solid #E2E5EA; border-radius: 14px; display: flex; flex-direction: column; overflow: hidden">
+<div style="padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid #E2E5EA">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<span style="display: flex; flex-direction: column; gap: 1px">
+<span style="font-size: 16px; font-weight: 700">Available players</span>
+<span style="font-size: 12px; color: #4B5563">{{poolCount}}</span>
+</span>
+<div role="group" aria-label="Player list view" style="display: flex; align-items: center; gap: 2px; background: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 8px; padding: 2px">
+<button onClick="{{setCards}}" aria-label="Card view" title="Card view" style="width: 30px; height: 28px; border: none; border-radius: 6px; background: {{tbCards.bg}}; color: {{tbCards.fg}}; box-shadow: {{tbCards.sh}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg></button>
+<button onClick="{{setList}}" aria-label="List view" title="List view" style="width: 30px; height: 28px; border: none; border-radius: 6px; background: {{tbList.bg}}; color: {{tbList.fg}}; box-shadow: {{tbList.sh}}; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg></button>
+<span aria-hidden="true" style="width: 1px; height: 18px; background: #CBD5E1; margin: 0 2px"></span>
+<a href="{{detailsHref}}" aria-label="Open Player Details" title="Open Player Details" style="width: 30px; height: 28px; border-radius: 6px; color: #475569; display: flex; align-items: center; justify-content: center; text-decoration: none"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg></a>
+</div>
+</div>
+<input type="search" aria-label="Search available players" placeholder="Search name, ‘pitcher’, ‘catcher’, ‘new’ or ‘mon’" value="{{q}}" onChange="{{onSearch}}" style="font: inherit; font-size: 13px; height: 38px; padding: 0 12px; border: 1.5px solid #C9CED6; border-radius: 10px">
+</div>
+<div style="flex: 1; overflow: auto; padding: 8px; background: #F8FAFC; display: flex; flex-direction: column; gap: 6px">
+<sc-if value="{{cardsOn}}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{shown}}" as="p" hint-placeholder-count="9">
+<button onClick="{{p.open}}" aria-label="{{p.aria}}" style="font: inherit; text-align: left; position: relative; width: 100%; box-sizing: border-box; background: #FFFFFF; border: 1px solid {{p.bd}}; border-radius: 6px; box-shadow: {{p.shadow}}; padding: 7px 10px 6px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; color: #0F172A">
+<sc-if value="{{p.conflict}}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; border-radius: 999px; background: #DC2626; color: #FFFFFF; font-size: 10px; font-weight: 900; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 4px rgba(0,0,0,0.2)">!</span>
+</sc-if>
+<span style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px">
+<span style="min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: -0.01em; color: #1D4ED8">
+<span style="padding: 0 4px; border-radius: 2px; background: {{p.availBg}}; color: {{p.availFg}}; border: 1px solid {{p.availBd}}">{{p.avail}}</span>
+<span>{{p.meta}}</span>
+</span>
+<span style="display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: -0.01em; line-height: 1.1">{{p.name}}<sc-if value="{{p.isNew}}" hint-placeholder-val="{{ false }}"><span style="background: #FFEDD5; color: #C2410C; font-size: 8px; font-weight: 800; padding: 1px 4px; border-radius: 3px">NEW</span></sc-if><sc-if value="{{p.hasSib}}" hint-placeholder-val="{{ false }}"><span style="background: #FCE7F3; color: #9D174D; font-size: 8px; font-weight: 800; padding: 1px 4px; border-radius: 3px">{{p.sibText}}</span></sc-if></span>
+</span>
+<span style="font-size: 12px; font-weight: 900; color: #1D4ED8; letter-spacing: -0.02em">{{p.overall}}</span>
+</span>
+<span style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-top: 1px solid #F1F5F9; padding-top: 3px">
+<sc-for list="{{p.stats}}" as="s" hint-placeholder-count="6">
+<span style="display: flex; flex-direction: column; align-items: center; border-right: {{s.line}}">
+<span style="font-size: 8px; font-weight: 400; text-transform: uppercase; color: #64748B; line-height: 1.1">{{s.label}}</span>
+<span style="font-size: 12px; font-weight: 400; color: {{s.fg}}; line-height: 1.15">{{s.value}}</span>
+</span>
+</sc-for>
+</span>
+</button>
+</sc-for>
+</sc-if>
+<sc-if value="{{listOn}}" hint-placeholder-val="{{ false }}">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 38px repeat(6, 22px); gap: 4px; padding: 0 9px 2px; font-size: 8px; text-transform: uppercase; color: #64748B; text-align: center"><span style="text-align: left">Player</span><span>OVR</span><span>Hit</span><span>Fld</span><span>Thr</span><span>Run</span><span>Pit</span><span>C</span></div>
+<sc-for list="{{shown}}" as="p" hint-placeholder-count="9">
+<button onClick="{{p.open}}" aria-label="{{p.aria}}" style="font: inherit; color: #0F172A; text-align: center; display: grid; grid-template-columns: minmax(0, 1fr) 38px repeat(6, 22px); gap: 4px; align-items: center; padding: 6px 8px; background: #FFFFFF; border: 1px solid {{p.bd}}; border-radius: 6px; cursor: pointer">
+<span style="text-align: left; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 11px; font-weight: 900; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.name}}</span><span style="font-size: 9px; font-weight: 800; color: {{p.availFg}}">{{p.avail}} <span style="color: #1D4ED8">{{p.meta}}</span></span></span>
+<span style="font-size: 12px; font-weight: 900; color: #1D4ED8">{{p.overall}}</span>
+<sc-for list="{{p.stats}}" as="s" hint-placeholder-count="6"><span style="font-size: 11px; color: {{s.fg}}">{{s.short}}</span></sc-for>
+</button>
+</sc-for>
+</sc-if>
+</div>
+</div>
+</div>
+<sc-if value="{{hasDetail}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(15, 23, 42, 0.45); display: flex; align-items: center; justify-content: center">
+<div role="dialog" aria-label="{{detail.dialogLabel}}" style="width: 620px; max-height: 840px; background: #FFFFFF; border-radius: 14px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.3); display: flex; flex-direction: column; overflow: hidden">
+<div style="padding: 20px 24px; border-bottom: 1px solid #F1F5F9; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="display: flex; align-items: center; gap: 8px">
+<span style="font-size: 10px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #1D4ED8">{{detail.meta}}</span>
+<span style="font-size: 10px; font-weight: 800; letter-spacing: 0.08em; padding: 2px 8px; border-radius: 4px; background: {{detail.availBg}}; color: {{detail.availFg}}">{{detail.avail}}</span>
+</span>
+<span style="font-size: 26px; font-weight: 900; text-transform: uppercase; letter-spacing: -0.01em; color: #0F172A">{{detail.name}}</span>
+<sc-if value="{{detail.hasConflict}}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; font-weight: 700; color: #B91C1C">{{detail.conflictText}}</span></sc-if>
+</div>
+<div style="text-align: right">
+<div style="font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #64748B">Overall</div>
+<div style="font-size: 32px; font-weight: 900; color: #1D4ED8; letter-spacing: -0.03em">{{detail.overall}}</div>
+</div>
+</div>
+<div style="padding: 20px 24px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px">
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 14px">
+<sc-for list="{{detail.groups}}" as="g" hint-placeholder-count="4">
+<div style="display: flex; flex-direction: column; gap: 5px">
+<span style="font-size: 10px; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase; color: {{g.color}}; border-bottom: 1px solid #F1F5F9; padding-bottom: 3px">{{g.label}}</span>
+<sc-for list="{{g.rows}}" as="r" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 10px; background: #F8FAFC; border-radius: 6px; padding: 7px 8px">
+<span style="min-width: 92px; font-size: 9px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #64748B">{{r.k}}</span>
+<span style="flex: 1; height: 6px; background: #E2E8F0; border-radius: 999px; overflow: hidden"><span style="display: block; height: 100%; width: {{r.pct}}; background: #94A3B8; border-radius: 999px"></span></span>
+<span style="width: 14px; text-align: right; font-size: 11px; color: #334155">{{r.v}}</span>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+<div style="display: flex; flex-direction: column; gap: 12px">
+<div style="background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 8px; padding: 10px 12px">
+<div style="font-size: 10px; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase; color: #BE123C">Pitching status</div>
+<div style="font-size: 14px; font-weight: 700; color: #1E293B; margin-top: 2px">{{detail.pStatus}}</div>
+<div style="font-size: 10px; font-weight: 700; color: #64748B; margin-top: 4px">{{detail.pSub}}</div>
+</div>
+<div style="background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 8px; padding: 10px 12px">
+<div style="font-size: 10px; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase; color: #0E7490">Catching status</div>
+<div style="font-size: 14px; font-weight: 700; color: #475569; margin-top: 2px">{{detail.catching}}</div>
+</div>
+<div style="background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 8px; padding: 10px 12px; display: flex; gap: 12px">
+<div style="flex: 1"><div style="font-size: 10px; font-weight: 900; letter-spacing: 0.1em; text-transform: uppercase; color: #64748B">Awareness</div><div style="font-size: 14px; font-weight: 700; color: #475569">{{detail.aware}}</div></div>
+<div style="flex: 1"><div style="font-size: 10px; font-weight: 900; letter-spacing: 0.06em; text-transform: uppercase; color: #64748B">Maturity</div><div style="font-size: 14px; font-weight: 700; color: #475569">{{detail.mature}}</div></div>
+</div>
+<div style="background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 10px; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase; color: #4F46E5">Additional projections</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{detail.chips}}" as="c" hint-placeholder-count="2"><span style="font-size: 10px; font-weight: 800; text-transform: uppercase; color: #475569; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 4px; padding: 3px 7px">{{c.t}}</span></sc-for>
+</div>
+</div>
+</div>
+</div>
+<sc-if value="{{detail.hasNotes}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 10px; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase; color: #64748B">Scouting notes</span>
+<span style="font-size: 13px; color: #475569; line-height: 1.5; background: #F8FAFC; border: 1px solid #F1F5F9; border-radius: 8px; padding: 10px 12px">{{detail.notes}}</span>
+</div>
+</sc-if>
+<sc-if value="{{detail.hasSpecial}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 10px; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase; color: #B91C1C">Special considerations</span>
+<span style="font-size: 13px; font-weight: 700; color: #991B1B; line-height: 1.5; background: #FEF2F2; border: 1px solid #FEE2E2; border-radius: 8px; padding: 10px 12px">{{detail.special}}</span>
+</div>
+</sc-if>
+</div>
+<div style="padding: 14px 24px; border-top: 1px solid #F1F5F9; background: #F8FAFC; display: flex; gap: 10px">
+<button onClick="{{closeDetail}}" style="font: inherit; flex: 1; min-height: 44px; border-radius: 8px; border: 1px solid #E2E8F0; background: #FFFFFF; color: #475569; font-size: 12px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer">Close</button>
+<sc-if value="{{detail.canDraft}}" hint-placeholder-val="{{ false }}"><button onClick="{{detail.draft}}" style="font: inherit; flex: 1; min-height: 44px; border-radius: 8px; border: none; background: #1F3A68; color: #FFFFFF; font-size: 13px; font-weight: 800; cursor: pointer">{{detail.draftLabel}}</button></sc-if>
+</div>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{hasPending}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(18, 22, 28, 0.45); display: flex; align-items: center; justify-content: center">
+<div role="dialog" aria-label="Practice day conflict" style="width: 440px; background: #FFFFFF; border-radius: 16px; padding: 22px 24px; display: flex; flex-direction: column; gap: 12px">
+<span style="font-size: 18px; font-weight: 700">Practice day conflict</span>
+<span style="font-size: 14px; color: #374151; line-height: 1.5">{{pendingText}}</span>
+<div style="display: flex; gap: 10px; justify-content: flex-end">
+<button onClick="{{cancel}}" style="font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1.5px solid #C9CED6; background: #FFFFFF; color: #12161C; cursor: pointer">Pick someone else</button>
+<button onClick="{{confirm}}" style="font: inherit; font-size: 14px; font-weight: 700; min-height: 44px; padding: 0 16px; border-radius: 10px; border: none; background: #B45309; color: #FFFFFF; cursor: pointer">Draft anyway (logged)</button>
+</div>
+</div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"cellStyle":{"editor":"enum","options":["Grid","Lines","Zebra","Pills"],"default":"Grid"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.teams = [['CAR', 'Subramanian/Jones', '', 'Fri'], ['PIR', 'Rivera/Chen', '', 'Mon'], ['TIG', 'Lee/Okafor', '', 'Tue'], ['BRE', 'Patel', '', 'Wed'], ['CUB', 'Nguyen/Brooks', '', 'Thu'], ['ROY', 'Garcia', '', 'Mon'], ['MAR', 'Kim/Shah', '', 'Tue'], ['ORI', 'Cohen', '', 'Wed'], ['RAY', 'Lopez/Diaz', '', 'Thu'], ['TWI', 'Murphy/Ali', '', 'Fri'], ['PAD', 'Walsh', '', 'Sat'], ['AST', 'Ortiz/Green', '', 'Sat']];
+    const r1 = [['CAR', 'Lucas W.', 0.83, 'pre'], ['PIR', 'Jack H.', 1.00], ['TIG', 'Owen L.', 0.95], ['BRE', 'Ella F.', 0.85], ['CUB', 'Ben C.', 0.82], ['ROY', 'Ivy N.', 0.81], ['MAR', 'Nora G.', 0.76], ['ORI', 'Kai B.', 0.90], ['RAY', 'Liam O.', 0.93], ['TWI', 'Emma J.', 0.88], ['PAD', 'Noah S.', 0.87], ['AST', 'Grace P.', 0.86]];
+    const r2 = [['MAR', 'Theo J.', 0.74], ['ROY', 'Sam K.', 0.71], ['CUB', 'Ruby D.', 0.73], ['CAR', 'Ada V.', 0.70], ['BRE', 'Finn A.', 0.69], ['AST', 'Lily C.', 0.68], ['PAD', 'Jude H.', 0.67], ['TWI', 'Maya L.', 0.66], ['ORI', 'Cole T.', 0.65], ['RAY', 'Ezra M.', 0.63], ['TIG', 'Aria W.', 0.64], ['PIR', 'Leah Q.', 0.62]];
+    const picks = [];
+    let n = 0;
+    r1.forEach(([team, name, mm, kind]) => picks.push({ team, round: 1, name, mm, kind: kind || 'live', n: kind ? null : ++n }));
+    r2.forEach(([team, name, mm]) => picks.push({ team, round: 2, name, mm, kind: 'live', n: ++n }));
+    picks.push({ team: 'MAR', round: 3, name: 'Hugo F.', mm: 0.60, kind: 'live', n: ++n });
+    picks.push({ team: 'ROY', round: 3, name: 'June K.', mm: 0.59, kind: 'live', n: ++n });
+    this.order3 = ['MAR', 'ROY', 'CAR', 'BRE', 'AST', 'PAD', 'TWI', 'CUB', 'ORI', 'RAY', 'TIG', 'PIR'];
+    this.state = {
+      picks, cur: 2, pending: null,
+      pool: this.initialPool().slice(), view: 'cards', expanded: false, detail: null
+    };
+  }
+  teamOnClock() { return this.order3[this.state.cur]; }
+  doDraft(p, override) {
+    const team = this.teamOnClock();
+    if (!team) return;
+    const picks = this.state.picks.slice();
+    const n = Math.max(...picks.map((x) => x.n || 0)) + 1;
+    picks.push({ team, round: 3, name: p.name, mm: p.mm, kind: 'live', n, override: !!override, sibId: p.sib ? 'tess' : null });
+    let pool = this.state.pool.filter((x) => x.id !== p.id);
+    if (p.sib && pool.some((x) => x.id === 'tess')) {
+      picks.push({ team, round: p.sib.round, name: p.sib.name, mm: p.sib.mm, kind: 'sib', parent: n });
+      pool = pool.filter((x) => x.id !== 'tess');
+    }
+    this.setState({ picks, pool, cur: this.state.cur + 1, pending: null });
+  }
+  renderVals() {
+    const team = this.teamOnClock();
+    const tinfo = (code) => this.teams.find((t) => t[0] === code);
+    const picks = this.state.picks;
+    const nextN = Math.max(...picks.map((x) => x.n || 0)) + 1;
+    const tot = (code) => picks.filter((x) => x.team === code).reduce((a, x) => a + x.mm, 0);
+    const clock = team
+      ? { title: 'Round 3 — ' + tinfo(team)[1], sub: 'Practice ' + tinfo(team)[3] + ' · team name is picked after the draft' }
+      : { title: 'Round 3 complete', sub: 'Round 4 order recalculated from rounds 1–3 Min-Max' };
+    const onDeck = this.order3.slice(this.state.cur + 1, this.state.cur + 4).map((c) => tinfo(c)[1]).join(' → ') || '—';
+    const mm = (v) => v.toFixed(2).replace(/^0/, '');
+    const mode = this.props.cellStyle ?? 'Grid';
+    const S = {
+      Grid: { gap: '0px', rowPad: '0 10px', radius: '0', vline: '1px solid #E2E5EA', border: 'none', filled: '#FFFFFF', empty: '#FFFFFF', emptyBorder: 'none', minH: '34px' },
+      Lines: { gap: '0px', rowPad: '0 10px', radius: '0', vline: 'none', border: 'none', filled: 'transparent', empty: 'transparent', emptyBorder: 'none', minH: '34px' },
+      Zebra: { gap: '0px', rowPad: '0 10px', radius: '0', vline: 'none', border: 'none', filled: 'transparent', empty: 'transparent', emptyBorder: 'none', minH: '34px' },
+      Pills: { gap: '4px', rowPad: '3px 10px', radius: '7px', vline: 'none', border: '1.5px solid #E2E5EA', filled: '#FFFFFF', empty: '#FAFAFB', emptyBorder: '1.5px solid #EEF1F4', minH: '36px' }
+    }[mode] || {};
+    const colBg = (code) => (code === team ? '#E1E9F6' : 'transparent');
+    const hdr = (label, fn, size, weight, fstyle, color, last, kicker) => ({ label, line: last ? '2px solid #9CA3AF' : '1px solid #D5D9E0', bg: last ? '#E5E7EB' : '#F9FAFB',
+      cells: this.teams.map((t, i) => ({ text: fn(t, i), size, weight, fstyle, color, bg: colBg(t[0]), kicker: kicker || '', hasKicker: !!kicker, align: last ? 'flex-start' : 'center', talign: last ? 'left' : 'center', vline: last && S.vline !== 'none' ? '1px solid #BFC5CE' : S.vline })) });
+    const hdrRows = [
+      hdr('', (t) => t[3].toUpperCase(), '12px', '700', 'normal', '#7A3A00', false, 'Practice'),
+      hdr('', (t, i) => 'Team ' + (i + 1), '12px', '600', 'normal', '#374151'),
+      hdr('', (t) => t[1].replace('/', '/​'), '14px', '700', 'normal', '#1D4ED8', true)
+    ];
+    const roundRows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((round) => {
+      const cells = this.teams.map(([code]) => {
+        const pk = picks.find((x) => x.team === code && x.round === round);
+        if (pk) {
+          return { name: pk.name, fg: '#12161C', bg: S.filled, border: S.border, vline: S.vline, radius: S.radius, minH: S.minH };
+        }
+        if (round === 3 && code === team) return { name: 'On clock', fg: '#152A4D', bg: '#F1F5FB', border: '1.5px dashed #1F3A68', vline: '1.5px dashed #1F3A68', radius: S.radius, minH: S.minH };
+        return { name: '', fg: '#12161C', bg: S.empty, border: S.emptyBorder, vline: S.vline, radius: S.radius, minH: S.minH };
+      });
+      const zebra = mode === 'Zebra' && round % 2 === 0 ? '#F3F5F8' : '#FFFFFF';
+      return { label: 'R' + round, note: round === 3 && team ? 'LIVE' : '', cells, rowBg: round === 3 ? '#F4F7FC' : zebra };
+    });
+    const day = team ? tinfo(team)[3] : '';
+    const pool = this.state.pool.map((p) => {
+      const conflict = !!(team && p.out.includes(day));
+      const hasOut = p.out.length > 0;
+      const st = (label, value, fg, last) => ({ label, value, short: label === 'Catch' ? (value === 'YES' ? 'Y' : 'N') : value, fg: fg || '#1E293B', line: last ? 'none' : '1px solid #F1F5F9' });
+      return {
+        name: p.name, isNew: !!p.isNew, hasSib: !!(p.sib || p.sibOf), sibText: p.sib ? 'SIB → ' + p.sib.name.toUpperCase() + ' R' + p.sib.round : 'SIB OF MAX R.',
+        meta: '#' + p.rank + ' • R' + p.proj, overall: p.overall.toFixed(2),
+        avail: hasOut ? p.out.join('/').toUpperCase() : 'NONE',
+        availBg: hasOut ? '#FEF2F2' : '#ECFDF5', availFg: hasOut ? '#DC2626' : '#047857', availBd: hasOut ? '#FEE2E2' : '#ECFDF5',
+        conflict, bd: conflict ? '#EF4444' : '#E2E8F0', shadow: conflict ? '0 0 10px rgba(239,68,68,0.15)' : '0 1px 2px rgba(15,23,42,0.06)',
+        aria: 'Open details for ' + p.name + (conflict ? ' (practice day conflict)' : ''), id: p.id, open: () => this.setState({ detail: p.id }),
+        stats: [st('Hit', p.hit), st('Field', p.field), st('Throw', p.thr), st('Run', p.run), st('Pitch', p.pitch === null ? '—' : p.pitch), st('Catch', p.c ? 'YES' : 'NO', p.c ? '#047857' : '#1E293B', true)],
+        draft: () => { if (!team) return; if (conflict) this.setState({ pending: p }); else this.doDraft(p); } };
+    });
+    const q = (this.state.q || '').trim().toLowerCase();
+    const DAYS = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+    const match = (p) => !q || q.split(/\s+/).every((w) => {
+      if (w.startsWith('pitch')) return p.pitchInfo[0] !== 'Cannot Pitch';
+      if (w.startsWith('catch')) return !!p.c;
+      if (w === 'new') return !!p.isNew;
+      if (DAYS[w.slice(0, 3)] && w.length <= 9 && /^(mon|tue|wed|thu|fri|sat|sun)/.test(w)) return !p.out.includes(DAYS[w.slice(0, 3)]);
+      return p.name.toLowerCase().includes(w);
+    });
+    const shownIds = this.state.pool.filter(match).map((p) => p.id);
+    const dp = this.state.pool.find((x) => x.id === this.state.detail);
+    const dpv = dp ? pool.find((x) => x.id === dp.id) : null;
+    const bar = (k, v) => ({ k, v: v === null || v === undefined ? '—' : v, pct: ((v || 0) / 5 * 100) + '%' });
+    const detail = dp ? {
+      dialogLabel: 'Player details: ' + dp.name,
+      meta: 'Rank #' + dp.rank + ' • Projected R' + dp.proj, name: dp.name, overall: dp.overall.toFixed(2),
+      avail: dp.out.length ? dp.out.join('/').toUpperCase() : 'AVAILABLE', availBg: dp.out.length ? '#FEF2F2' : '#ECFDF5', availFg: dp.out.length ? '#B91C1C' : '#047857',
+      hasConflict: !!(dpv && dpv.conflict), conflictText: dpv && dpv.conflict ? '⚠ Can’t play ' + day + ' — ' + tinfo(team)[1] + '’s practice day' : '',
+      groups: [
+        { label: 'Hitting', color: '#1D4ED8', rows: [bar('Power', dp.sk[0]), bar('Contact', dp.sk[1])] },
+        { label: 'Fielding', color: '#047857', rows: [bar('Infield', dp.sk[2]), bar('Outfield', dp.sk[3])] },
+        { label: 'Throwing', color: '#B45309', rows: [bar('Accuracy', dp.sk[4]), bar('Power', dp.sk[5])] },
+        { label: 'Baserunning', color: '#6D28D9', rows: [bar('Speed', dp.sk[6]), bar('Aggressiveness', dp.sk[7])] }
+      ],
+      pStatus: dp.pitchInfo[0], pSub: dp.pitchInfo[0] === 'Cannot Pitch' ? 'Pitching counts as 1' : 'SPEED: ' + dp.pitchInfo[1] + ' • STRIKES: ' + dp.pitchInfo[2],
+      catching: dp.c ? 'Catcher' : 'Not a catcher', aware: dp.aware, mature: dp.mature,
+      chips: [dp.isNew ? 'New to Div (−1 OVR)' : null, dp.pos ? 'Pos: ' + dp.pos : null, dp.sib ? 'Sibling ' + dp.sib.name + ' → R' + dp.sib.round : null, dp.sibOf ? 'Sibling of Max R.' : null].filter(Boolean).map((t) => ({ t })),
+      hasNotes: !!dp.notes, notes: dp.notes, hasSpecial: !!dp.special, special: dp.special,
+      canDraft: !!team, draftLabel: team ? 'Draft to ' + tinfo(team)[1] : '',
+      draft: () => { this.setState({ detail: null }); if (dpv) dpv.draft(); }
+    } : null;
+    const sheet = this.state.pool.map((p) => {
+      const pv = pool.find((x) => x.id === p.id);
+      const ps = p.pitchInfo[0];
+      return { name: p.name, open: pv.open, aria: pv.aria,
+        out: p.out.length ? p.out.join('/').toUpperCase() : 'None', outFg: p.out.length ? '#B91C1C' : '#047857',
+        v: p.sk.map((x) => ({ x })), pst: ps === 'Cannot Pitch' ? 'Cannot' : (ps === 'Pitched' ? 'Pitched' : 'Can, didn’t'),
+        psp: p.pitchInfo[1] == null ? '—' : p.pitchInfo[1], pstr: p.pitchInfo[2] == null ? '—' : p.pitchInfo[2],
+        c: p.c ? 'Yes' : 'No', aware: p.aware, mature: p.mature, pos: p.pos || '—', ovr: p.overall.toFixed(2), notes: p.notes || '—',
+        rowBg: pv.conflict ? '#FEF2F2' : '#FFFFFF' };
+    });
+    const view = this.state.expanded ? 'sheet' : this.state.view;
+    const tb = (on) => ({ bg: on ? '#FFFFFF' : 'transparent', fg: on ? '#1D4ED8' : '#64748B', sh: on ? '0 1px 2px rgba(15,23,42,0.15)' : 'none' });
+    const pending = this.state.pending;
+    const undo = () => {
+      const all = this.state.picks.slice();
+      const lastN = Math.max(...all.map((x) => x.n || 0));
+      const last = all.find((x) => x.n === lastN);
+      if (!last || last.round !== 3) return;
+      const removed = all.filter((x) => x.n === lastN || x.parent === lastN);
+      const restored = removed.map((x) => this.initialPool().find((q) => q.name === x.name)).filter(Boolean);
+      this.setState({ picks: all.filter((x) => !(x.n === lastN || x.parent === lastN)), pool: this.state.pool.concat(restored).sort((a, b) => b.mm - a.mm), cur: Math.max(0, this.state.cur - 1) });
+    };
+    return {
+      clock, onDeck, hdrRows, roundRows, pool, undo, gap: S.gap, rowPad: S.rowPad,
+      shown: pool.filter((x) => shownIds.includes(x.id)), q: this.state.q || '', onSearch: (ev) => this.setState({ q: ev && ev.target ? ev.target.value : '' }), detailsHref: 'PlayerDetails.dc.html',
+      sheet, sheetCols: '150px 72px repeat(8, 40px) 84px 40px 40px 52px 56px 64px 48px 56px minmax(0, 1fr)',
+      cardsOn: view === 'cards', listOn: view === 'list', sheetOn: view === 'sheet',
+      tbCards: tb(view === 'cards'), tbList: tb(view !== 'cards'),
+      setCards: () => this.setState({ view: 'cards', expanded: false }),
+      setList: () => this.setState({ view: 'list', expanded: false }),
+      toggleExpand: () => this.setState({ expanded: !this.state.expanded }),
+      isExpanded: this.state.expanded, notExpanded: !this.state.expanded,
+      expandLabel: this.state.expanded ? 'Back to the board' : 'Full-width sheet',
+      showBoard: !this.state.expanded, poolW: this.state.expanded ? 'auto' : '360px', poolFlex: this.state.expanded ? '1' : 'none',
+      hasDetail: !!detail, detail: detail || { groups: [], chips: [] }, closeDetail: () => this.setState({ detail: null }),
+      poolCount: this.state.pool.length + ' left · click a card to draft',
+      hasPending: !!pending,
+      pendingText: pending ? pending.name + ' can’t play ' + day + 's, and ' + (team ? tinfo(team)[1] : '') + ' practice on ' + day + '. Draft anyway? The override is saved with your name.' : '',
+      cancel: () => this.setState({ pending: null }),
+      confirm: () => this.doDraft(pending, true)
+    };
+  }
+  initialPool() {
+    const P = (id, name, rank, proj, overall, mm, sk, pitchInfo, c, out, extra) => {
+      const avg = (a, b) => Math.round((a + b) / 2);
+      const cannot = pitchInfo[0] === 'Cannot Pitch';
+      return { id, name, rank, proj, overall, mm, sk, pitchInfo, c, out,
+        hit: avg(sk[0], sk[1]), field: avg(sk[2], sk[3]), thr: avg(sk[4], sk[5]), run: avg(sk[6], sk[7]), pitch: cannot ? null : avg(pitchInfo[1], pitchInfo[2]),
+        aware: 'Med', mature: 'Med', pos: '', notes: '', special: '', ...(extra || {}) };
+    };
+    if (!this._pool) this._pool = [
+      P('max', 'Max R.', 27, 3, 3.12, 0.58, [4, 4, 3, 3, 3, 3, 3, 3], ['Pitched', 4, 4], false, [], { sib: { name: 'Tess R.', mm: 0.41, round: 5 }, aware: 'High', pos: 'P / 1B', notes: 'Smooth delivery and repeats it well. Still learning to track fly balls.' }),
+      P('omar', 'Omar D.', 28, 3, 3.08, 0.57, [3, 3, 5, 5, 4, 4, 3, 3], ['Cannot Pitch', null, null], true, ['Fri'], { aware: 'High', mature: 'High', pos: 'C', notes: 'Best receiver in the tryout group; blocks everything in the dirt.' }),
+      P('zara', 'Zara P.', 29, 3, 3.05, 0.56, [3, 3, 3, 3, 3, 3, 4, 4], ['Pitched', 5, 5], false, [], { isNew: true, pos: 'P', notes: 'Strong arm and throws strikes; new to AAA this season.' }),
+      P('ian', 'Ian G.', 30, 3, 3.02, 0.55, [4, 4, 3, 3, 3, 3, 5, 5], ['Can Pitch, But Did Not Pitch', 2, 2], false, ['Tue'], { mature: 'Low', pos: 'OF', notes: 'Fastest runner in the pool.', special: 'Does best with short, one-step instructions.' }),
+      P('rosa', 'Rosa M.', 31, 3, 2.99, 0.54, [3, 3, 3, 3, 4, 4, 3, 3], ['Pitched', 3, 3], false, [], { isNew: true, mature: 'High', pos: 'SS' }),
+      P('wes', 'Wes T.', 32, 3, 2.92, 0.52, [3, 3, 4, 4, 3, 3, 3, 3], ['Pitched', 2, 2], false, ['Mon'], { pos: '2B' }),
+      P('cleo', 'Cleo B.', 37, 4, 2.88, 0.51, [3, 3, 3, 3, 3, 3, 3, 3], ['Cannot Pitch', null, null], true, [], { pos: 'C' }),
+      P('drew', 'Drew N.', 38, 4, 2.85, 0.50, [2, 2, 3, 3, 3, 3, 3, 3], ['Pitched', 4, 4], false, ['Sat'], { pos: 'P' }),
+      P('nina', 'Nina L.', 39, 4, 2.83, 0.49, [3, 3, 3, 3, 3, 3, 3, 3], ['Pitched', 3, 2], false, ['Wed'], { pos: '3B' }),
+      P('ravi', 'Ravi S.', 40, 4, 2.81, 0.49, [3, 3, 3, 3, 3, 3, 4, 4], ['Can Pitch, But Did Not Pitch', 2, 2], false, [], { pos: 'CF' }),
+      P('mila', 'Mila K.', 41, 4, 2.79, 0.48, [3, 3, 3, 3, 2, 2, 3, 3], ['Pitched', 3, 3], false, [], { isNew: true, pos: 'P' }),
+      P('gus', 'Gus P.', 42, 4, 2.76, 0.47, [2, 2, 3, 3, 3, 3, 3, 3], ['Cannot Pitch', null, null], true, ['Thu'], { pos: 'C' }),
+      P('ana', 'Ana T.', 43, 4, 2.74, 0.46, [3, 3, 2, 2, 3, 3, 4, 4], ['Pitched', 2, 3], false, [], { pos: 'LF' }),
+      P('felix', 'Felix W.', 44, 4, 2.71, 0.46, [3, 3, 3, 3, 3, 3, 2, 2], ['Pitched', 3, 3], false, ['Fri'], { pos: '1B' }),
+      P('tess', 'Tess R.', 61, 5, 2.56, 0.41, [3, 3, 2, 2, 3, 3, 3, 3], ['Cannot Pitch', null, null], false, [], { sibOf: 'max', pos: 'OF' })
+    ];
+    return this._pool;
+  }
+}
+</script>
+</body>
+</html>
