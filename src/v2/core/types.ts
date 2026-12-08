@@ -260,3 +260,26 @@ export interface LivePickPlan extends ValidationResult {
   /** The trigger pick first, then any auto-slotted siblings (`linkedToPick` set). */
   picks: LivePick[];
 }
+
+export type RoundSuggestionStatus = 'open' | 'resolved' | 'dismissed';
+
+/** A coach's "Suggest Round" flag on a player (D20), stored at `roundSuggestions/{id}`. */
+export interface RoundSuggestion {
+  id: string;
+  playerId: string;
+  suggestedRound: number;
+  note?: string;
+  coachEmail: string;
+  status: RoundSuggestionStatus;
+  at: number;
+}
+
+/** The five commissioner stages shown on League HQ and the division screens (D20, D23). */
+export type DivisionStageKey = 'review' | 'board_setup' | 'open_to_coaches' | 'locked_for_coaches' | 'draft';
+
+export interface DivisionStage {
+  key: DivisionStageKey;
+  /** 1–5, for the progress bar. */
+  step: number;
+  label: string;
+}
