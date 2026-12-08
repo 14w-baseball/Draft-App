@@ -200,7 +200,8 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
   * Configure **Firestore TTL policies** on `expireAt` across all player/eval/draft collections (D15) and seed `config/app.superAdminEmails` + initial AAA commissioners.
   * Scheduled Firestore backup + `docs/RUNBOOK.md` covering pre-season setup, coach lock (`draftAt` / `coachLockAt`), draft night (undo, emergency stop, raced `null`/`needsPitchingEval` recovery via commissioner or super-admin `drafting → review` while `!hasLivePicks()` → score/remove → resume, Wi-Fi drop, post-draft team naming & trades), TTL retention, and post-draft export.
 * **Done when:**
-  * [ ] Dev deploy works from CI; prod deploy gated on `M`; TTL policy documented & verified on dev.
+  * [x] Dev deploy works from CI; TTL policy documented & verified on dev (first **Deploy (dev)** green 2026-12-08; all 8 TTL policies created).
+  * [ ] Prod deploy (Firebase Hosting + rules, D5) gated on `M` — added at S6.
   * [ ] `M` walks through `docs/RUNBOOK.md` once.
 
 ---

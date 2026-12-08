@@ -66,9 +66,10 @@ Firebase console → **Firestore** → choose database **`draft-dev`** → **Sta
 
 | Field | Type | Value |
 | :--- | :--- | :--- |
-| `superAdminEmails` | array | your sign-in email, **lowercase** |
-| `seasons` | array | one map: `id` = `2027_SPRING`, `year` = `2027` (number), `type` = `SPRING`, `label` = `Spring 2027` |
+| `superAdminEmails` | array | element `0`, type string: your sign-in email, **lowercase** |
 | `activeSeasonId` | string | `2027_SPRING` |
+
+Leave out `seasons`. The console doesn't always offer the number type inside an array of maps, and a season's `year` must be a number. Instead, the first time you open **League HQ**, use **+ New season → Spring 2027**: the app writes the season correctly, and its ID `2027_SPRING` matches `activeSeasonId`.
 
 Everything after this happens in **League HQ** (§3). Don't put real families' data in `draft-dev` until S8 says so; use the synthetic fixtures.
 
