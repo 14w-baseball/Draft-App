@@ -1,0 +1,47 @@
+/**
+ * App, Auth and Firestore set-up. The only place the Firebase app is initialised.
+ * Reads the project from `firebase-applet-config.json` (written by AI Studio), so moving
+ * to a new AI Studio project needs no code change.
+ */
+import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
+import { Auth, connectAuthEmulator, getAuth } from 'firebase/auth';
+import {
+  connectFirestoreEmulator,
+  Firestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from 'firebase/firestore';
+import firebaseConfig from '../../../firebase-applet-config.json';
+
+export interface FirebaseHandles {
+  app: FirebaseApp;
+  auth: Auth;
+  db: Firestore;
+}
+
+let handles: FirebaseHandles | null = null;
+
+/** `VITE_USE_EMULATORS=true` points the app at local emulators (Auth 9099, Firestore 8080). */
+function useEmulators(): boolean {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  return env?.VITE_USE_EMULATORS === 'true';
+}
+
+/** Lazily creates the app with an offline-capable Firestore cache (IndexedDB, multi-tab). */
+export function getFirebase(): FirebaseHandles {
+  if (handles) return handles;
+  const app = getApps().find((a) => a.name === 'v2') ?? initializeApp(firebaseConfig, 'v2');
+  const db = initializeFirestore(
+    app,
+    { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) },
+    firebaseConfig.firestoreDatabaseId,
+  );
+  const auth = getAuth(app);
+  if (useEmulators()) {
+    connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  }
+  handles = { app, auth, db };
+  return handles;
+}
