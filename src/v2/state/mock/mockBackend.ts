@@ -380,6 +380,7 @@ export class MockBackend {
             by: v.email,
             at: this.now(),
             conflictOverride: options.conflictOverride,
+            expectedPickNumber: options.expectedPickNumber,
           });
           if (!plan.ok) return { ok: false, reason: plan.reason, warnings: plan.warnings };
           d.picks.push(...plan.picks);

@@ -6,6 +6,7 @@ import {
   deriveDraft,
   makeSlotKey,
   planLivePick,
+  STALE_TURN_MESSAGE,
   seededTieOrder,
   teamDisplayName,
   validateLivePick,
@@ -297,6 +298,17 @@ describe('sibling auto-slotting (D9)', () => {
     expect(s1.board[makeSlotKey(3, team)].linkedToPick).toBe(1);
     expect(s1.nextTurn?.nextPickNumber).toBe(3);
     expect(s1.undoGroup.map((p) => p.n)).toEqual([1, 2]);
+  });
+
+  it('refuses a pick opened for a turn that has since been taken (expectedPickNumber)', () => {
+    const players = withFamily([]);
+    const s0 = deriveDraft(config4, players, [], []);
+    expect(planLivePick(config4, s0, 's01', { by: 'c', at: 1, expectedPickNumber: 1 }).ok).toBe(true);
+    const picks = draft(config4, players, [], [], 's01');
+    const s1 = deriveDraft(config4, players, [], picks);
+    const stale = planLivePick(config4, s1, 's02', { by: 'c', at: 1, expectedPickNumber: 1 });
+    expect(stale).toMatchObject({ ok: false, reason: STALE_TURN_MESSAGE, picks: [] });
+    expect(planLivePick(config4, s1, 's02', { by: 'c', at: 1, expectedPickNumber: 2 }).ok).toBe(true);
   });
 
   it('a target past the last round falls back to the nearest open earlier round', () => {
