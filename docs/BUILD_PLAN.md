@@ -271,3 +271,18 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
 * Strict Coder / Reviewer separation per [`AGENTS.md`](../AGENTS.md); approval label (`claude:approved` or `agy:approved`) must be on the **latest** commit before merge.
 * `verify` green on every PR; every engine change has unit + property tests, every new Firestore rule lands with emulator allow + deny tests, and full AAA flows are verified with Playwright E2E against the emulator; zero Firebase imports outside `src/v2/data/`; zero client-side AI keys; zero real family PII committed to test fixtures.
 * Max 3 automated review rounds per PR; unresolved disagreements escalate to `M` under `needs:m`.
+
+### Anti-Overengineering & MVP Scope Check (AAA First)
+
+This app serves a volunteer youth baseball league whose draft runs once a season. Keep the engineering proportional:
+
+* **Keep intact (justified by real risk):** Pure deterministic draft/scoring engine (`deriveDraft`, `scoring`), atomic pick locks (`picks`/`taken`/`slots`), verified Auth + Firestore rules + 2-year TTL for minors' PII, and the isolated `draft-dev` database with keyless deploy.
+* **Freeze what is already built — no speculative hardening:**
+  * `src/v2/core/importParsers.ts` (~1.4k LoC + tests): once PR #11 merges, treat as frozen unless a real league spreadsheet breaks it.
+  * `src/v2/state/mock/mockBackend.ts` (~720 LoC): do not expand mock-backend parity for new features; test new flows directly against the Firebase emulator instead of maintaining two backends.
+* **Keep S5 lean:**
+  * Use plain React forms/tables for League HQ, Teams & Coaches, Import Preview, and Player Prep / Suggestions. Prefer native drag + `▲`/`▼` / Move-to-Round controls over heavy drag-and-drop frameworks.
+  * Keep Playwright E2E to **1–2 focused end-to-end smoke journeys** against the Firebase emulator covering the critical path (setup → import → start draft → pick + sibling + undo → coach view), not an exhaustive UI test matrix.
+* **Hold Phase 2 until after AAA Pilot (`S8`):** Do not start `S4b` (Trades), `S5b` (Tryout Capture), `S5-league` (League registry), or `S9` (AI sidecar) until real commissioners and coaches run a dress rehearsal (`S8`) and confirm what they actually need.
+* **Keep PR reviews focused on real risk:** Block PRs for correctness, security/PII, data-loss, or deploy bugs; keep style, cosmetic, and hypothetical edge cases non-blocking so PRs converge in 1–2 rounds.
+
