@@ -1,7 +1,7 @@
 /**
  * One division's live state for `useDraft`, as a framework-free store over the data
  * layer. Listens only while something is subscribed, re-derives on every snapshot, and
- * re-checks time-based state (coach lock) every 30 seconds.
+ * re-checks time-based state (coach lock) every 30 seconds before the draft starts.
  */
 import type { DraftCommands } from '../../core';
 import type { Db as Firestore } from '../../data/firebase';
@@ -75,8 +75,10 @@ export function createDivisionStore(db: Firestore, divisionId: string, viewer: V
       rebuild();
     });
     const unsubNet = clock.onConnectivityChange?.(rebuild) ?? (() => undefined);
+    // Only the coach lock and stage move with the clock, and neither changes once the
+    // draft is running, so the board is not re-derived on a timer during the draft.
     const timer = setInterval(() => {
-      if (data) rebuild();
+      if (data && data.config.phase !== 'drafting') rebuild();
     }, clock.tickMs ?? 30_000);
     stop = () => {
       unsubData();

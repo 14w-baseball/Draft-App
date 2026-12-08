@@ -37,12 +37,8 @@ export function firebaseAuthGateway(): AuthGateway {
   return {
     watch: (cb) => watchAuth(auth, cb),
     hasEmailLink: () => typeof window !== 'undefined' && isEmailLink(auth, window.location.href),
-    completeEmailLink: async (emailIfAsked) => {
-      const result = await completeEmailLinkIfPresent(auth, window.location.href, emailIfAsked);
-      // Drop the one-time link from the address bar once it has been used.
-      if (result?.ok) window.history.replaceState(null, '', returnUrl());
-      return result;
-    },
+    completeEmailLink: (emailIfAsked) => completeEmailLinkIfPresent(auth, window.location.href, emailIfAsked),
+    clearEmailLink: () => window.history.replaceState(null, '', returnUrl()),
     signInWithGoogle: () => signInWithGoogle(auth),
     sendEmailLink: (email) => sendEmailLink(auth, email, returnUrl()),
     signOut: () => signOut(auth),

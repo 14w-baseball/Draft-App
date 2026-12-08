@@ -67,6 +67,15 @@ describe('mock auth routing (D24)', () => {
     expect(b.authSnapshot()).toMatchObject({ status: 'ready', user: { email: MOCK_COACH } });
   });
 
+  it('an expired link shows its reason on the sign-in panel until the next attempt', async () => {
+    const b = backend();
+    await b.auth.sendEmailLink(MOCK_COACH);
+    b.openExpiredEmailLink();
+    expect(b.authSnapshot()).toMatchObject({ status: 'signed_out', notice: expect.stringMatching(/expired/) });
+    await b.auth.sendEmailLink(MOCK_COACH);
+    expect(b.authSnapshot().notice).toBeNull();
+  });
+
   it('"Use a different email" returns to the sign-in panel', async () => {
     const b = backend();
     await b.auth.sendEmailLink(MOCK_COACH);

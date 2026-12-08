@@ -3,7 +3,7 @@
  * `AuthGateway`, so the routing rules are unit-tested without the network.
  */
 import type { CommandResult, RoleChoice, SignedInUser } from '../../core';
-import type { AppConfig } from '../../data/authRepo';
+import type { AppConfig, EmailLinkResult } from '../../data/authRepo';
 import { AuthSnapshot, resolveAuth } from '../views';
 
 export interface AuthGateway {
@@ -11,11 +11,13 @@ export interface AuthGateway {
   watch(onChange: (user: SignedInUser | null) => void): () => void;
   /**
    * Finishes a sign-in link in the current URL. `null` when the URL is not a link;
-   * `{ ok: false }` when the email is needed (`emailIfAsked` missing on another device).
+   * `needsEmail` when the email must be asked for; `linkDead` when the link is expired/used.
    */
-  completeEmailLink(emailIfAsked?: string): Promise<CommandResult | null>;
+  completeEmailLink(emailIfAsked?: string): Promise<EmailLinkResult | null>;
   /** True when the current URL is a sign-in link. */
   hasEmailLink(): boolean;
+  /** Removes the (used or dead) link from the address bar so a refresh doesn't replay it. */
+  clearEmailLink(): void;
   signInWithGoogle(): Promise<CommandResult>;
   sendEmailLink(email: string): Promise<CommandResult>;
   signOut(): Promise<CommandResult>;
@@ -57,6 +59,7 @@ export function createAuthStore(gateway: AuthGateway): AuthStore {
   let linkChecked = !gateway.hasEmailLink();
   /** A link sign-in succeeded and Firebase has not reported the user yet. */
   let awaitingLinkUser = false;
+  let notice: string | null = null;
   let loadToken = 0;
   const stamped = new Set<string>();
 
@@ -65,10 +68,10 @@ export function createAuthStore(gateway: AuthGateway): AuthStore {
   function build(): AuthSnapshot {
     const seasonLabel = app?.seasons.find((s) => s.id === app?.activeSeasonId)?.label ?? '';
     if (!authKnown || !linkChecked || rolesLoading || awaitingLinkUser) {
-      return { status: 'loading', user, choices: [], active: null, emailLinkSentTo, seasonLabel };
+      return { status: 'loading', user, choices: [], active: null, emailLinkSentTo, seasonLabel, notice };
     }
     const { status, active } = resolveAuth({ signedIn: !!user, emailLinkSentTo, needsEmailConfirm, choices, activeChoice });
-    return { status, user, choices, active, emailLinkSentTo, seasonLabel };
+    return { status, user, choices, active, emailLinkSentTo, seasonLabel, notice };
   }
   function changed() {
     snapshot = build();
@@ -120,29 +123,45 @@ export function createAuthStore(gateway: AuthGateway): AuthStore {
     changed();
   });
 
-  if (!linkChecked) {
-    void gateway.completeEmailLink().then((result) => {
-      linkChecked = true;
-      needsEmailConfirm = !!result && !result.ok && !user;
-      awaitingLinkUser = !!result?.ok && !user;
-      changed();
-    });
+  /** Applies the outcome of opening a link (on load, or after the email was confirmed). */
+  function applyLinkResult(result: EmailLinkResult | null) {
+    if (!result) return;
+    if (result.ok) {
+      needsEmailConfirm = false;
+      awaitingLinkUser = !user;
+      notice = null;
+      gateway.clearEmailLink();
+    } else if (result.needsEmail && !user) {
+      needsEmailConfirm = true;
+    } else {
+      // Dead link or any other failure: back to the sign-in panel with the reason shown.
+      needsEmailConfirm = false;
+      notice = result.reason ?? 'That sign-in link did not work. Request a new one.';
+      gateway.clearEmailLink();
+    }
   }
 
-  // Public app config (season label on the sign-in panel) before anyone signs in.
-  void gateway
-    .loadApp()
-    .then((cfg) => {
-      if (!app) {
-        app = cfg;
+  if (!linkChecked) {
+    gateway
+      .completeEmailLink()
+      .catch((e: unknown): EmailLinkResult => ({ ok: false, reason: e instanceof Error ? e.message : String(e), warnings: [] }))
+      .then((result) => {
+        linkChecked = true;
+        applyLinkResult(result);
         changed();
-      }
-    })
-    .catch(() => undefined);
+      });
+  }
 
   const actions: AuthActions = {
-    signInWithGoogle: () => gateway.signInWithGoogle(),
+    signInWithGoogle: () => {
+      if (notice) {
+        notice = null;
+        changed();
+      }
+      return gateway.signInWithGoogle();
+    },
     sendEmailLink: async (email) => {
+      notice = null;
       const result = await gateway.sendEmailLink(email);
       if (result.ok) {
         emailLinkSentTo = email.trim().toLowerCase();
@@ -152,18 +171,22 @@ export function createAuthStore(gateway: AuthGateway): AuthStore {
     },
     confirmEmailLink: async (email) => {
       if (!needsEmailConfirm) return fail('Open the sign-in link from your email first.');
-      const result = await gateway.completeEmailLink(email);
-      if (!result) return fail('Open the sign-in link from your email first.');
-      if (result.ok) {
-        needsEmailConfirm = false;
-        awaitingLinkUser = !user;
-        changed();
+      let result: EmailLinkResult | null;
+      try {
+        result = await gateway.completeEmailLink(email);
+      } catch (e) {
+        result = { ok: false, reason: e instanceof Error ? e.message : String(e), warnings: [] };
       }
-      return result;
+      if (!result) return fail('Open the sign-in link from your email first.');
+      applyLinkResult(result);
+      changed();
+      return result.ok ? ok : fail(result.reason ?? 'That sign-in link did not work.');
     },
     cancelEmailLink: () => {
+      if (needsEmailConfirm) gateway.clearEmailLink();
       emailLinkSentTo = null;
       needsEmailConfirm = false;
+      notice = null;
       changed();
     },
     chooseRole: (choice) => {

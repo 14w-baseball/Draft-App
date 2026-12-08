@@ -82,8 +82,13 @@ export interface UseAuthResult {
   /** Set automatically when there is exactly one choice (D24). */
   active: RoleChoice | null;
   emailLinkSentTo: string | null;
-  /** Season shown on the sign-in panel, e.g. "Spring 2027". */
+  /** Season, e.g. "Spring 2027". Empty until signed in on Firestore (`config/app` needs sign-in). */
   seasonLabel: string;
+  /**
+   * A message for the sign-in panel that no button caused, e.g. "That sign-in link has
+   * expired or was already used. Request a new one." Cleared by the next sign-in action.
+   */
+  notice: string | null;
   signInWithGoogle(): Promise<CommandResult>;
   sendEmailLink(email: string): Promise<CommandResult>;
   /** "Use a different email": back to `signed_out` from `email_link_sent`. */

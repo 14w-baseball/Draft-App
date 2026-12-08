@@ -69,16 +69,26 @@ export async function sendEmailLink(auth: Auth, email: string, returnUrl: string
   }
 }
 
+/** The outcome of opening a sign-in link. */
+export type EmailLinkResult = CommandResult & {
+  /** No email saved on this device: ask for the one the link was sent to, then retry. */
+  needsEmail?: boolean;
+  /** The link itself is dead (expired or already used): request a new one. */
+  linkDead?: boolean;
+};
+
+export const LINK_DEAD_MESSAGE = 'That sign-in link has expired or was already used. Request a new one.';
+
 /**
  * Finishes an email-link sign-in if the current URL is one. Uses the email saved on this
  * device; on another device pass `emailIfAsked` (the screen asks for it). Never signs in
- * without the link itself.
+ * without the link itself. `null` when the URL is not a sign-in link.
  */
 export async function completeEmailLinkIfPresent(
   auth: Auth,
   url: string,
   emailIfAsked?: string,
-): Promise<CommandResult | null> {
+): Promise<EmailLinkResult | null> {
   if (!isSignInWithEmailLink(auth, url)) return null;
   let saved: string | null = null;
   try {
@@ -87,7 +97,7 @@ export async function completeEmailLinkIfPresent(
     saved = null;
   }
   const email = (emailIfAsked ?? saved ?? '').trim().toLowerCase();
-  if (!email) return fail('Enter the email address the link was sent to.');
+  if (!email) return { ...fail('Enter the email address the link was sent to.'), needsEmail: true };
   try {
     await signInWithEmailLink(auth, email, url);
     try {
@@ -97,6 +107,13 @@ export async function completeEmailLinkIfPresent(
     }
     return ok;
   } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code === 'auth/invalid-action-code' || code === 'auth/expired-action-code') {
+      return { ...fail(LINK_DEAD_MESSAGE), linkDead: true };
+    }
+    if (code === 'auth/invalid-email') {
+      return { ...fail('That is not the email this link was sent to.'), needsEmail: true };
+    }
     return fail(friendlyError(e));
   }
 }

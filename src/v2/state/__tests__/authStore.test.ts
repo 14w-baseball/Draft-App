@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CommandResult, RoleChoice, SignedInUser } from '../../core';
-import type { AppConfig } from '../../data/authRepo';
+import type { AppConfig, EmailLinkResult } from '../../data/authRepo';
 import { AuthGateway, createAuthStore } from '../firestore/authStore';
 
 const OK: CommandResult = { ok: true, warnings: [] };
@@ -15,7 +15,7 @@ const COACH: RoleChoice = { role: 'coach', divisionId: '2027_SPRING_aaa', divisi
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** A gateway driven by the test: `emit(user)` plays Firebase's auth callback. */
-function fakeGateway(opts: { roles?: Record<string, RoleChoice[]>; link?: 'none' | 'here' | 'elsewhere' } = {}) {
+function fakeGateway(opts: { roles?: Record<string, RoleChoice[]>; link?: 'none' | 'here' | 'elsewhere' | 'dead' | 'throws' } = {}) {
   let listener: ((u: SignedInUser | null) => void) | null = null;
   const roles = opts.roles ?? {};
   let link = opts.link ?? 'none';
@@ -25,9 +25,15 @@ function fakeGateway(opts: { roles?: Record<string, RoleChoice[]>; link?: 'none'
       return () => (listener = null);
     },
     hasEmailLink: () => link !== 'none',
-    completeEmailLink: vi.fn(async (emailIfAsked?: string): Promise<CommandResult | null> => {
+    clearEmailLink: vi.fn(),
+    completeEmailLink: vi.fn(async (emailIfAsked?: string): Promise<EmailLinkResult | null> => {
       if (link === 'none') return null;
-      if (link === 'elsewhere' && !emailIfAsked) return { ok: false, reason: 'Enter the email address the link was sent to.', warnings: [] };
+      if (link === 'throws') throw new Error('network down');
+      if (link === 'dead') return { ok: false, reason: 'That sign-in link has expired or was already used. Request a new one.', warnings: [], linkDead: true };
+      if (link === 'elsewhere' && !emailIfAsked) return { ok: false, reason: 'Enter the email address the link was sent to.', warnings: [], needsEmail: true };
+      if (link === 'elsewhere' && emailIfAsked !== 'sam@example.com') {
+        return { ok: false, reason: 'That is not the email this link was sent to.', warnings: [], needsEmail: true };
+      }
       link = 'none';
       // Firebase reports the new user only after the link call has resolved.
       setTimeout(() => listener?.({ email: emailIfAsked ?? 'coach@example.com', displayName: 'Linked' }), 0);
@@ -51,13 +57,17 @@ function fakeGateway(opts: { roles?: Record<string, RoleChoice[]>; link?: 'none'
 const user = (email: string): SignedInUser => ({ email, displayName: email });
 
 describe('auth store (D24 routing)', () => {
-  it('is loading until Firebase reports, then signed out with the season label', async () => {
-    const { gw, emit } = fakeGateway();
+  it('is loading until Firebase reports; config/app (sign-in only) is not read while signed out', async () => {
+    const { gw, emit } = fakeGateway({ roles: { 'c@example.com': [COACH] } });
     const store = createAuthStore(gw);
     expect(store.getSnapshot().status).toBe('loading');
     emit(null);
     await tick();
-    expect(store.getSnapshot()).toMatchObject({ status: 'signed_out', seasonLabel: 'Spring 2027' });
+    expect(store.getSnapshot()).toMatchObject({ status: 'signed_out', seasonLabel: '', notice: null });
+    expect(gw.loadApp).not.toHaveBeenCalled();
+    emit(user('c@example.com'));
+    await tick();
+    expect(store.getSnapshot()).toMatchObject({ status: 'ready', seasonLabel: 'Spring 2027' });
   });
 
   it('one role goes straight in; the sign-in is stamped once', async () => {
@@ -126,10 +136,50 @@ describe('auth store (D24 routing)', () => {
     emit(null);
     await tick();
     expect(store.getSnapshot().status).toBe('confirm_email');
+    expect(await store.actions.confirmEmailLink('typo@example.com')).toMatchObject({
+      ok: false,
+      reason: 'That is not the email this link was sent to.',
+    });
+    expect(store.getSnapshot().status).toBe('confirm_email'); // can try again
     expect((await store.actions.confirmEmailLink('sam@example.com')).ok).toBe(true);
     await tick();
     expect(store.getSnapshot()).toMatchObject({ status: 'ready', user: { email: 'sam@example.com' } });
     expect(gw.completeEmailLink).toHaveBeenLastCalledWith('sam@example.com');
+  });
+
+  it('an expired or used link (email saved on this device) lands on sign-in with the reason, and the link is cleared', async () => {
+    const { gw, emit } = fakeGateway({ link: 'dead' });
+    const store = createAuthStore(gw);
+    emit(null);
+    await tick();
+    await tick();
+    expect(store.getSnapshot()).toMatchObject({
+      status: 'signed_out',
+      notice: 'That sign-in link has expired or was already used. Request a new one.',
+    });
+    expect(gw.clearEmailLink).toHaveBeenCalledTimes(1); // a refresh will not replay it
+    await store.actions.sendEmailLink('sam@example.com');
+    expect(store.getSnapshot()).toMatchObject({ status: 'email_link_sent', notice: null });
+  });
+
+  it('a link that fails unexpectedly never leaves the screen loading', async () => {
+    const { gw, emit } = fakeGateway({ link: 'throws' });
+    const store = createAuthStore(gw);
+    emit(null);
+    await tick();
+    await tick();
+    expect(store.getSnapshot()).toMatchObject({ status: 'signed_out', notice: 'network down' });
+  });
+
+  it('"Use a different email" from confirm_email clears the link too', async () => {
+    const { gw, emit } = fakeGateway({ link: 'elsewhere' });
+    const store = createAuthStore(gw);
+    emit(null);
+    await tick();
+    expect(store.getSnapshot().status).toBe('confirm_email');
+    store.actions.cancelEmailLink();
+    expect(store.getSnapshot()).toMatchObject({ status: 'signed_out', notice: null });
+    expect(gw.clearEmailLink).toHaveBeenCalledTimes(1);
   });
 
   it('signing out clears the chosen role; a slow role load for an old user is ignored', async () => {

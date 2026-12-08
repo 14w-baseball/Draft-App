@@ -85,6 +85,7 @@ export class MockBackend {
   private emailLinkSentTo: string | null = null;
   /** The link's email, when the link was opened "on another device" (dev helper). */
   private pendingLinkEmail: string | null = null;
+  private notice: string | null = null;
   private activeChoice: RoleChoice | null = null;
   private superAdmins: string[];
   private seasons: SeasonSummary[];
@@ -151,6 +152,14 @@ export class MockBackend {
     if (!this.emailLinkSentTo) return;
     this.pendingLinkEmail = this.emailLinkSentTo;
     this.emailLinkSentTo = null;
+    this.changed();
+  }
+
+  /** Opens an expired / already-used sign-in link: back to sign-in with the reason. */
+  openExpiredEmailLink(): void {
+    this.emailLinkSentTo = null;
+    this.pendingLinkEmail = null;
+    this.notice = 'That sign-in link has expired or was already used. Request a new one.';
     this.changed();
   }
 
@@ -236,6 +245,7 @@ export class MockBackend {
         choices,
         active,
         emailLinkSentTo: this.emailLinkSentTo,
+        notice: this.notice,
         seasonLabel: season?.label ?? '',
       };
     });
@@ -287,12 +297,14 @@ export class MockBackend {
 
   readonly auth = {
     signInWithGoogle: async (): Promise<CommandResult> => {
+      this.notice = null;
       this.signInAs(this.googleAccount);
       this.stampSignedIn();
       return this.settle(ok());
     },
     sendEmailLink: async (email: string): Promise<CommandResult> => {
       const clean = email.trim().toLowerCase();
+      this.notice = null;
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return this.settle(fail('Enter a valid email address.'));
       this.user = null;
       this.emailLinkSentTo = clean;
@@ -302,6 +314,7 @@ export class MockBackend {
     cancelEmailLink: (): void => {
       this.emailLinkSentTo = null;
       this.pendingLinkEmail = null;
+      this.notice = null;
       this.changed();
     },
     confirmEmailLink: async (email: string): Promise<CommandResult> => {

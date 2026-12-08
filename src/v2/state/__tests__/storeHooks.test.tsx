@@ -14,7 +14,7 @@ const COMMISH: RoleChoice = { role: 'commissioner', divisionId: MOCK_AAA_ID, div
 
 function fakeAuth(initial: Partial<AuthSnapshot>) {
   const listeners = new Set<() => void>();
-  let snap: AuthSnapshot = { status: 'signed_out', user: null, choices: [], active: null, emailLinkSentTo: null, seasonLabel: '', ...initial };
+  let snap: AuthSnapshot = { status: 'signed_out', user: null, choices: [], active: null, emailLinkSentTo: null, seasonLabel: '', notice: null, ...initial };
   const store: AuthStore = {
     subscribe: (l) => {
       listeners.add(l);
