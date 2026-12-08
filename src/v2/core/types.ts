@@ -8,67 +8,129 @@ export type StoredDraftPhase = 'setup' | 'review' | 'drafting';
 
 export type DraftPhase = StoredDraftPhase | 'complete';
 
-export type TieBreakMode = 'seeded' | 'live_flip';
+export type MemberRole = 'super_admin' | 'commissioner' | 'coach' | 'evaluator';
 
-export type MemberRole = 'super_admin' | 'commissioner' | 'coach';
+/** Roles stored on `divisions/{id}/members/{email}` (super admins live in `config/app`). */
+export type DivisionRole = Exclude<MemberRole, 'super_admin'>;
 
 export interface DivisionMember {
-  email: string;
+  email: string; // lowercase; also the doc ID
   name: string;
-  role: Exclude<MemberRole, 'super_admin'>;
+  roles: DivisionRole[]; // multi-role (D16), e.g. ['commissioner', 'coach']
   teamId?: string;
+  signedInAt?: number;
+}
+
+/** A coach entered as a person in Teams & coaches (D17). */
+export interface Coach {
+  firstName: string;
+  lastName: string;
+  email: string;
 }
 
 export interface Team {
   id: string; // UUID
-  name: string;
-  coaches: string;
-  practiceDays: DayOfWeek[];
-  coachEmails: string[];
+  /** 1-based position; the UI shows "Team {slotIndex}" until a post-draft name is set (D17). */
+  slotIndex: number;
+  practiceDay: DayOfWeek;
+  coaches: Coach[];
 }
 
+/** A 1–5 rating, or `null` when the skill was never rated. */
+export type Rating = number | null;
+
+export interface SkillWeights {
+  hitting: number;
+  fielding: number;
+  throwing: number;
+  baserunning: number;
+  pitching: number;
+}
+
+export interface DivisionScoringProfile {
+  weights: SkillWeights;
+  hasPitching: boolean;
+  hasCatching: boolean;
+  newToDivisionPenalty: number;
+}
+
+/** Stored player document. Ratings, rank and Min-Max are always derived (see `scorePool`). */
 export interface Player {
-  id: string; // UUID
+  id: string; // UUID, immutable; breaks rating ties
   name: string;
   unavailableDays: DayOfWeek[];
   availabilityRaw: string;
-  powerH: number;
-  contactH: number;
-  infieldF: number;
-  outfieldF: number;
-  accuracyT: number;
-  powerT: number;
-  speedB: number;
-  aggrB: number;
+  powerH: Rating;
+  contactH: Rating;
+  infieldF: Rating;
+  outfieldF: Rating;
+  accuracyT: Rating;
+  powerT: Rating;
+  speedB: Rating;
+  aggrB: Rating;
+  /** e.g. "Pitched", "Can Pitch, But Did Not Pitch", "Cannot Pitch", "No", or "" when unknown. */
   pitcherStatus: string;
-  speedP: number;
-  strikesP: number;
+  speedP: Rating;
+  strikesP: Rating;
   isCatcher: boolean;
-  awareness: string;
-  maturity: string;
-  overall: number;
-  normalizedScore: number;
-  projectedRound: number;
+  awareness?: string;
+  maturity?: string;
   newToDivision: boolean;
+  /** Commissioner re-rank (D11, D13); raw ratings never change. */
+  commishAdjustment?: number;
+  adjustmentReason?: string;
+  adjustmentBy?: string;
+  /** Players sharing a non-empty `siblingGroupId` are siblings (D9). */
+  siblingGroupId?: string;
   potentialFieldPosition: string;
   potentialDraftPick: string;
   notes: string;
   specialNeeds: string;
+  scoreSource?: string;
+}
+
+/** A player with every derived score. Computed fresh from the full pool; never stored. */
+export interface ScoredPlayer extends Player {
+  /** Weighted rating minus the new-to-division penalty; `null` when no skill is rated. */
+  rawOverall: number | null;
+  /** `rawOverall + commishAdjustment`; `null` when `rawOverall` is `null`. */
+  effectiveRating: number | null;
+  /** Min-Max in [0, 1] over the pool's unadjusted range; `null` when unrated. */
+  normalizedScore: number | null;
+  /** 0-based rank in the full pool (effective rating desc, unrated last, ties by `id`). */
+  fullPoolRank: number;
+  /** `floor(fullPoolRank / teams) + 1`. Frozen once ratings freeze at Start draft. */
+  fullPoolProjectedRound: number;
+  /** Pitching division and pitching is unrated (D18). */
+  needsPitchingEval: boolean;
 }
 
 export interface DivisionConfig {
-  id: string; // e.g., "2026_SPRING_MAJORS"
+  id: string; // e.g. "2027_SPRING_aaa"
   seasonYear: number;
   seasonType: SeasonType;
   division: DivisionId;
+  /** Defaults to the division's standard profile when absent. */
+  scoringProfile?: DivisionScoringProfile;
+  teams: Team[];
+  /** Post-draft display names, `teamId -> name` (D17). */
+  teamNames?: Record<string, string>;
   rounds: number;
   /** Stored phase in Firestore (`complete` is always derived by `deriveDraft`). */
   phase: StoredDraftPhase;
   coachesCanView: boolean;
+  /** Draft date/time, epoch ms (D20). */
+  draftAt?: number | null;
+  /** Always `draftAt - 24h` (D20). Locks coaches only. */
+  coachLockAt?: number | null;
+  /** "Lock now" pressed by a commissioner (D20). */
+  coachLockedEarly?: boolean;
+  tradesOpen?: boolean;
+  /** Seeds deterministic tie-breaks; re-rollable before Start draft (D1). */
   tieBreakSeed: string;
-  tieBreakMode: TieBreakMode;
-  teams: Team[];
   playersFrozenAt?: number | null;
+  seasonEnd?: number | null;
+  expireAt?: number | null;
 }
 
 /**
@@ -86,12 +148,15 @@ export interface PreDraftPick {
 
 /**
  * An immutable, sequentially numbered live draft pick stored at `picks/{n}`.
+ * Auto-slotted siblings are ordinary picks written in the same batch as their
+ * trigger, directly after it, with `linkedToPick` set to the trigger's `n`.
  */
 export interface LivePick {
   n: number; // 1, 2, 3...
   round: number;
   teamId: string;
   playerId: string;
+  linkedToPick?: number;
   by: string;
   at: number;
   conflictOverride?: boolean;
@@ -119,29 +184,9 @@ export interface BoardEntry {
   teamId: string;
   playerId: string;
   pickNumber?: number;
+  /** Set on auto-slotted sibling picks. */
+  linkedToPick?: number;
   conflictOverride?: boolean;
-}
-
-/**
- * Persisted resolution for a score tie in a specific round (used in `live_flip` mode
- * or when a commissioner overrides seeded order).
- */
-export interface TieBreakResolution {
-  key: string; // `${round}_${groupKey}`
-  round: number;
-  groupKey: string; // sorted tied teamIds joined by ','
-  orderedTeamIds: string[];
-  method: 'seeded' | 'coin_flip' | 'manual';
-  resolvedBy?: string;
-  resolvedAt?: number;
-}
-
-export interface PendingTie {
-  key: string; // `${round}_${groupKey}`
-  round: number;
-  groupKey: string;
-  score: number;
-  tiedTeamIds: string[];
 }
 
 export interface NextTurn {
@@ -151,33 +196,67 @@ export interface NextTurn {
   slotKey: string;
 }
 
+/** A sibling placement that will be written alongside a live pick. */
+export interface SiblingPlacement {
+  playerId: string;
+  round: number;
+  teamId: string;
+  slotKey: string;
+}
+
+export interface SiblingAutoSlotResult {
+  placements: SiblingPlacement[];
+  /** Siblings left in the pool, with why (no open future round, or more than 2). */
+  warnings: string[];
+}
+
 export interface DerivedDraftState {
   /** Derived phase (`complete` when `config.phase === 'drafting'` and `isComplete === true`). */
   phase: DraftPhase;
+  /** Every player with derived scores, in full-pool rank order. */
+  pool: ScoredPlayer[];
+  /** Unadjusted rating range used for Min-Max (`null` when nobody is rated). */
+  rawMin: number | null;
+  rawMax: number | null;
   /** Map of `${round}-${teamId}` -> BoardEntry */
   board: Record<string, BoardEntry>;
   /** Set of all drafted/assigned player IDs */
   takenPlayerIds: Set<string>;
-  /** Remaining undrafted players sorted by overall desc, with live projectedRound */
-  availablePlayers: Player[];
-  /** Current total overall score per team (all valid pre-draft + live picks on board) */
+  /** Remaining players in full-pool rank order. */
+  availablePlayers: ScoredPlayer[];
+  /** Total Min-Max per team across the board. */
   teamScores: Record<string, number>;
+  teamPlayerCounts: Record<string, number>;
+  /** `teamScores / teamPlayerCounts` (0 when the team has nobody yet). */
+  teamAvgScores: Record<string, number>;
   /** Round currently being drafted (or null if complete / no teams / no rounds) */
   currentRound: number | null;
-  /** Ordered teamIds participating in live picks for currentRound (tied groups expanded when resolved) */
+  /** Teams picking live in `currentRound`, in order. */
   currentRoundOrder: string[];
-  /** Teams still remaining to pick in currentRound (starting with nextTurn.teamId) */
+  /** Teams still to pick in `currentRound`, starting with `nextTurn.teamId`. */
   upcomingTeamIds: string[];
-  /** Next team on the clock, or null if waiting on a live tie-break or complete */
+  /** Next team on the clock, or null when complete. */
   nextTurn: NextTurn | null;
-  /** Unresolved tie requiring commissioner action in `live_flip` mode */
-  pendingTie: PendingTie | null;
-  /** True when all rounds/slots are filled or no available players remain */
+  /** True when every slot is filled or no players remain. */
   isComplete: boolean;
-  /** Most recent live pick (highest `n`), used for undo */
+  /** Most recent live pick (highest `n`). */
   lastLivePick: LivePick | null;
-  /** True if a live pick exists and can be undone */
+  /** The last trigger pick plus its linked sibling picks, deleted together on undo. */
+  undoGroup: LivePick[];
   canUndo: boolean;
-  /** Any board/pick inconsistencies detected during replay (blocks further picks until resolved/undone) */
+  /** Replay and data problems. Any entry blocks further picks until undone or fixed. */
   integrityIssues: string[];
+}
+
+export interface ValidationResult {
+  ok: boolean;
+  reason?: string;
+  /** Non-blocking notices for the commissioner. */
+  warnings: string[];
+}
+
+/** Everything a client needs to write one live pick batch. */
+export interface LivePickPlan extends ValidationResult {
+  /** The trigger pick first, then any auto-slotted siblings (`linkedToPick` set). */
+  picks: LivePick[];
 }
