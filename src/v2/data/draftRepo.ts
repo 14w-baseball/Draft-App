@@ -35,7 +35,7 @@ import {
   RoundSuggestion,
   validateStartDraft,
 } from '../core';
-import type { CommandResult, DraftCommands, PlayerPatch, TeamsInput } from '../state/contracts';
+import type { CommandResult, DraftCommands, PlayerPatch, TeamsInput } from '../core';
 import {
   clean,
   computeExpireAt,
@@ -56,6 +56,8 @@ export interface Actor {
   isCommissioner: boolean;
   isCoach: boolean;
 }
+
+export const isEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
 export const canManage = (a: Actor) => a.isSuperAdmin || a.isCommissioner;
 
@@ -338,6 +340,8 @@ export function createDraftCommands(
           coaches: t.coaches.map((c) => ({ firstName: c.firstName.trim(), lastName: c.lastName.trim(), email: c.email.trim().toLowerCase() })),
         }));
         const emails = teams.flatMap((t) => t.coaches.map((c) => c.email));
+        const badEmail = emails.find((e) => !isEmail(e));
+        if (badEmail !== undefined) return fail(badEmail ? `"${badEmail}" is not a valid coach email.` : 'Every coach needs an email address.');
         if (new Set(emails).size !== emails.length) return fail('A coach is listed on more than one team.');
         if (d.preDraft.some((p) => !ids.has(p.teamId) || p.round > input.rounds)) {
           return fail('Remove pre-draft picks on deleted teams or rounds first.');
@@ -473,6 +477,7 @@ export function createDraftCommands(
         if (!Number.isInteger(suggestedRound) || suggestedRound < 1 || suggestedRound > d.config.rounds) {
           return fail('That round is not on the board.');
         }
+        if ((note?.trim().length ?? 0) > 500) return fail('Keep the note to 500 characters or fewer.');
         const r = doc(collection(db, `${base}/roundSuggestions`));
         await setDoc(
           r,
@@ -502,7 +507,8 @@ export function createDraftCommands(
     resolveRoundSuggestion: (id, status) =>
       beforeDraft(async (d) => {
         if (!d.suggestions.some((x) => x.id === id)) return fail('Suggestion not found.');
-        await updateDoc(ref(`roundSuggestions/${id}`), { status, expireAt: computeExpireAt(d.config, now()) });
+        // Rules allow only `status` to change here; the doc keeps the expireAt it was created with.
+        await updateDoc(ref(`roundSuggestions/${id}`), { status });
         return ok();
       }),
   };

@@ -29,13 +29,12 @@ import {
   seasonId as makeSeasonId,
   seasonLabel,
 } from '../core';
-import type { CommandResult, LeagueCommands, SeasonSummary } from '../state/contracts';
-import { clean, computeExpireAt, divisionFromDoc, divisionToDoc, memberFromDoc, playerFromDoc, suggestionFromDoc } from './convert';
-import { friendlyError } from './draftRepo';
+import type { CommandResult, LeagueCommands, SeasonSummary } from '../core';
+import { clean, computeExpireAt, defaultSeasonEnd, divisionFromDoc, divisionToDoc, memberFromDoc, playerFromDoc, suggestionFromDoc } from './convert';
+import { friendlyError, isEmail } from './draftRepo';
 
 const ok: CommandResult = { ok: true, warnings: [] };
 const fail = (reason: string): CommandResult => ({ ok: false, reason, warnings: [] });
-const isEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
 export interface LeagueDivisionData {
   config: DivisionConfig;
@@ -190,6 +189,7 @@ export function createLeagueCommands(
           phase: 'setup',
           coachesCanView: false,
           tradesOpen: false,
+          seasonEnd: defaultSeasonEnd(season.year, season.type),
           tieBreakSeed: Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''),
         };
         await setDoc(doc(db, `divisions/${id}`), divisionToDoc(config, now()));

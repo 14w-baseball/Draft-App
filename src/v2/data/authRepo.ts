@@ -22,7 +22,7 @@ import {
   seasonLabel,
   teamDisplayName,
 } from '../core';
-import type { CommandResult, RoleChoice, SeasonSummary, SignedInUser } from '../state/contracts';
+import type { CommandResult, RoleChoice, SeasonSummary, SignedInUser } from '../core';
 import { divisionFromDoc } from './convert';
 import { friendlyError } from './draftRepo';
 

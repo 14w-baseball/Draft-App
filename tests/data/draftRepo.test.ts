@@ -1,5 +1,5 @@
 import { RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, Firestore, getDoc, setDoc, writeBatch } from 'firebase/firestore';
+import { doc, Firestore, getDoc, setDoc, Timestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DivisionConfig } from '../../src/v2/core';
 import { loadRoleChoices, stampSignedIn } from '../../src/v2/data/authRepo';
@@ -216,6 +216,11 @@ describe('board set up through the data layer', () => {
     expect(data.members.find((m) => m.email === MOCK_COMMISSIONER)?.roles).toEqual(['commissioner']);
     expect(data.members.find((m) => m.email === 'new.coach@example.com')).toMatchObject({ roles: ['coach'], teamId: 'team-1' });
     expect(data.members.some((m) => m.email === 'coach1b@example.com')).toBe(false); // removed coach-only member
+
+    const blank = teams.map((t) => (t.id === 'team-2' ? { ...t, coaches: [{ firstName: 'No', lastName: 'Email', email: '' }] } : t));
+    expect(await s.cmd.saveTeams({ teams: blank, rounds: 17 })).toMatchObject({ ok: false, reason: 'Every coach needs an email address.' });
+    const typo = teams.map((t) => (t.id === 'team-2' ? { ...t, coaches: [{ firstName: 'Bad', lastName: 'Email', email: 'bad@' }] } : t));
+    expect(await s.cmd.saveTeams({ teams: typo, rounds: 17 })).toMatchObject({ ok: false, reason: '"bad@" is not a valid coach email.' });
   });
 
   it('imports a full division of players in one call, and records adjustments', async () => {
@@ -240,6 +245,24 @@ describe('board set up through the data layer', () => {
     const mine = (await coach.refresh()).suggestions.find((x) => x.playerId === 'p-040')!;
     expect(mine).toMatchObject({ coachEmail: MOCK_COACH, status: 'open', note: 'quick' });
     expect((await coach.cmd.deleteRoundSuggestion(mine.id)).ok).toBe(true);
+    expect(await coach.cmd.submitRoundSuggestion('p-040', 2, 'x'.repeat(501))).toMatchObject({
+      ok: false,
+      reason: 'Keep the note to 500 characters or fewer.',
+    });
+  });
+
+  it('commissioners resolve suggestions without touching the stored expireAt', async () => {
+    await seed('review');
+    // A stored expireAt that differs from what computeExpireAt would give today.
+    const stored = Timestamp.fromMillis(NOW + 900 * DAY);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore() as unknown as Firestore, `divisions/${MOCK_AAA_ID}/roundSuggestions/s-1`), { expireAt: stored });
+    });
+    const s = await screen(COMMISH);
+    expect((await s.cmd.resolveRoundSuggestion('s-1', 'resolved')).ok).toBe(true);
+    const after = await getDoc(doc(s.db, `divisions/${MOCK_AAA_ID}/roundSuggestions/s-1`));
+    expect(after.data()).toMatchObject({ status: 'resolved' });
+    expect((after.data()?.expireAt as Timestamp).toMillis()).toBe(stored.toMillis());
   });
 });
 
@@ -268,6 +291,8 @@ describe('sign-in roles and League HQ', () => {
     await expect.poll(() => (latest as LeagueSnapshot | null)?.divisions.aaa?.players.length).toBe(68);
     const cmd = createLeagueCommands(db, MOCK_SUPER_ADMIN, () => latest);
     expect((await cmd.createDivision('majors')).ok).toBe(true);
+    const majors = await getDoc(doc(db, 'divisions/2027_SPRING_majors'));
+    expect((majors.data()?.seasonEnd as Timestamp).toMillis()).toBe(Date.UTC(2027, 6, 31, 23, 59, 59));
     expect((await cmd.addCommissioner('2027_SPRING_majors', 'Maj Commish', 'Maj@Example.com')).ok).toBe(true);
     await expect.poll(() => (latest as LeagueSnapshot | null)?.divisions.majors?.members.map((m) => m.roles)).toEqual([['commissioner']]);
     expect((await cmd.createSeason(2027, 'FALL')).ok).toBe(true);
