@@ -2,12 +2,14 @@
 #   branch claude/*  -> `agent:claude`, reviewer Antigravity (sets `agy:approved`)
 #   any other branch -> `agent:agy`,    reviewer Claude (automatic; sets `claude:approved`)
 # Adds the agent label (unless one is already set) plus `needs:m`, so the
-# maintainer sees every PR until it is reviewed and merged.
+# maintainer sees every PR until it is reviewed and merged. On every new push to a
+# Claude-coded PR it also clears `agy:approved`, so approval always matches the
+# latest commit.
 name: PR owner label
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, synchronize]
 
 jobs:
   label:
@@ -17,6 +19,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Add agent + maintainer labels
+        if: github.event.action != 'synchronize'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -32,3 +35,16 @@ jobs:
             esac
           fi
           gh api -X POST "repos/$REPO/issues/$PR/labels" "${labels[@]}" --jq '[.[].name] | join(", ")'
+
+      # A new commit invalidates Antigravity's earlier approval of a Claude-coded PR
+      # (mirror of claude-review.yml clearing claude:approved on agy-coded PRs).
+      - name: Clear stale agy:approved
+        if: >-
+          github.event.action == 'synchronize' &&
+          (startsWith(github.event.pull_request.head.ref, 'claude/') ||
+           contains(github.event.pull_request.labels.*.name, 'agent:claude'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/$REPO/issues/$PR/labels/agy:approved" >/dev/null 2>&1 || true
