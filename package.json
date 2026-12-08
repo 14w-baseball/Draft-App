@@ -10,7 +10,9 @@
     "lint": "tsc --noEmit",
     "lint:v2": "tsc -p tsconfig.v2.json --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-draft-app \"vitest run --config vitest.rules.config.ts\"",
+    "check:layers": "node scripts/check-layers.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.50.1",
@@ -28,6 +30,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@testing-library/react": "^16.3.3",
     "@types/express": "^5.0.6",
     "@types/node": "^22.14.0",
@@ -35,6 +38,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
+    "firebase-tools": "^15.38.1",
     "jsdom": "^31.0.1",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.22.0",

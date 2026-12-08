@@ -28,5 +28,17 @@ jobs:
       - name: Type-check v2 core
         run: npm run lint:v2
 
+      - name: Check layers (no Firebase outside src/v2/data)
+        run: npm run check:layers
+
       - name: Build production bundle
         run: npm run build
+
+      - name: Setup Java (Firestore emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Firestore rules tests (emulator)
+        run: npm run test:rules
