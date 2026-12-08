@@ -1,31 +1,281 @@
 import { parseDays } from './days';
-import { DayOfWeek, Player } from './types';
+import {
+  DayOfWeek,
+  DivisionId,
+  DivisionScoringProfile,
+  Player,
+  Rating,
+  ScoredPlayer,
+} from './types';
+
+/** Standard weights per division (D3). */
+export const SCORING_PROFILES: Readonly<Record<DivisionId, DivisionScoringProfile>> = {
+  aa: {
+    weights: { hitting: 0.4, fielding: 0.3, throwing: 0.2, baserunning: 0.1, pitching: 0 },
+    hasPitching: false,
+    hasCatching: false,
+    newToDivisionPenalty: 1,
+  },
+  aaa: {
+    weights: { hitting: 0.3, fielding: 0.2, throwing: 0.1, baserunning: 0.1, pitching: 0.3 },
+    hasPitching: true,
+    hasCatching: true,
+    newToDivisionPenalty: 1,
+  },
+  majors: {
+    weights: { hitting: 0.3, fielding: 0.2, throwing: 0.1, baserunning: 0.1, pitching: 0.3 },
+    hasPitching: true,
+    hasCatching: true,
+    newToDivisionPenalty: 1,
+  },
+  pony: {
+    weights: { hitting: 0.3, fielding: 0.2, throwing: 0.1, baserunning: 0.1, pitching: 0.3 },
+    hasPitching: true,
+    hasCatching: true,
+    newToDivisionPenalty: 1,
+  },
+};
+
+/** Ratings and adjustments are kept to 4 decimals so float drift never changes a rank. */
+export function round4(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** A usable 1–5 rating, or `null` (missing, blank, zero or not a number). */
+export function asRating(value: unknown): Rating {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** Average of the rated values, or `null` when none is rated. */
+function averageRated(...values: Rating[]): number | null {
+  const rated = values.map(asRating).filter((v): v is number => v !== null);
+  if (rated.length === 0) return null;
+  return rated.reduce((sum, v) => sum + v, 0) / rated.length;
+}
+
+export type PitchingKind = 'cannot' | 'rated' | 'unknown';
+
+/**
+ * Classifies the pitcher status (D18).
+ * - "Cannot Pitch" / "No" → `cannot` (pitching counts as 1, whatever numbers are there).
+ * - "Pitched" / "Can Pitch, But Did Not Pitch" / "Yes" → `rated`.
+ * - Anything else (blank) → `unknown`; numbers are used if present.
+ */
+export function classifyPitcherStatus(status: string | null | undefined): PitchingKind {
+  const s = (status ?? '').trim().toLowerCase();
+  if (!s) return 'unknown';
+  if (s.includes('cannot') || s.includes("can't") || s === 'no' || s === 'n') return 'cannot';
+  if (s.includes('pitch') || s === 'yes' || s === 'y') return 'rated';
+  return 'unknown';
+}
+
+/** Pitching average for scoring, or `null` when it still needs an evaluation. */
+export function pitchingAverage(player: Pick<Player, 'pitcherStatus' | 'speedP' | 'strikesP'>): number | null {
+  if (classifyPitcherStatus(player.pitcherStatus) === 'cannot') return 1;
+  return averageRated(player.speedP, player.strikesP);
+}
+
+export interface PlayerScore {
+  rawOverall: number | null;
+  needsPitchingEval: boolean;
+}
+
+/**
+ * Weighted rating for one player under a division profile.
+ *
+ * Unrated skills are left out and the remaining weights are scaled up to 100%, so an
+ * unrated pitching score never becomes 1 and never produces `NaN` (D18). A player with
+ * no rated skill at all gets `rawOverall: null`. The new-to-division penalty applies
+ * only to a rated player.
+ */
+export function scorePlayer(player: Player, profile: DivisionScoringProfile): PlayerScore {
+  const parts: Array<[weight: number, value: number | null]> = [
+    [profile.weights.hitting, averageRated(player.powerH, player.contactH)],
+    [profile.weights.fielding, averageRated(player.infieldF, player.outfieldF)],
+    [profile.weights.throwing, averageRated(player.accuracyT, player.powerT)],
+    [profile.weights.baserunning, averageRated(player.speedB, player.aggrB)],
+  ];
+
+  let needsPitchingEval = false;
+  if (profile.hasPitching && profile.weights.pitching > 0) {
+    const pitching = pitchingAverage(player);
+    needsPitchingEval = pitching === null;
+    parts.push([profile.weights.pitching, pitching]);
+  }
+
+  let weighted = 0;
+  let weightUsed = 0;
+  for (const [weight, value] of parts) {
+    if (weight > 0 && value !== null) {
+      weighted += weight * value;
+      weightUsed += weight;
+    }
+  }
+
+  if (weightUsed === 0) {
+    return { rawOverall: null, needsPitchingEval };
+  }
+
+  let rawOverall = weighted / weightUsed;
+  if (player.newToDivision) rawOverall -= profile.newToDivisionPenalty;
+  return { rawOverall: round4(rawOverall), needsPitchingEval };
+}
+
+/** Sorts by effective rating desc, unrated last, ties broken by immutable `id`. */
+function compareByEffective(
+  a: { id: string; effectiveRating: number | null },
+  b: { id: string; effectiveRating: number | null },
+): number {
+  if (a.effectiveRating === null && b.effectiveRating !== null) return 1;
+  if (b.effectiveRating === null && a.effectiveRating !== null) return -1;
+  if (a.effectiveRating !== null && b.effectiveRating !== null && a.effectiveRating !== b.effectiveRating) {
+    return b.effectiveRating - a.effectiveRating;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+export interface ScoredPool {
+  /** Every player, in full-pool rank order. */
+  players: ScoredPlayer[];
+  rawMin: number | null;
+  rawMax: number | null;
+}
+
+/**
+ * Scores the whole division pool (D11, D13):
+ * - `effectiveRating = rawOverall + commishAdjustment`.
+ * - Min-Max uses the pool's **unadjusted** range, so moving one player never changes
+ *   anyone else's Min-Max: `clamp((effective - rawMin) / (rawMax - rawMin || 1), 0, 1)`.
+ * - Unrated players have `normalizedScore: null`, are left out of the range, and rank last.
+ * - `fullPoolProjectedRound = floor(rank / teamCount) + 1`.
+ */
+export function scorePool(
+  players: readonly Player[],
+  profile: DivisionScoringProfile,
+  teamCount: number,
+): ScoredPool {
+  const divisor = Math.max(1, Math.floor(teamCount));
+
+  const scored = players.map((player) => {
+    const { rawOverall, needsPitchingEval } = scorePlayer(player, profile);
+    const adjustment = typeof player.commishAdjustment === 'number' && Number.isFinite(player.commishAdjustment)
+      ? player.commishAdjustment
+      : 0;
+    const effectiveRating = rawOverall === null ? null : round4(rawOverall + adjustment);
+    return { ...player, rawOverall, effectiveRating, needsPitchingEval };
+  });
+
+  const rated = scored.map((p) => p.rawOverall).filter((v): v is number => v !== null);
+  const rawMin = rated.length > 0 ? Math.min(...rated) : null;
+  const rawMax = rated.length > 0 ? Math.max(...rated) : null;
+  const range = rawMin !== null && rawMax !== null ? rawMax - rawMin || 1 : 1;
+
+  const ranked = [...scored].sort(compareByEffective);
+
+  return {
+    rawMin,
+    rawMax,
+    players: ranked.map((p, rank) => ({
+      ...p,
+      normalizedScore:
+        p.effectiveRating === null || rawMin === null
+          ? null
+          : round4(clamp01((p.effectiveRating - rawMin) / range)),
+      fullPoolRank: rank,
+      fullPoolProjectedRound: Math.floor(rank / divisor) + 1,
+    })),
+  };
+}
+
+/** Gap used above the top player or below the last rated player when dragging past the end. */
+export const RERANK_EDGE_STEP = 0.1;
+
+/**
+ * Drag-to-rerank (D13): the adjustment that puts a player's effective rating halfway
+ * between the neighbours they were dropped between. Pass `null` for a missing
+ * neighbour (dropped at the very top or bottom). Raw ratings never change.
+ */
+export function computeAdjustmentBetweenNeighbors(
+  prevEffective: number | null,
+  nextEffective: number | null,
+  rawOverall: number,
+): number {
+  let target: number;
+  if (prevEffective !== null && nextEffective !== null) {
+    target = (prevEffective + nextEffective) / 2;
+  } else if (prevEffective !== null) {
+    target = prevEffective - RERANK_EDGE_STEP;
+  } else if (nextEffective !== null) {
+    target = nextEffective + RERANK_EDGE_STEP;
+  } else {
+    return 0;
+  }
+  return round4(target - rawOverall);
+}
+
+/**
+ * "Move to Round X" (D13): the adjustment that lands a player in `targetRound` with the
+ * smallest move. Moving up lands at the bottom of the round; moving down lands at the top.
+ * Returns `null` for an unrated or unknown player, or a round outside the pool.
+ */
+export function computeAdjustmentForTargetRound(
+  pool: readonly ScoredPlayer[],
+  playerId: string,
+  targetRound: number,
+  teamCount: number,
+): number | null {
+  const divisor = Math.max(1, Math.floor(teamCount));
+  const player = pool.find((p) => p.id === playerId);
+  if (!player || player.rawOverall === null || player.effectiveRating === null) return null;
+  if (!Number.isInteger(targetRound) || targetRound < 1) return null;
+
+  const others = pool.filter((p) => p.id !== playerId && p.effectiveRating !== null);
+  const currentRound = player.fullPoolProjectedRound;
+  if (targetRound === currentRound) return player.commishAdjustment ?? 0;
+
+  const movingUp = targetRound < currentRound;
+  const index = movingUp ? targetRound * divisor - 1 : (targetRound - 1) * divisor;
+  if (index > others.length) return null;
+
+  const prev = index > 0 ? others[index - 1].effectiveRating : null;
+  const next = index < others.length ? others[index].effectiveRating : null;
+  return computeAdjustmentBetweenNeighbors(prev, next, player.rawOverall);
+}
+
+// ---------------------------------------------------------------------------
+// Import helper: raw sheet rows -> stored Player docs with stable UUIDs.
+// ---------------------------------------------------------------------------
 
 export interface RawPlayerInput {
   id?: string;
   name: string;
   availabilityRaw?: string;
   unavailableDays?: DayOfWeek[];
-  powerH: number;
-  contactH: number;
-  infieldF: number;
-  outfieldF: number;
-  accuracyT: number;
-  powerT: number;
-  speedB: number;
-  aggrB: number;
+  powerH?: Rating;
+  contactH?: Rating;
+  infieldF?: Rating;
+  outfieldF?: Rating;
+  accuracyT?: Rating;
+  powerT?: Rating;
+  speedB?: Rating;
+  aggrB?: Rating;
   pitcherStatus?: string;
-  speedP: number;
-  strikesP: number;
+  speedP?: Rating;
+  strikesP?: Rating;
   isCatcher?: boolean | string;
   awareness?: string;
   maturity?: string;
   newToDivision?: boolean | string;
+  siblingGroupId?: string;
   potentialFieldPosition?: string;
   potentialDraftPick?: string;
   notes?: string;
   specialNeeds?: string;
-  providedScore?: number;
+  scoreSource?: string;
 }
 
 function isTruthyFlag(val: boolean | string | undefined, extraKeyword?: string): boolean {
@@ -37,48 +287,8 @@ function isTruthyFlag(val: boolean | string | undefined, extraKeyword?: string):
   return false;
 }
 
-/**
- * Computes a player's overall score using the 14th Ward league weighting:
- * - Uses `providedScore` if > 0; otherwise 30% hitting, 20% fielding, 10% throwing,
- *   10% baserunning, 30% pitching (non-pitchers default to 1 for speed/strikes).
- * - Subtracts 1.0 if the player is new to the division.
- */
-export function calculateOverall(player: RawPlayerInput): number {
-  let score = 0;
-
-  if (player.providedScore !== undefined && player.providedScore > 0) {
-    score = player.providedScore;
-  } else {
-    const hAvg = (player.powerH + player.contactH) / 2;
-    const fAvg = (player.infieldF + player.outfieldF) / 2;
-    const tAvg = (player.accuracyT + player.powerT) / 2;
-    const bAvg = (player.speedB + player.aggrB) / 2;
-
-    const pitcherStatus = (player.pitcherStatus ?? '').toLowerCase();
-    const isPitcher =
-      pitcherStatus.includes('pitch') ||
-      pitcherStatus.includes('yes') ||
-      player.speedP > 0 ||
-      player.strikesP > 0;
-
-    const speedP = isPitcher && player.speedP > 0 ? player.speedP : 1;
-    const strikesP = isPitcher && player.strikesP > 0 ? player.strikesP : 1;
-    const pAvg = (speedP + strikesP) / 2;
-
-    score = hAvg * 0.3 + fAvg * 0.2 + tAvg * 0.1 + bAvg * 0.1 + pAvg * 0.3;
-  }
-
-  if (isTruthyFlag(player.newToDivision, 'new to')) {
-    score -= 1;
-  }
-
-  return Math.round(score * 100) / 100;
-}
-
 export interface ProcessPlayersOptions {
-  /** Number of teams in the division (divisor for projectedRound). */
-  teamCount: number;
-  /** Optional existing players to preserve stable UUIDs across re-imports by normalized name. */
+  /** Existing players, to keep UUIDs stable across re-imports (matched by normalized name). */
   existingPlayers?: readonly Pick<Player, 'id' | 'name'>[];
   /** Injectable ID generator for deterministic tests (defaults to crypto.randomUUID). */
   generateId?: () => string;
@@ -93,94 +303,62 @@ function defaultGenerateId(): string {
 }
 
 /**
- * Normalizes raw player inputs into draft-ready Player records with stable UUIDs,
- * calculated overall/normalized scores, parsed unavailable day enums, and projected rounds
- * computed using `teamCount` (never `rounds`).
+ * Normalizes raw rows into stored `Player` docs: stable UUIDs, parsed day enums, and
+ * ratings kept as `null` when blank (never defaulted to 1). Scores are not stored;
+ * `scorePool` derives them.
  */
 export function processPlayers(
   rawPlayers: readonly RawPlayerInput[],
-  options: ProcessPlayersOptions,
+  options: ProcessPlayersOptions = {},
 ): Player[] {
-  if (rawPlayers.length === 0) return [];
-
   const generateId = options.generateId ?? defaultGenerateId;
-  const divisor = Math.max(1, Math.floor(options.teamCount));
 
-  // Build lookup of existing player IDs by normalized name (only if unambiguous)
+  // Existing IDs by normalized name (ambiguous names are never auto-matched)
   const existingByName = new Map<string, string | null>();
   for (const existing of options.existingPlayers ?? []) {
     const key = normalizeNameKey(existing.name);
-    if (existingByName.has(key)) {
-      // Duplicate names in existing list -> do not auto-match ambiguously
-      existingByName.set(key, null);
-    } else {
-      existingByName.set(key, existing.id);
-    }
+    existingByName.set(key, existingByName.has(key) ? null : existing.id);
   }
 
   const usedIds = new Set<string>();
 
-  const withOverall = rawPlayers.map((raw) => {
+  return rawPlayers.map((raw) => {
     const name = raw.name.trim() || 'Unnamed Player';
-    const nameKey = normalizeNameKey(name);
-    const matchedId = existingByName.get(nameKey);
+    const matchedId = existingByName.get(normalizeNameKey(name));
 
     let id = raw.id ?? (matchedId && !usedIds.has(matchedId) ? matchedId : generateId());
-    while (usedIds.has(id)) {
-      id = generateId();
-    }
+    while (usedIds.has(id)) id = generateId();
     usedIds.add(id);
 
     const availabilityRaw = raw.availabilityRaw?.trim() || 'None';
-    const unavailableDays = raw.unavailableDays ?? parseDays(availabilityRaw);
 
-    return {
+    const player: Player = {
       id,
       name,
-      unavailableDays,
+      unavailableDays: raw.unavailableDays ?? parseDays(availabilityRaw),
       availabilityRaw,
-      powerH: raw.powerH,
-      contactH: raw.contactH,
-      infieldF: raw.infieldF,
-      outfieldF: raw.outfieldF,
-      accuracyT: raw.accuracyT,
-      powerT: raw.powerT,
-      speedB: raw.speedB,
-      aggrB: raw.aggrB,
-      pitcherStatus: raw.pitcherStatus?.trim() || 'No',
-      speedP: raw.speedP,
-      strikesP: raw.strikesP,
+      powerH: asRating(raw.powerH),
+      contactH: asRating(raw.contactH),
+      infieldF: asRating(raw.infieldF),
+      outfieldF: asRating(raw.outfieldF),
+      accuracyT: asRating(raw.accuracyT),
+      powerT: asRating(raw.powerT),
+      speedB: asRating(raw.speedB),
+      aggrB: asRating(raw.aggrB),
+      pitcherStatus: raw.pitcherStatus?.trim() ?? '',
+      speedP: asRating(raw.speedP),
+      strikesP: asRating(raw.strikesP),
       isCatcher: isTruthyFlag(raw.isCatcher, 'catch'),
-      awareness: raw.awareness?.trim() || 'Low',
-      maturity: raw.maturity?.trim() || 'Low',
-      overall: calculateOverall(raw),
-      normalizedScore: 0,
-      projectedRound: 1,
       newToDivision: isTruthyFlag(raw.newToDivision, 'new to'),
       potentialFieldPosition: raw.potentialFieldPosition?.trim() || '',
       potentialDraftPick: raw.potentialDraftPick?.trim() || '',
       notes: raw.notes?.trim() || '',
       specialNeeds: raw.specialNeeds?.trim() || '',
-    } satisfies Player;
+    };
+    if (raw.awareness?.trim()) player.awareness = raw.awareness.trim();
+    if (raw.maturity?.trim()) player.maturity = raw.maturity.trim();
+    if (raw.siblingGroupId?.trim()) player.siblingGroupId = raw.siblingGroupId.trim();
+    if (raw.scoreSource?.trim()) player.scoreSource = raw.scoreSource.trim();
+    return player;
   });
-
-  const scores = withOverall.map((p) => p.overall);
-  const max = Math.max(...scores);
-  const min = Math.min(...scores);
-  const range = max - min || 1;
-
-  const sorted = withOverall
-    .map((p) => ({
-      ...p,
-      normalizedScore: Math.round(((p.overall - min) / range) * 10000) / 10000,
-    }))
-    .sort((a, b) => {
-      if (b.overall !== a.overall) return b.overall - a.overall;
-      return a.name.localeCompare(b.name);
-    });
-
-  return sorted.map((p, idx) => ({
-    ...p,
-    projectedRound: Math.floor(idx / divisor) + 1,
-  }));
 }

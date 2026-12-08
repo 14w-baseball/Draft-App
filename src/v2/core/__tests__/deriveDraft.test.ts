@@ -1,709 +1,531 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COACH_LOCK_LEAD_MS,
+  coachesCanSuggest,
+  computeCoachLockAt,
   deriveDraft,
   makeSlotKey,
-  makeTieBreakKey,
+  planLivePick,
   seededTieOrder,
+  teamDisplayName,
   validateLivePick,
   validateStartDraft,
 } from '../deriveDraft';
-import {
-  DivisionConfig,
-  LivePick,
-  Player,
-  PreDraftPick,
-  Team,
-  TieBreakResolution,
-} from '../types';
+import { DivisionConfig, LivePick, Player, PreDraftPick, Rating, Team } from '../types';
 
-function makeTeam(id: string, name = `Team ${id}`): Team {
+function makeTeam(id: string, slotIndex: number): Team {
   return {
     id,
-    name,
-    coaches: `Coach ${id}`,
-    practiceDays: ['TUE'],
-    coachEmails: [`coach-${id}@example.com`],
+    slotIndex,
+    practiceDay: 'TUE',
+    coaches: [{ firstName: 'Coach', lastName: id.toUpperCase(), email: `coach-${id}@example.com` }],
   };
 }
 
-function makePlayer(id: string, overall: number, name = `Player ${id}`): Player {
+/** Every skill rated `r`, so rawOverall === r. */
+function makePlayer(id: string, r: Rating, overrides: Partial<Player> = {}): Player {
   return {
     id,
-    name,
+    name: `Player ${id}`,
     unavailableDays: [],
     availabilityRaw: 'None',
-    powerH: overall,
-    contactH: overall,
-    infieldF: overall,
-    outfieldF: overall,
-    accuracyT: overall,
-    powerT: overall,
-    speedB: overall,
-    aggrB: overall,
-    pitcherStatus: 'No',
-    speedP: 0,
-    strikesP: 0,
+    powerH: r, contactH: r, infieldF: r, outfieldF: r, accuracyT: r, powerT: r, speedB: r, aggrB: r,
+    pitcherStatus: 'Pitched',
+    speedP: r,
+    strikesP: r,
     isCatcher: false,
-    awareness: 'Med',
-    maturity: 'Med',
-    overall,
-    normalizedScore: overall / 5,
-    projectedRound: 1,
     newToDivision: false,
     potentialFieldPosition: '',
     potentialDraftPick: '',
     notes: '',
     specialNeeds: '',
+    ...overrides,
   };
 }
 
 function makeConfig(overrides: Partial<DivisionConfig> = {}): DivisionConfig {
   return {
-    id: '2026_SPRING_MAJORS',
-    seasonYear: 2026,
+    id: '2027_SPRING_aaa',
+    seasonYear: 2027,
     seasonType: 'SPRING',
-    division: 'majors',
+    division: 'aaa',
     rounds: 3,
     phase: 'drafting',
     coachesCanView: true,
-    tieBreakSeed: '2026_SPRING_MAJORS',
-    tieBreakMode: 'seeded',
-    teams: [makeTeam('t1'), makeTeam('t2'), makeTeam('t3')],
+    tieBreakSeed: 'seed-2027',
+    teams: [makeTeam('t1', 1), makeTeam('t2', 2), makeTeam('t3', 3)],
     ...overrides,
   };
 }
 
-describe('deriveDraft', () => {
-  it('orders each round by lowest cumulative team score first', () => {
-    const config = makeConfig({ rounds: 2 });
-    const players = [
-      makePlayer('p1', 5.0),
-      makePlayer('p2', 4.0),
-      makePlayer('p3', 3.0),
-      makePlayer('p4', 2.5),
-      makePlayer('p5', 2.0),
-      makePlayer('p6', 1.5),
-    ];
+function pre(round: number, teamId: string, playerId: string): PreDraftPick {
+  return { slotKey: makeSlotKey(round, teamId), round, teamId, playerId, by: 'commish', at: 1 };
+}
 
-    // Pre-draft gives t3=5.0, t1=3.0 (in round 2), t2=0 -> Round 1 order: t2 (0), t1 (3), t3 (5)
-    const preDraft: PreDraftPick[] = [
-      { slotKey: makeSlotKey(2, 't1'), round: 2, teamId: 't1', playerId: 'p3', by: 'admin', at: 1 },
-      { slotKey: makeSlotKey(2, 't3'), round: 2, teamId: 't3', playerId: 'p1', by: 'admin', at: 2 },
-    ];
+function live(n: number, round: number, teamId: string, playerId: string, extra: Partial<LivePick> = {}): LivePick {
+  return { n, round, teamId, playerId, by: 'commish', at: n, ...extra };
+}
 
-    const s0 = deriveDraft(config, players, preDraft, []);
+/** Plans and "writes" one pick (with any siblings) the way the data layer will. */
+function draft(
+  config: DivisionConfig,
+  players: Player[],
+  preDraft: PreDraftPick[],
+  picks: LivePick[],
+  playerId: string,
+): LivePick[] {
+  const plan = planLivePick(config, deriveDraft(config, players, preDraft, picks), playerId, { by: 'commish', at: 1 });
+  expect(plan.ok, plan.reason).toBe(true);
+  return [...picks, ...plan.picks];
+}
+
+/** Ratings 5.0, 4.5 … 1.0 → Min-Max 1, .875, .75, .625, .5, .375, .25, .125, 0. */
+const NINE = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9'].map((id, i) => makePlayer(id, 5 - i * 0.5));
+
+describe('deriveDraft: fair Min-Max order (D2)', () => {
+  it('orders R1 by pre-draft Min-Max sums and R2+ by rounds 1…r-1 only', () => {
+    const config = makeConfig();
+    const preDraft = [pre(3, 't3', 'p1'), pre(2, 't2', 'p8')]; // t3: 1.0, t2: .125
+
+    const s0 = deriveDraft(config, NINE, preDraft, []);
     expect(s0.integrityIssues).toEqual([]);
-    expect(s0.currentRound).toBe(1);
-    expect(s0.currentRoundOrder).toEqual(['t2', 't1', 't3']);
-    expect(s0.nextTurn).toEqual({
-      nextPickNumber: 1,
-      round: 1,
-      teamId: 't2',
-      slotKey: '1-t2',
-    });
+    expect(s0.currentRoundOrder).toEqual(['t1', 't2', 't3']);
+    expect(s0.nextTurn).toEqual({ nextPickNumber: 1, round: 1, teamId: 't1', slotKey: '1-t1' });
 
-    // After Round 1 picks: t2 picks p2 (4.0), t1 picks p4 (2.5), t3 picks p5 (2.0)
-    // Entering Round 2: only t2 needs a live pick (t1 & t3 already have pre-draft picks in R2)
-    const livePicks: LivePick[] = [
-      { n: 1, round: 1, teamId: 't2', playerId: 'p2', by: 'admin', at: 10 },
-      { n: 2, round: 1, teamId: 't1', playerId: 'p4', by: 'admin', at: 20 },
-      { n: 3, round: 1, teamId: 't3', playerId: 'p5', by: 'admin', at: 30 },
-    ];
-
-    const s1 = deriveDraft(config, players, preDraft, livePicks);
+    const picks = [live(1, 1, 't1', 'p2'), live(2, 1, 't2', 'p3'), live(3, 1, 't3', 'p9')];
+    const s1 = deriveDraft(config, NINE, preDraft, picks);
     expect(s1.integrityIssues).toEqual([]);
+    // t2 sits out R2 (pre-draft). Round-1 sums only: t3 = 0 (p9) < t1 = .875 (p2).
+    // Counting t3's R3 pre-draft (1.0) would wrongly put t1 first.
     expect(s1.currentRound).toBe(2);
-    expect(s1.currentRoundOrder).toEqual(['t2']);
-    expect(s1.nextTurn).toEqual({
-      nextPickNumber: 4,
-      round: 2,
-      teamId: 't2',
-      slotKey: '2-t2',
-    });
-    expect(s1.teamScores).toEqual({ t1: 5.5, t2: 4, t3: 7 });
+    expect(s1.currentRoundOrder).toEqual(['t3', 't1']);
+    expect(s1.teamScores).toEqual({ t1: 0.875, t2: 0.875, t3: 1 });
+    expect(s1.teamPlayerCounts).toEqual({ t1: 1, t2: 2, t3: 2 });
+    expect(s1.teamAvgScores).toEqual({ t1: 0.875, t2: 0.4375, t3: 0.5 });
   });
 
-  it('never skips a tied team in seeded mode (2-way and 3-way ties)', () => {
-    const config = makeConfig({ rounds: 2, tieBreakMode: 'seeded' });
+  it('never skips a tied team: ties expand in seeded order', () => {
+    const config = makeConfig();
+    const s = deriveDraft(config, NINE, [], []);
+    expect(s.currentRoundOrder).toEqual(seededTieOrder(['t1', 't2', 't3'], 'seed-2027', 1));
+    expect(new Set(s.currentRoundOrder).size).toBe(3);
+    // a different seed gives a reproducible, possibly different order
+    expect(deriveDraft({ ...config, tieBreakSeed: 'x' }, NINE, [], []).currentRoundOrder).toEqual(
+      seededTieOrder(['t1', 't2', 't3'], 'x', 1),
+    );
+  });
+
+  it('compares sums in basis points so float drift never breaks a tie', () => {
+    // Min-Max .1, .2, .3 with range 1..5: ratings 1.4, 1.8, 2.2
     const players = [
-      makePlayer('p1', 5),
-      makePlayer('p2', 4),
-      makePlayer('p3', 3),
-      makePlayer('p4', 2),
-      makePlayer('p5', 2),
-      makePlayer('p6', 2),
+      makePlayer('max', 5), makePlayer('min', 1),
+      makePlayer('a1', 1.4), makePlayer('a2', 1.8), makePlayer('b1', 2.2),
     ];
+    const config = makeConfig({ teams: [makeTeam('A', 1), makeTeam('B', 2), makeTeam('C', 3)] });
+    const s = deriveDraft(config, players, [pre(2, 'A', 'a1'), pre(3, 'A', 'a2'), pre(2, 'B', 'b1')], []);
+    expect(0.1 + 0.2).not.toBe(0.3); // the float trap
+    expect(s.currentRoundOrder[0]).toBe('C');
+    expect(s.currentRoundOrder.slice(1)).toEqual(seededTieOrder(['A', 'B'], 'seed-2027', 1));
+  });
 
-    const expectedOrder = seededTieOrder(['t1', 't2', 't3'], config.tieBreakSeed, 1);
-    expect(expectedOrder).toHaveLength(3);
-    expect(new Set(expectedOrder)).toEqual(new Set(['t1', 't2', 't3']));
+  it('counts an unrated player as 0 and never yields NaN', () => {
+    const players = [...NINE, makePlayer('u', null, { pitcherStatus: '' })];
+    const s = deriveDraft(makeConfig({ phase: 'review' }), players, [pre(1, 't1', 'u')], []);
+    expect(Object.values(s.teamScores).every(Number.isFinite)).toBe(true);
+    expect(s.teamScores.t1).toBe(0);
+  });
+});
 
-    const livePicks: LivePick[] = [];
-    const draftedTeams: string[] = [];
+describe('deriveDraft: undo, completion and integrity', () => {
+  it('undoing the last pick restores the exact turn and leaves pre-draft untouched', () => {
+    const config = makeConfig();
+    const preDraft = [pre(2, 't1', 'p1')];
+    let picks: LivePick[] = [];
+    picks = draft(config, NINE, preDraft, picks, 'p2');
+    const before = deriveDraft(config, NINE, preDraft, picks);
+    picks = draft(config, NINE, preDraft, picks, 'p3');
+    const undone = deriveDraft(config, NINE, preDraft, picks.slice(0, -1));
+    expect(undone.nextTurn).toEqual(before.nextTurn);
+    expect(undone.board['2-t1']?.playerId).toBe('p1');
+    expect(deriveDraft(config, NINE, preDraft, picks).undoGroup.map((p) => p.n)).toEqual([2]);
+  });
 
-    for (let i = 0; i < 3; i++) {
-      const state = deriveDraft(config, players, [], livePicks);
-      expect(state.integrityIssues).toEqual([]);
-      expect(state.pendingTie).toBeNull();
-      expect(state.nextTurn?.round).toBe(1);
-      expect(state.nextTurn?.teamId).toBe(expectedOrder[i]);
-      draftedTeams.push(state.nextTurn!.teamId);
-      livePicks.push({
-        n: i + 1,
-        round: 1,
-        teamId: state.nextTurn!.teamId,
-        playerId: players[i].id,
-        by: 'admin',
-        at: i,
-      });
+  it('derives complete when every slot is filled, and undo reopens it', () => {
+    const config = makeConfig({ rounds: 2 });
+    let picks: LivePick[] = [];
+    for (let k = 0; k < 6; k++) {
+      const s = deriveDraft(config, NINE, [], picks);
+      picks = draft(config, NINE, [], picks, s.availablePlayers[0].id);
     }
-
-    expect(draftedTeams).toEqual(expectedOrder);
-
-    const r2State = deriveDraft(config, players, [], livePicks);
-    expect(r2State.integrityIssues).toEqual([]);
-    expect(r2State.currentRound).toBe(2);
-    expect(r2State.nextTurn?.teamId).toBe(expectedOrder[2]);
-  });
-
-  it('handles live_flip ties across all screens, picks every tied team in resolved order, and supports undo after completion', () => {
-    const config = makeConfig({ rounds: 2, tieBreakMode: 'live_flip' });
-    const players = [
-      makePlayer('p1', 4.0),
-      makePlayer('p2', 4.0),
-      makePlayer('p3', 3.0),
-      makePlayer('p4', 2.0),
-      makePlayer('p5', 2.0),
-      makePlayer('p6', 2.0),
-    ];
-
-    const r1TieBreak: TieBreakResolution = {
-      key: makeTieBreakKey(1, ['t1', 't2', 't3']),
-      round: 1,
-      groupKey: 't1,t2,t3',
-      orderedTeamIds: ['t1', 't2', 't3'],
-      method: 'coin_flip',
-      resolvedBy: 'commish@example.com',
-      resolvedAt: 0,
-    };
-
-    const r1Picks: LivePick[] = [
-      { n: 1, round: 1, teamId: 't1', playerId: 'p3', by: 'admin', at: 1 },
-      { n: 2, round: 1, teamId: 't2', playerId: 'p1', by: 'admin', at: 2 },
-      { n: 3, round: 1, teamId: 't3', playerId: 'p2', by: 'admin', at: 3 },
-    ];
-
-    // Before t1 picks in Round 2, t1 is clearly first (score 3 < 4), so t1 can pick right away
-    const beforeT1 = deriveDraft(config, players, [], r1Picks, [r1TieBreak]);
-    expect(beforeT1.integrityIssues).toEqual([]);
-    expect(beforeT1.nextTurn?.teamId).toBe('t1');
-    expect(beforeT1.pendingTie).toBeNull();
-
-    // Once t1 picks in Round 2, t2 and t3 are tied at 4.0 -> pendingTie surfaced for every screen
-    const afterT1Picks: LivePick[] = [
-      ...r1Picks,
-      { n: 4, round: 2, teamId: 't1', playerId: 'p4', by: 'admin', at: 4 },
-    ];
-    const tieState = deriveDraft(config, players, [], afterT1Picks, [r1TieBreak]);
-    expect(tieState.integrityIssues).toEqual([]);
-    expect(tieState.nextTurn).toBeNull();
-    expect(tieState.pendingTie).toEqual({
-      key: makeTieBreakKey(2, ['t2', 't3']),
-      round: 2,
-      groupKey: 't2,t3',
-      score: 4,
-      tiedTeamIds: ['t2', 't3'],
-    });
-    expect(validateLivePick(tieState, 'p5').ok).toBe(false);
-
-    // Commissioner records coin flip result: t3 then t2
-    const tieBreaks: TieBreakResolution[] = [
-      r1TieBreak,
-      {
-        key: makeTieBreakKey(2, ['t2', 't3']),
-        round: 2,
-        groupKey: 't2,t3',
-        orderedTeamIds: ['t3', 't2'],
-        method: 'coin_flip',
-        resolvedBy: 'commish@example.com',
-        resolvedAt: 5,
-      },
-    ];
-
-    const resolved1 = deriveDraft(config, players, [], afterT1Picks, tieBreaks);
-    expect(resolved1.integrityIssues).toEqual([]);
-    expect(resolved1.pendingTie).toBeNull();
-    expect(resolved1.nextTurn?.teamId).toBe('t3');
-
-    // After t3 picks, t2 MUST get its Round 2 pick next (not skipped!)
-    const afterT3Picks: LivePick[] = [
-      ...afterT1Picks,
-      { n: 5, round: 2, teamId: 't3', playerId: 'p5', by: 'admin', at: 6 },
-    ];
-    const resolved2 = deriveDraft(config, players, [], afterT3Picks, tieBreaks);
-    expect(resolved2.integrityIssues).toEqual([]);
-    expect(resolved2.nextTurn?.teamId).toBe('t2');
-    expect(resolved2.nextTurn?.round).toBe(2);
-    expect(resolved2.nextTurn?.nextPickNumber).toBe(6);
-
-    // After t2 picks, draft completes (phase derived as 'complete' even though config.phase === 'drafting')
-    const allPicks: LivePick[] = [
-      ...afterT3Picks,
-      { n: 6, round: 2, teamId: 't2', playerId: 'p6', by: 'admin', at: 7 },
-    ];
-    const done = deriveDraft(config, players, [], allPicks, tieBreaks);
-    expect(done.integrityIssues).toEqual([]);
+    const done = deriveDraft(config, NINE, [], picks);
     expect(done.isComplete).toBe(true);
     expect(done.phase).toBe('complete');
     expect(done.nextTurn).toBeNull();
-    expect(done.canUndo).toBe(true);
-    expect(done.lastLivePick?.n).toBe(6);
+    expect(validateLivePick(done, 'p9').ok).toBe(false);
 
-    // Undo after completion: deleting pick #6 immediately returns phase 'drafting' and accepts a new pick
-    const afterUndoFinal = deriveDraft(config, players, [], afterT3Picks, tieBreaks);
-    expect(afterUndoFinal.isComplete).toBe(false);
-    expect(afterUndoFinal.phase).toBe('drafting');
-    expect(afterUndoFinal.nextTurn?.teamId).toBe('t2');
-    expect(afterUndoFinal.nextTurn?.nextPickNumber).toBe(6);
-    expect(validateLivePick(afterUndoFinal, 'p6')).toEqual({ ok: true });
+    const reopened = deriveDraft(config, NINE, [], picks.slice(0, -1));
+    expect(reopened.phase).toBe('drafting');
+    expect(reopened.nextTurn?.round).toBe(2);
   });
 
-  it('handles IEEE-754 float sums cleanly when checking score ties', () => {
-    // 1.1 + 2.2 = 3.3000000000000003 in JS vs 3.3 -> must still register as a tie in live_flip mode
-    const config = makeConfig({
-      rounds: 3,
-      tieBreakMode: 'live_flip',
-      teams: [makeTeam('t1'), makeTeam('t2')],
-    });
+  it('completes early when players run out', () => {
+    const players = NINE.slice(0, 4);
+    const config = makeConfig({ rounds: 3 });
+    let picks: LivePick[] = [];
+    for (let k = 0; k < 4; k++) {
+      picks = draft(config, players, [], picks, deriveDraft(config, players, [], picks).availablePlayers[0].id);
+    }
+    expect(deriveDraft(config, players, [], picks).phase).toBe('complete');
+  });
+
+  it('flags occupied, pre-draft, duplicate-player, out-of-turn, wrong-round and sequence problems', () => {
+    const config = makeConfig();
+    const preDraft = [pre(1, 't2', 'p1')];
+    const first = deriveDraft(config, NINE, preDraft, []).nextTurn!;
+    const other = ['t1', 't3'].find((t) => t !== first.teamId)!;
+
+    const occupied = deriveDraft(config, NINE, preDraft, [live(1, 1, 't2', 'p2')]);
+    expect(occupied.integrityIssues.some((m) => m.includes('already occupied slot "1-t2"'))).toBe(true);
+    expect(occupied.board['1-t2'].playerId).toBe('p1'); // never overwritten
+
+    const dup = deriveDraft(config, NINE, preDraft, [live(1, 1, first.teamId, 'p1')]);
+    expect(dup.integrityIssues.some((m) => m.includes('duplicates already drafted player'))).toBe(true);
+
+    const outOfTurn = deriveDraft(config, NINE, preDraft, [live(1, 1, other, 'p2')]);
+    expect(outOfTurn.integrityIssues.some((m) => m.includes('engine expected round 1'))).toBe(true);
+    expect(validateLivePick(outOfTurn, 'p3').ok).toBe(false);
+
+    const wrongRound = deriveDraft(config, NINE, preDraft, [live(1, 2, first.teamId, 'p2')]);
+    expect(wrongRound.integrityIssues.some((m) => m.includes('engine expected round 1'))).toBe(true);
+
+    const gap = deriveDraft(config, NINE, preDraft, [live(1, 1, first.teamId, 'p2'), live(3, 1, other, 'p3')]);
+    expect(gap.integrityIssues.some((m) => m.includes('expected pick #2 but found #3'))).toBe(true);
+
+    const badRound = deriveDraft(config, NINE, preDraft, [live(1, 9, first.teamId, 'p2')]);
+    expect(badRound.integrityIssues.some((m) => m.includes('invalid round 9'))).toBe(true);
+  });
+
+  it('rejects invalid and duplicate pre-draft assignments without overwriting', () => {
+    const config = makeConfig({ phase: 'review' });
+    const s = deriveDraft(config, NINE, [
+      pre(1, 't1', 'p1'), pre(1, 't1', 'p2'), pre(2, 't2', 'p1'), pre(5, 't1', 'p3'), pre(1, 'ghost', 'p4'), pre(2, 't3', 'nobody'),
+    ], []);
+    expect(s.board['1-t1'].playerId).toBe('p1');
+    expect(s.integrityIssues).toHaveLength(5);
+  });
+});
+
+describe('validateLivePick / validateStartDraft', () => {
+  it('validateLivePick checks phase, taken and unknown players', () => {
+    const review = deriveDraft(makeConfig({ phase: 'review' }), NINE, [], []);
+    expect(validateLivePick(review, 'p1')).toMatchObject({ ok: false });
+    const drafting = deriveDraft(makeConfig(), NINE, [pre(2, 't1', 'p1')], []);
+    expect(validateLivePick(drafting, 'p1')).toMatchObject({ ok: false, reason: 'Player has already been drafted.' });
+    expect(validateLivePick(drafting, 'nope')).toMatchObject({ ok: false });
+    expect(validateLivePick(drafting, 'p2')).toEqual({ ok: true, warnings: [] });
+  });
+
+  it('blocks Start draft on a stranded pre-draft slot, an unscored player, or missing pitching (AAA only)', () => {
+    const review = makeConfig({ phase: 'review' });
+    expect(validateStartDraft(review, deriveDraft(review, NINE, [], []))).toEqual({ ok: true, warnings: [] });
+
+    const fewer = { ...review, rounds: 1 };
+    expect(validateStartDraft(fewer, deriveDraft(fewer, NINE, [pre(2, 't1', 'p1')], [])).ok).toBe(false);
+
+    const withUnscored = [...NINE, makePlayer('new', null, { pitcherStatus: '' })];
+    expect(validateStartDraft(review, deriveDraft(review, withUnscored, [], [])).reason).toMatch(/no scores yet/);
+
+    const noPitch = [...NINE, makePlayer('np', 3, { speedP: null, strikesP: null, pitcherStatus: '' })];
+    expect(validateStartDraft(review, deriveDraft(review, noPitch, [], [])).reason).toMatch(/pitching score/);
+    const aa = makeConfig({ phase: 'review', division: 'aa' });
+    expect(validateStartDraft(aa, deriveDraft(aa, noPitch, [], [])).ok).toBe(true);
+
+    expect(validateStartDraft(makeConfig(), deriveDraft(makeConfig(), NINE, [], [])).ok).toBe(false); // already drafting
+  });
+
+  it('warns at Start draft when a family is only partly pre-drafted', () => {
+    const review = makeConfig({ phase: 'review' });
+    const players = NINE.map((p) => (p.id === 'p1' || p.id === 'p6' ? { ...p, siblingGroupId: 'fam' } : p));
+    const result = validateStartDraft(review, deriveDraft(review, players, [pre(1, 't1', 'p1')], []));
+    expect(result.ok).toBe(true);
+    expect(result.warnings).toEqual(['Player p1 is pre-drafted, but sibling Player p6 is still in the pool.']);
+  });
+});
+
+describe('Start-draft race safety (D18)', () => {
+  it('drafting with a null-rated or needsPitchingEval player keeps a finite order and reports integrity issues', () => {
     const players = [
-      makePlayer('p1', 1.1),
-      makePlayer('p2', 2.2),
-      makePlayer('p3', 3.3),
-      makePlayer('p4', 0.0),
-      makePlayer('p5', 4.0),
-      makePlayer('p6', 3.5),
+      ...NINE,
+      makePlayer('walkup', null, { name: 'Walk Up', pitcherStatus: '' }),
+      makePlayer('nopitch', 3, { name: 'No Pitch', speedP: null, strikesP: null, pitcherStatus: '' }),
     ];
-
-    const r1TieBreak: TieBreakResolution = {
-      key: makeTieBreakKey(1, ['t1', 't2']),
-      round: 1,
-      groupKey: 't1,t2',
-      orderedTeamIds: ['t1', 't2'],
-      method: 'coin_flip',
-      resolvedBy: 'a',
-      resolvedAt: 0,
-    };
-
-    const r1r2: LivePick[] = [
-      { n: 1, round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-      { n: 2, round: 1, teamId: 't2', playerId: 'p3', by: 'a', at: 2 },
-      { n: 3, round: 2, teamId: 't1', playerId: 'p2', by: 'a', at: 3 },
-      { n: 4, round: 2, teamId: 't2', playerId: 'p4', by: 'a', at: 4 },
-    ];
-
-    const r3 = deriveDraft(config, players, [], r1r2, [r1TieBreak]);
-    expect(r3.integrityIssues).toEqual([]);
-    expect(r3.teamScores).toEqual({ t1: 3.3, t2: 3.3 });
-    expect(r3.pendingTie?.tiedTeamIds).toEqual(['t1', 't2']);
-  });
-
-  it('restores exact turn state when last live pick is undone without touching pre-draft picks', () => {
-    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
-    const players = [
-      makePlayer('p1', 5),
-      makePlayer('p2', 4),
-      makePlayer('p3', 3),
-      makePlayer('p4', 2),
-    ];
-    const preDraft: PreDraftPick[] = [
-      { slotKey: '1-t1', round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-    ];
-
-    const pick1: LivePick = { n: 1, round: 1, teamId: 't2', playerId: 'p2', by: 'a', at: 2 };
-    const afterPick1 = deriveDraft(config, players, preDraft, [pick1]);
-    expect(afterPick1.integrityIssues).toEqual([]);
-    expect(afterPick1.currentRound).toBe(2);
-    expect(afterPick1.canUndo).toBe(true);
-    expect(afterPick1.takenPlayerIds.has('p2')).toBe(true);
-
-    // Undo deletes pick1; pre-draft pick p1 remains intact
-    const afterUndo = deriveDraft(config, players, preDraft, []);
-    expect(afterUndo.integrityIssues).toEqual([]);
-    expect(afterUndo.currentRound).toBe(1);
-    expect(afterUndo.nextTurn?.teamId).toBe('t2');
-    expect(afterUndo.nextTurn?.nextPickNumber).toBe(1);
-    expect(afterUndo.takenPlayerIds.has('p1')).toBe(true);
-    expect(afterUndo.takenPlayerIds.has('p2')).toBe(false);
-    expect(afterUndo.canUndo).toBe(false);
-  });
-
-  it('marks draft complete early with derived complete phase if players run out before max rounds (including with live_flip)', () => {
-    const config = makeConfig({
-      rounds: 5,
-      tieBreakMode: 'live_flip',
-      teams: [makeTeam('t1'), makeTeam('t2')],
-    });
-    const players = [makePlayer('p1', 5), makePlayer('p2', 5)];
-    const r1TieBreak: TieBreakResolution = {
-      key: makeTieBreakKey(1, ['t1', 't2']),
-      round: 1,
-      groupKey: 't1,t2',
-      orderedTeamIds: ['t1', 't2'],
-      method: 'coin_flip',
-      resolvedBy: 'a',
-      resolvedAt: 0,
-    };
-    const picks: LivePick[] = [
-      { n: 1, round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-      { n: 2, round: 1, teamId: 't2', playerId: 'p2', by: 'a', at: 2 },
-    ];
-
-    const state = deriveDraft(config, players, [], picks, [r1TieBreak]);
-    expect(state.integrityIssues).toEqual([]);
-    expect(state.isComplete).toBe(true);
-    expect(state.phase).toBe('complete');
-    expect(state.pendingTie).toBeNull();
-    expect(state.nextTurn).toBeNull();
-    expect(state.availablePlayers).toHaveLength(0);
-  });
-
-  it('flags integrity issues without overwriting when a live pick targets an occupied or pre-draft slot', () => {
-    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
-    const players = [
-      makePlayer('p1', 5),
-      makePlayer('p2', 4),
-      makePlayer('p3', 3),
-      makePlayer('p4', 2),
-    ];
-
-    // Case 1: two live picks targeting the exact same slot (1-t1)
-    const order = seededTieOrder(['t1', 't2'], config.tieBreakSeed, 1);
-    const firstTeam = order[0];
-    const duplicateSlotPicks: LivePick[] = [
-      { n: 1, round: 1, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
-      { n: 2, round: 1, teamId: firstTeam, playerId: 'p2', by: 'a', at: 2 },
-    ];
-
-    const s1 = deriveDraft(config, players, [], duplicateSlotPicks);
-    expect(s1.board[`1-${firstTeam}`].playerId).toBe('p1'); // never overwritten
-    expect(s1.takenPlayerIds.has('p2')).toBe(false); // rejected pick not ghost-taken
-    expect(s1.teamScores[firstTeam]).toBe(5);
-    expect(s1.integrityIssues.length).toBeGreaterThan(0);
-    expect(validateLivePick(s1, 'p3').ok).toBe(false);
-
-    // Case 2: live pick targeting a pre-draft slot
-    const preDraft: PreDraftPick[] = [
-      { slotKey: '1-t1', round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 0 },
-    ];
-    const liveIntoPreDraft: LivePick[] = [
-      { n: 1, round: 1, teamId: 't1', playerId: 'p2', by: 'a', at: 1 },
-    ];
-
-    const s2 = deriveDraft(config, players, preDraft, liveIntoPreDraft);
-    expect(s2.board['1-t1'].playerId).toBe('p1');
-    expect(s2.board['1-t1'].source).toBe('pre_draft');
-    expect(s2.integrityIssues.length).toBeGreaterThan(0);
-    expect(validateLivePick(s2, 'p3').ok).toBe(false);
-  });
-
-  it('rejects out-of-range or unknown-team pre-draft picks so they never distort scores', () => {
-    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
-    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
-    const badPreDraft: PreDraftPick[] = [
-      { slotKey: '5-t1', round: 5, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-      { slotKey: '1-ghost', round: 1, teamId: 'ghost', playerId: 'p2', by: 'a', at: 2 },
-    ];
-
-    const state = deriveDraft(config, players, badPreDraft, []);
-    expect(state.teamScores).toEqual({ t1: 0, t2: 0 });
-    expect(state.board['5-t1']).toBeUndefined();
-    expect(state.integrityIssues).toHaveLength(2);
-    expect(validateLivePick(state, 'p3').ok).toBe(false);
-  });
-
-  it('validates live picks against phase, duplicate players, and missing players', () => {
-    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
-    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
-    const firstTeam = seededTieOrder(['t1', 't2'], config.tieBreakSeed, 1)[0];
-    const picks: LivePick[] = [
-      { n: 1, round: 1, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
-    ];
-
-    const draftingState = deriveDraft(config, players, [], picks);
-    expect(draftingState.integrityIssues).toEqual([]);
-    expect(validateLivePick(draftingState, 'p2')).toEqual({ ok: true });
-    expect(validateLivePick(draftingState, 'p1').ok).toBe(false);
-    expect(validateLivePick(draftingState, 'non-existent').ok).toBe(false);
-
-    const reviewState = deriveDraft({ ...config, phase: 'review' }, players, [], []);
-    expect(validateLivePick(reviewState, 'p2').ok).toBe(false);
-  });
-
-  it('flags out-of-turn team picks and wrong-round picks, blocking further picks until undone', () => {
-    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
-    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
-    const [firstTeam, secondTeam] = seededTieOrder(['t1', 't2'], config.tieBreakSeed, 1);
-
-    // Case 1: second team in round order picks first (stale admin screen)
-    const wrongTeamState = deriveDraft(config, players, [], [
-      { n: 1, round: 1, teamId: secondTeam, playerId: 'p1', by: 'a', at: 1 },
+    const s = deriveDraft(makeConfig(), players, [pre(2, 't1', 'walkup')], []);
+    expect(s.nextTurn).not.toBeNull();
+    expect(s.currentRoundOrder).toHaveLength(3);
+    expect(Object.values(s.teamScores).every(Number.isFinite)).toBe(true);
+    expect(s.pool[s.pool.length - 1].id).toBe('walkup'); // ranked last
+    expect(s.integrityIssues).toEqual([
+      'No Pitch has no pitching score. Stop the draft, enter it (or mark "Cannot Pitch"), then start again.',
+      'Walk Up has no scores. Stop the draft, score or remove the player, then start again.',
     ]);
-    expect(wrongTeamState.integrityIssues).toEqual([
-      expect.stringContaining(`engine expected round 1 team "${firstTeam}"`),
-    ]);
-    expect(validateLivePick(wrongTeamState, 'p2').ok).toBe(false);
+    expect(validateLivePick(s, 'p1').ok).toBe(false);
+    // the same players in review are not integrity issues (Start draft blocks instead)
+    expect(deriveDraft(makeConfig({ phase: 'review' }), players, [], []).integrityIssues).toEqual([]);
+  });
+});
 
-    // Undoing the out-of-turn pick clears the issue and reopens the valid turn
-    const afterUndo = deriveDraft(config, players, [], []);
-    expect(afterUndo.integrityIssues).toEqual([]);
-    expect(validateLivePick(afterUndo, 'p1')).toEqual({ ok: true });
+describe('sibling auto-slotting (D9)', () => {
+  // 12 players, 3 teams, 4 rounds. Rank i → projected round floor(i/3)+1.
+  const TWELVE = Array.from({ length: 12 }, (_, i) => makePlayer(`s${String(i + 1).padStart(2, '0')}`, 5 - i * 0.2));
+  const withFamily = (ids: string[], base = TWELVE) =>
+    base.map((p) => (ids.includes(p.id) ? { ...p, siblingGroupId: 'fam' } : p));
+  const config4 = makeConfig({ rounds: 4 });
 
-    // Case 2: right team picks, but with the wrong round number
-    const wrongRoundState = deriveDraft(config, players, [], [
-      { n: 1, round: 2, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
+  it('places a sibling in its projected round on the same team, as a linked pick in the same batch', () => {
+    const players = withFamily(['s01', 's08']); // s08 is rank 7 → R3
+    const s0 = deriveDraft(config4, players, [], []);
+    const team = s0.nextTurn!.teamId;
+    const plan = planLivePick(config4, s0, 's01', { by: 'c', at: 1 });
+    expect(plan.ok).toBe(true);
+    expect(plan.picks).toEqual([
+      { n: 1, round: 1, teamId: team, playerId: 's01', by: 'c', at: 1 },
+      { n: 2, round: 3, teamId: team, playerId: 's08', linkedToPick: 1, by: 'c', at: 1 },
     ]);
-    expect(wrongRoundState.integrityIssues).toEqual([
-      expect.stringContaining(`round 2 team "${firstTeam}", but engine expected round 1 team "${firstTeam}"`),
-    ]);
-    expect(validateLivePick(wrongRoundState, 'p2').ok).toBe(false);
+
+    const s1 = deriveDraft(config4, players, [], plan.picks);
+    expect(s1.integrityIssues).toEqual([]);
+    expect(s1.board[makeSlotKey(3, team)].linkedToPick).toBe(1);
+    expect(s1.nextTurn?.nextPickNumber).toBe(3);
+    expect(s1.undoGroup.map((p) => p.n)).toEqual([1, 2]);
   });
 
-  it('flags live pick sequence gaps (e.g., picks [1, 3]) and blocks further picks', () => {
-    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
-    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
-    const [firstTeam, secondTeam] = seededTieOrder(['t1', 't2'], config.tieBreakSeed, 1);
-
-    const gappedState = deriveDraft(config, players, [], [
-      { n: 1, round: 1, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
-      { n: 3, round: 1, teamId: secondTeam, playerId: 'p2', by: 'a', at: 2 },
-    ]);
-    expect(gappedState.integrityIssues).toEqual([
-      expect.stringContaining('Live pick sequence mismatch: expected pick #2 but found #3'),
-    ]);
-    expect(validateLivePick(gappedState, 'p3').ok).toBe(false);
+  it('a target past the last round falls back to the nearest open earlier round', () => {
+    const players = withFamily(['s01', 's12']); // s12 → R4, but only 3 rounds
+    const config = makeConfig({ rounds: 3 });
+    const plan = planLivePick(config, deriveDraft(config, players, [], []), 's01', { by: 'c', at: 1 });
+    expect(plan.picks[1]).toMatchObject({ playerId: 's12', round: 3 });
   });
 
-  it('flags a live pick recorded while a live_flip tie is still unresolved', () => {
-    const config = makeConfig({
-      rounds: 2,
-      tieBreakMode: 'live_flip',
-      teams: [makeTeam('t1'), makeTeam('t2')],
-    });
-    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
-
-    // No tieBreaks doc exists for the Round 1 tie between t1 and t2
-    const state = deriveDraft(config, players, [], [
-      { n: 1, round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-    ]);
-    expect(state.integrityIssues).toEqual([
-      expect.stringContaining('unresolved tie'),
-    ]);
-    expect(validateLivePick(state, 'p2').ok).toBe(false);
+  it('a target at or before the current round searches forward', () => {
+    const players = withFamily(['s04', 's02']); // s02 projects R1
+    let picks: LivePick[] = [];
+    for (const id of ['s01', 's03', 's05']) picks = draft(config4, players, [], picks, id); // finish R1
+    const s = deriveDraft(config4, players, [], picks);
+    expect(s.currentRound).toBe(2);
+    const plan = planLivePick(config4, s, 's04', { by: 'c', at: 1 });
+    expect(plan.picks[1]).toMatchObject({ playerId: 's02', round: 3, linkedToPick: 4 });
   });
 
-  it('ignores stored TieBreakResolution docs when tieBreakMode is seeded', () => {
-    const config = makeConfig({
-      rounds: 2,
-      tieBreakMode: 'seeded',
-      teams: [makeTeam('t1'), makeTeam('t2'), makeTeam('t3')],
-    });
-    const players = [
-      makePlayer('p1', 5),
-      makePlayer('p2', 4),
-      makePlayer('p3', 3),
-      makePlayer('p4', 2),
-    ];
+  it('places triplets (2 siblings) and leaves a 4th sibling in the pool with a warning', () => {
+    const plan3 = planLivePick(config4, deriveDraft(config4, withFamily(['s01', 's05', 's09']), [], []), 's01', { by: 'c', at: 1 });
+    expect(plan3.picks.map((p) => [p.playerId, p.round])).toEqual([['s01', 1], ['s05', 2], ['s09', 3]]);
+    expect(plan3.warnings).toEqual([]);
 
-    const expectedSeeded = seededTieOrder(['t1', 't2', 't3'], config.tieBreakSeed, 1);
-    const reversedOrder = [...expectedSeeded].reverse();
-
-    // Rogue/stale tie-break doc in reversed order must NOT disrupt seeded mode
-    const rogueTieBreak: TieBreakResolution = {
-      key: makeTieBreakKey(1, ['t1', 't2', 't3']),
-      round: 1,
-      groupKey: 't1,t2,t3',
-      orderedTeamIds: reversedOrder,
-      method: 'manual',
-      resolvedBy: 'commish@example.com',
-      resolvedAt: 99,
-    };
-
-    const picks: LivePick[] = [
-      { n: 1, round: 1, teamId: expectedSeeded[0], playerId: 'p1', by: 'a', at: 1 },
-      { n: 2, round: 1, teamId: expectedSeeded[1], playerId: 'p2', by: 'a', at: 2 },
-    ];
-
-    const state = deriveDraft(config, players, [], picks, [rogueTieBreak]);
-    expect(state.integrityIssues).toEqual([]);
-    expect(state.nextTurn?.teamId).toBe(expectedSeeded[2]);
-    expect(validateLivePick(state, 'p3')).toEqual({ ok: true });
+    const players4 = withFamily(['s01', 's05', 's09', 's11']);
+    const plan4 = planLivePick(config4, deriveDraft(config4, players4, [], []), 's01', { by: 'c', at: 1 });
+    expect(plan4.picks.map((p) => p.playerId)).toEqual(['s01', 's05', 's09']);
+    expect(plan4.warnings).toEqual([
+      'Player s11 stays in the pool: only 2 siblings are placed automatically with one pick. Draft them by hand.',
+    ]);
+    expect(deriveDraft(config4, players4, [], plan4.picks).integrityIssues).toEqual([]);
   });
 
-  it('reuses an existing TieBreakResolution after undoing across a round boundary when the same tie re-forms', () => {
-    const config = makeConfig({
-      rounds: 2,
-      tieBreakMode: 'live_flip',
-      teams: [makeTeam('t1'), makeTeam('t2')],
-    });
-    const players = [
-      makePlayer('p1', 4.0),
-      makePlayer('p2', 4.0),
-      makePlayer('p3', 4.0),
-      makePlayer('p4', 3.0),
-    ];
+  it('never deadlocks in the last round: the pick goes through and the sibling stays in the pool', () => {
+    const players = withFamily(['s12', 's11']);
+    const config = makeConfig({ rounds: 4 });
+    let picks: LivePick[] = [];
+    while (deriveDraft(config, players, [], picks).currentRound !== 4) {
+      const avail = deriveDraft(config, players, [], picks).availablePlayers.filter((p) => !['s11', 's12'].includes(p.id));
+      picks = draft(config, players, [], picks, avail[0].id);
+    }
+    const plan = planLivePick(config, deriveDraft(config, players, [], picks), 's12', { by: 'c', at: 1 });
+    expect(plan.ok).toBe(true);
+    expect(plan.picks).toHaveLength(1);
+    expect(plan.warnings).toEqual(['Player s11 stays in the pool: this team has no open later round for a sibling.']);
+  });
 
-    const r1TieBreak: TieBreakResolution = {
-      key: makeTieBreakKey(1, ['t1', 't2']),
-      round: 1,
-      groupKey: 't1,t2',
-      orderedTeamIds: ['t1', 't2'],
-      method: 'coin_flip',
-      resolvedBy: 'commish@example.com',
-      resolvedAt: 1,
-    };
+  it('a team holding a sibling slot sits out that round, and the sibling counts toward later rounds', () => {
+    const players = withFamily(['s01', 's08']);
+    let picks = draft(config4, players, [], [], 's01');
+    const team = picks[0].teamId;
+    // finish rounds 1 and 2 with the best available each turn
+    while ((deriveDraft(config4, players, [], picks).currentRound ?? 99) < 3) {
+      picks = draft(config4, players, [], picks, deriveDraft(config4, players, [], picks).availablePlayers[0].id);
+    }
+    const r3 = deriveDraft(config4, players, [], picks);
+    expect(r3.currentRound).toBe(3);
+    expect(r3.currentRoundOrder).not.toContain(team);
+    expect(r3.currentRoundOrder).toHaveLength(2);
 
-    const r2TieBreak: TieBreakResolution = {
-      key: makeTieBreakKey(2, ['t1', 't2']),
-      round: 2,
-      groupKey: 't1,t2',
-      orderedTeamIds: ['t2', 't1'],
-      method: 'coin_flip',
-      resolvedBy: 'commish@example.com',
-      resolvedAt: 5,
-    };
-
-    // Round 1 ends tied 4.0 vs 4.0 -> Round 2 tie resolved as [t2, t1] -> t2 picks p3
-    const beforeUndo = deriveDraft(
-      config,
-      players,
-      [],
-      [
-        { n: 1, round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-        { n: 2, round: 1, teamId: 't2', playerId: 'p2', by: 'a', at: 2 },
-        { n: 3, round: 2, teamId: 't2', playerId: 'p3', by: 'a', at: 3 },
-      ],
-      [r1TieBreak, r2TieBreak],
+    while ((deriveDraft(config4, players, [], picks).currentRound ?? 99) < 4) {
+      picks = draft(config4, players, [], picks, deriveDraft(config4, players, [], picks).availablePlayers[0].id);
+    }
+    const r4 = deriveDraft(config4, players, [], picks);
+    // R4 sums include rounds 1–3, so the sibling's Min-Max counts for `team`
+    const sums = Object.fromEntries(
+      config4.teams.map((t) => [t.id, [1, 2, 3].reduce((acc, r) => acc + (r4.pool.find((p) => p.id === r4.board[makeSlotKey(r, t.id)]?.playerId)?.normalizedScore ?? 0), 0)]),
     );
-    expect(beforeUndo.integrityIssues).toEqual([]);
-    expect(beforeUndo.nextTurn?.teamId).toBe('t1');
-
-    // Undo pick #3 (back to start of R2) and pick #2 (back into R1), then re-pick #2 with p3 (still 4.0)
-    const afterReformingTie = deriveDraft(
-      config,
-      players,
-      [],
-      [
-        { n: 1, round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-        { n: 2, round: 1, teamId: 't2', playerId: 'p3', by: 'a', at: 4 },
-      ],
-      [r1TieBreak, r2TieBreak],
-    );
-    expect(afterReformingTie.integrityIssues).toEqual([]);
-    expect(afterReformingTie.currentRound).toBe(2);
-    expect(afterReformingTie.pendingTie).toBeNull();
-    expect(afterReformingTie.currentRoundOrder).toEqual(['t2', 't1']);
-    expect(afterReformingTie.nextTurn?.teamId).toBe('t2');
+    const expectedOrder = [...config4.teams.map((t) => t.id)].sort((a, b) => Math.round(sums[a] * 1e4) - Math.round(sums[b] * 1e4));
+    expect(r4.currentRoundOrder).toEqual(expectedOrder);
   });
 
-  it('recomputes the next round order when the last pick of a round is undone and replaced', () => {
-    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
-    const players = [
-      makePlayer('p1', 4.0),
-      makePlayer('p2', 5.0),
-      makePlayer('p3', 2.0),
-      makePlayer('p4', 3.0),
-    ];
-    const [firstTeam, secondTeam] = seededTieOrder(['t1', 't2'], config.tieBreakSeed, 1);
-
-    // Originally: firstTeam picks p1 (4.0), secondTeam picks p2 (5.0) -> R2 starts with firstTeam
-    const beforeUndo = deriveDraft(config, players, [], [
-      { n: 1, round: 1, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
-      { n: 2, round: 1, teamId: secondTeam, playerId: 'p2', by: 'a', at: 2 },
-    ]);
-    expect(beforeUndo.currentRound).toBe(2);
-    expect(beforeUndo.currentRoundOrder).toEqual([firstTeam, secondTeam]);
-    expect(beforeUndo.nextTurn?.teamId).toBe(firstTeam);
-
-    // Undo pick #2 and re-pick p3 (2.0) for secondTeam -> R2 must flip to [secondTeam, firstTeam]
-    const afterReplace = deriveDraft(config, players, [], [
-      { n: 1, round: 1, teamId: firstTeam, playerId: 'p1', by: 'a', at: 1 },
-      { n: 2, round: 1, teamId: secondTeam, playerId: 'p3', by: 'a', at: 3 },
-    ]);
-    expect(afterReplace.integrityIssues).toEqual([]);
-    expect(afterReplace.currentRound).toBe(2);
-    expect(afterReplace.currentRoundOrder).toEqual([secondTeam, firstTeam]);
-    expect(afterReplace.nextTurn?.teamId).toBe(secondTeam);
+  it('completes on filled slots even though siblings used fewer live turns', () => {
+    const players = withFamily(['s01', 's08']);
+    let picks: LivePick[] = [];
+    let triggers = 0;
+    while (!deriveDraft(config4, players, [], picks).isComplete) {
+      const s = deriveDraft(config4, players, [], picks);
+      picks = draft(config4, players, [], picks, s.availablePlayers[0].id);
+      triggers++;
+    }
+    const done = deriveDraft(config4, players, [], picks);
+    expect(done.integrityIssues).toEqual([]);
+    expect(done.phase).toBe('complete');
+    expect(Object.keys(done.board)).toHaveLength(12);
+    expect(triggers).toBe(11); // 12 slots, one filled by the sibling
   });
 
-  it('flags duplicate-slot and duplicate-player pre-draft assignments without overwriting', () => {
-    const config = makeConfig({ rounds: 2, teams: [makeTeam('t1'), makeTeam('t2')] });
-    const players = [makePlayer('p1', 5), makePlayer('p2', 4), makePlayer('p3', 3)];
-
-    // Duplicate pre-draft slot (two players assigned to 1-t1)
-    const dupSlot = deriveDraft(
-      config,
-      players,
-      [
-        { slotKey: '1-t1', round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-        { slotKey: '1-t1', round: 1, teamId: 't1', playerId: 'p2', by: 'a', at: 2 },
-      ],
-      [],
-    );
-    expect(dupSlot.board['1-t1'].playerId).toBe('p1');
-    expect(dupSlot.takenPlayerIds.has('p2')).toBe(false);
-    expect(dupSlot.integrityIssues).toEqual([
-      expect.stringContaining('Duplicate pre-draft assignment at already occupied slot "1-t1"'),
-    ]);
-    expect(validateLivePick(dupSlot, 'p3').ok).toBe(false);
-
-    // Duplicate pre-draft player (same player assigned to two different slots)
-    const dupPlayer = deriveDraft(
-      config,
-      players,
-      [
-        { slotKey: '1-t1', round: 1, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-        { slotKey: '2-t2', round: 2, teamId: 't2', playerId: 'p1', by: 'a', at: 2 },
-      ],
-      [],
-    );
-    expect(dupPlayer.board['1-t1'].playerId).toBe('p1');
-    expect(dupPlayer.board['2-t2']).toBeUndefined();
-    expect(dupPlayer.integrityIssues).toEqual([
-      expect.stringContaining('duplicates already assigned player "p1"'),
-    ]);
-    expect(validateLivePick(dupPlayer, 'p3').ok).toBe(false);
+  it('undoing a trigger removes its linked siblings with it', () => {
+    const players = withFamily(['s01', 's05', 's09']);
+    const picks = draft(config4, players, [], [], 's01');
+    const s = deriveDraft(config4, players, [], picks);
+    expect(s.undoGroup.map((p) => p.n)).toEqual([1, 2, 3]);
+    const undone = deriveDraft(config4, players, [], picks.filter((p) => !s.undoGroup.includes(p)));
+    expect(undone.takenPlayerIds.size).toBe(0);
+    expect(undone.nextTurn?.nextPickNumber).toBe(1);
   });
 
-  it('validateStartDraft blocks review -> drafting when setup edits strand a pre-draft assignment', () => {
-    const baseConfig = makeConfig({
-      phase: 'review',
-      rounds: 2,
-      teams: [makeTeam('t1'), makeTeam('t2')],
+  it('warns when drafting a sibling of a player already on another team', () => {
+    const players = withFamily(['s01', 's06']);
+    const config = makeConfig({ rounds: 4 });
+    const s = deriveDraft(config, players, [pre(2, 't1', 's01')], []);
+    const onClock = s.nextTurn!.teamId;
+    const result = validateLivePick(s, 's06');
+    if (onClock === 't1') {
+      expect(result.warnings).toEqual([]);
+    } else {
+      expect(result.warnings).toEqual(['Player s01 (a sibling) is already on another team. Drafting here splits the family.']);
+    }
+    // force the other-team case
+    const firstOther = s.currentRoundOrder.find((t) => t !== 't1')!;
+    const skipTo = s.currentRoundOrder.indexOf(firstOther);
+    let picks: LivePick[] = [];
+    for (let k = 0; k < skipTo; k++) {
+      picks = draft(config, players, [pre(2, 't1', 's01')], picks, deriveDraft(config, players, [pre(2, 't1', 's01')], picks).availablePlayers.find((p) => p.id !== 's06')!.id);
+    }
+    const s2 = deriveDraft(config, players, [pre(2, 't1', 's01')], picks);
+    expect(s2.nextTurn?.teamId).toBe(firstOther);
+    expect(validateLivePick(s2, 's06').warnings).toHaveLength(1);
+  });
+
+  describe('replay integrity for linked sibling picks', () => {
+    const players = withFamily(['s01', 's08']);
+    const first = () => deriveDraft(config4, players, [], []).nextTurn!.teamId;
+    const issues = (picks: LivePick[]) => deriveDraft(config4, players, [], picks).integrityIssues;
+
+    it('accepts the planned batch', () => {
+      expect(issues(draft(config4, players, [], [], 's01'))).toEqual([]);
     });
-    const players = [makePlayer('p1', 5), makePlayer('p2', 4)];
 
-    // Valid review state passes
-    const validPreDraft: PreDraftPick[] = [
-      { slotKey: '2-t1', round: 2, teamId: 't1', playerId: 'p1', by: 'a', at: 1 },
-    ];
-    const validState = deriveDraft(baseConfig, players, validPreDraft, []);
-    expect(validateStartDraft(baseConfig, validState)).toEqual({ ok: true });
+    it('flags a trigger written without its expected sibling (incomplete run)', () => {
+      const t = first();
+      expect(issues([live(1, 1, t, 's01')])).toEqual(['Pick #1 is missing its sibling pick(s): Player s08 (round 3).']);
+    });
 
-    // Lowering rounds below an existing pre-draft round blocks starting the draft
-    const loweredRoundsConfig = { ...baseConfig, rounds: 1 };
-    const loweredState = deriveDraft(loweredRoundsConfig, players, validPreDraft, []);
-    expect(validateStartDraft(loweredRoundsConfig, loweredState).ok).toBe(false);
+    it('flags a linked pick that is not a sibling (out-of-turn grab)', () => {
+      const t = first();
+      const result = issues([live(1, 1, t, 's01'), live(2, 3, t, 's02', { linkedToPick: 1 })]);
+      expect(result).toContain('Sibling pick #2 (Player s02) is not a sibling of pick #1.');
+      expect(result).toContain('Sibling pick #2 placed Player s02 in round 3; expected Player s08 in round 3.');
+    });
 
-    // Removing a team with an existing pre-draft blocks starting the draft
-    const removedTeamConfig = { ...baseConfig, teams: [makeTeam('t2')] };
-    const removedTeamState = deriveDraft(removedTeamConfig, players, validPreDraft, []);
-    expect(validateStartDraft(removedTeamConfig, removedTeamState).ok).toBe(false);
+    it('flags a linked pick that is not directly after its trigger (non-contiguous)', () => {
+      const t = first();
+      const s1 = deriveDraft(config4, players, [], [live(1, 1, t, 's01')]);
+      // (also missing at #2, then an orphan link at #3)
+      const next = s1.nextTurn!.teamId;
+      const result = issues([live(1, 1, t, 's01'), live(2, 1, next, 's02'), live(3, 3, t, 's08', { linkedToPick: 1 })]);
+      expect(result).toContain('Pick #1 is missing its sibling pick(s): Player s08 (round 3).');
+      expect(result).toContain('Pick #3 is a sibling pick linked to #1, but it does not directly follow that pick\'s group.');
+    });
 
-    // Missing player referenced by a pre-draft blocks starting the draft
-    const missingPlayerState = deriveDraft(baseConfig, [makePlayer('p2', 4)], validPreDraft, []);
-    expect(validateStartDraft(baseConfig, missingPlayerState).ok).toBe(false);
+    it('flags a slot mismatch, a wrong team, a past round and an occupied slot', () => {
+      const t = first();
+      const other = config4.teams.map((x) => x.id).find((x) => x !== t)!;
+      expect(issues([live(1, 1, t, 's01'), live(2, 4, t, 's08', { linkedToPick: 1 })])).toContain(
+        'Sibling pick #2 placed Player s08 in round 4; expected Player s08 in round 3.',
+      );
+      expect(issues([live(1, 1, t, 's01'), live(2, 3, other, 's08', { linkedToPick: 1 })])).toContain(
+        'Sibling pick #2 is on a different team from its trigger pick #1.',
+      );
+      expect(issues([live(1, 1, t, 's01'), live(2, 1, t, 's08', { linkedToPick: 1 })])).toContain(
+        'Sibling pick #2 is in round 1, not a later round than pick #1.',
+      );
+      const occupied = deriveDraft(config4, players, [pre(3, t, 's12')], [live(1, 1, t, 's01'), live(2, 3, t, 's08', { linkedToPick: 1 })]);
+      expect(occupied.integrityIssues.some((m) => m.includes(`already occupied slot "3-${t}"`))).toBe(true);
+    });
 
-    // Wrong phase (setup / drafting) blocks starting the draft
-    expect(validateStartDraft({ ...baseConfig, phase: 'setup' }, validState).ok).toBe(false);
+    it('flags an extra linked pick beyond what the engine expects', () => {
+      const t = first();
+      const result = issues([
+        live(1, 1, t, 's01'),
+        live(2, 3, t, 's08', { linkedToPick: 1 }),
+        live(3, 4, t, 's10', { linkedToPick: 1 }),
+      ]);
+      expect(result).toContain('Sibling pick #3 was not expected: pick #1 places 1 sibling(s).');
+    });
+  });
+
+  it('property: random drafts built with planLivePick replay cleanly to completion', () => {
+    let seed = 7;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    for (let trial = 0; trial < 60; trial++) {
+      const teamCount = 2 + Math.floor(rand() * 5);
+      const rounds = 2 + Math.floor(rand() * 5);
+      const size = teamCount * rounds + Math.floor(rand() * 4) - 1;
+      const players = Array.from({ length: size }, (_, i) =>
+        makePlayer(`r${i}`, Math.round((1 + rand() * 4) * 10) / 10, rand() < 0.3 ? { siblingGroupId: `fam${Math.floor(rand() * 4)}` } : {}),
+      );
+      const config = makeConfig({
+        rounds,
+        teams: Array.from({ length: teamCount }, (_, i) => makeTeam(`T${i}`, i + 1)),
+        tieBreakSeed: `seed-${trial}`,
+      });
+      let picks: LivePick[] = [];
+      for (let guard = 0; guard < 200; guard++) {
+        const s = deriveDraft(config, players, [], picks);
+        expect(s.integrityIssues).toEqual([]);
+        if (s.isComplete) break;
+        const choice = s.availablePlayers[Math.floor(rand() * s.availablePlayers.length)];
+        const plan = planLivePick(config, s, choice.id, { by: 'c', at: 1 });
+        expect(plan.ok).toBe(true);
+        picks = [...picks, ...plan.picks];
+      }
+      const end = deriveDraft(config, players, [], picks);
+      expect(end.isComplete).toBe(true);
+      expect(Object.values(end.teamScores).every(Number.isFinite)).toBe(true);
+    }
+  });
+});
+
+describe('workflow helpers (D17, D20)', () => {
+  it('locks coaches 24 hours before the draft, never commissioners', () => {
+    const draftAt = Date.UTC(2027, 2, 7, 23, 0);
+    const coachLockAt = computeCoachLockAt(draftAt);
+    expect(draftAt - coachLockAt).toBe(COACH_LOCK_LEAD_MS);
+    const config = makeConfig({ phase: 'review', coachesCanView: true, draftAt, coachLockAt });
+    expect(coachesCanSuggest(config, coachLockAt - 1, false)).toBe(true);
+    expect(coachesCanSuggest(config, coachLockAt, false)).toBe(false);
+    expect(coachesCanSuggest({ ...config, coachLockedEarly: true }, coachLockAt - 1, false)).toBe(false);
+    expect(coachesCanSuggest(config, coachLockAt - 1, true)).toBe(false); // live picks exist
+    expect(coachesCanSuggest({ ...config, coachLockAt: null }, 0, false)).toBe(false); // no draft date yet
+    expect(coachesCanSuggest({ ...config, coachesCanView: false }, 0, false)).toBe(false);
+  });
+
+  it('shows "Team N" until a post-draft name is set', () => {
+    const team = makeTeam('t1', 4);
+    expect(teamDisplayName({}, team)).toBe('Team 4');
+    expect(teamDisplayName({ teamNames: { t1: ' Cardinals ' } }, team)).toBe('Cardinals');
+    expect(teamDisplayName({ teamNames: { t1: '  ' } }, team)).toBe('Team 4');
   });
 });
