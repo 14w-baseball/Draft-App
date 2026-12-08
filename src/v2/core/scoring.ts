@@ -243,7 +243,23 @@ export function computeAdjustmentForTargetRound(
 
   const prev = index > 0 ? others[index - 1].effectiveRating : null;
   const next = index < others.length ? others[index].effectiveRating : null;
-  return computeAdjustmentBetweenNeighbors(prev, next, player.rawOverall);
+  const base = computeAdjustmentBetweenNeighbors(prev, next, player.rawOverall);
+
+  // When both neighbours share one rating, the midpoint ties with them and the `id`
+  // tie-break can leave the player one place outside the round. Nudge by the smallest
+  // stored step (0.0001) and keep whichever lands in `targetRound`.
+  const rawOverall = player.rawOverall;
+  const roundFor = (adjustment: number): number => {
+    const candidate = { id: playerId, effectiveRating: round4(rawOverall + adjustment) };
+    const rank = others.filter((o) => compareByEffective(o, candidate) < 0).length;
+    return Math.floor(rank / divisor) + 1;
+  };
+  const nudges = movingUp ? [0, 0.0001, -0.0001] : [0, -0.0001, 0.0001];
+  for (const nudge of nudges) {
+    const adjustment = round4(base + nudge);
+    if (roundFor(adjustment) === targetRound) return adjustment;
+  }
+  return base;
 }
 
 // ---------------------------------------------------------------------------

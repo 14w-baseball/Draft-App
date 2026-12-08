@@ -220,6 +220,32 @@ describe('drag-to-rerank helpers (D13)', () => {
     expect(computeAdjustmentForTargetRound(pool, 'a', 9, 2)).toBeNull();
     expect(computeAdjustmentForTargetRound(pool, 'missing', 2, 2)).toBeNull();
   });
+
+  it('Move to Round still lands in the round when both neighbours are tied', () => {
+    // Same raw ratings; adjustments make c and d tie right at the R2/R3 boundary.
+    const adjust: Record<string, number> = { a: 5, b: 4, c: 3, d: 3, e: 1, z: 0 };
+    const players = Object.entries(adjust).map(([id, commishAdjustment]) => makePlayer(id, { commishAdjustment }));
+    const pool = scorePool(players, AAA, 2).players;
+    expect(pool.find((p) => p.id === 'z')?.fullPoolProjectedRound).toBe(3);
+
+    const up = computeAdjustmentForTargetRound(pool, 'z', 2, 2);
+    expect(up).not.toBeNull();
+    const after = scorePool(players.map((p) => (p.id === 'z' ? { ...p, commishAdjustment: up! } : p)), AAA, 2).players;
+    expect(after.find((p) => p.id === 'z')?.fullPoolProjectedRound).toBe(2);
+
+    // And moving a tied player down past an equal neighbour.
+    const tiedPlayers = Object.entries({ a: 5, b: 3, c: 3, d: 1 }).map(([id, commishAdjustment]) =>
+      makePlayer(id, { commishAdjustment }),
+    );
+    const tiedPool = scorePool(tiedPlayers, AAA, 1).players; // a, b, c, d (one team)
+    const down = computeAdjustmentForTargetRound(tiedPool, 'a', 3, 1);
+    const afterDown = scorePool(
+      tiedPlayers.map((p) => (p.id === 'a' ? { ...p, commishAdjustment: down! } : p)),
+      AAA,
+      1,
+    ).players;
+    expect(afterDown.find((p) => p.id === 'a')?.fullPoolProjectedRound).toBe(3);
+  });
 });
 
 describe('processPlayers', () => {
