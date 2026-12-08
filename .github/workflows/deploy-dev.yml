@@ -1,0 +1,97 @@
+# Deploys the v2 Firestore rules, indexes and TTL policies to the `draft-dev` database
+# (S7, D5). Manual only: Actions tab > "Deploy (dev)" > Run workflow, on main.
+#
+# Keyless: GitHub OIDC -> Google Workload Identity Federation -> `draft-deployer` service
+# account (set up once by scripts/gcp-dev-setup.sh). Repository variables, not secrets:
+#   GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT
+#
+# Never touches the v1 database: firebase.json lists only `draft-dev`. Production deploys
+# are added at S6 (cutover) as a separate job behind the `production` environment, which
+# needs M's approval.
+name: Deploy (dev)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy-dev:
+    name: Deploy Firestore rules + TTL to draft-dev
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      DATABASE: draft-dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check repository variables
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          missing=0
+          for v in PROJECT PROVIDER SA; do
+            if [ -z "${!v}" ]; then echo "::error::Repository variable for $v is not set. See docs/RUNBOOK.md §1."; missing=1; fi
+          done
+          exit $missing
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Same gate as CI: never deploy rules that fail their own tests.
+      - name: Type-check v2
+        run: npm run lint:v2
+
+      - name: Setup Java (Firestore emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Firestore rules + data tests (emulator)
+        run: npm run test:rules
+
+      - name: Authenticate to Google Cloud (OIDC, no keys)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      # Without this, `firebase deploy` would create a missing database in the default
+      # location instead of failing. scripts/gcp-dev-setup.sh creates it next to v1's.
+      - name: Check the dev database exists
+        run: |
+          gcloud firestore databases describe --database="$DATABASE" --project="${{ vars.GCP_PROJECT_ID }}" \
+            --format='table(name,locationId,type)' \
+            || { echo "::error::Database $DATABASE not found. Run scripts/gcp-dev-setup.sh first (docs/RUNBOOK.md §1)."; exit 1; }
+
+      - name: Deploy rules, indexes and TTL policies
+        run: npx firebase deploy --only firestore --project "${{ vars.GCP_PROJECT_ID }}" --non-interactive
+
+      - name: Show TTL policies now in effect
+        run: |
+          gcloud firestore fields ttls list --database="$DATABASE" --project="${{ vars.GCP_PROJECT_ID }}" \
+            --format='value(name,ttlConfig.state)' | tee ttl.txt
+          # A new policy shows CREATING for a while, then ACTIVE.
+          for g in divisions players preDraft picks taken slots members roundSuggestions; do
+            grep -q "/collectionGroups/$g/fields/expireAt" ttl.txt || { echo "::error::No TTL policy on $g.expireAt"; exit 1; }
+          done

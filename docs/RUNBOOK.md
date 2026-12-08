@@ -1,0 +1,224 @@
+# Draft App v2 — Operations Runbook
+
+For **M** (maintainer), league admins and commissioners. Covers the dev environment, a season from set-up to post-draft, draft-night recovery, backups and data retention.
+
+> **Status (S7):** the v2 screens arrive in S4/S5, so screen names below follow the signed-off mocks (`docs/mocks/`). Everything they call already exists and is tested (`src/v2/state`, `src/v2/data`, `firestore.v2.rules`). v1 keeps running unchanged until **S6 (cutover)**.
+
+---
+
+## 1. Dev environment (one-time set-up)
+
+**Where things live (D5, decided by M):** one Google Cloud / Firebase project, `gen-lang-client-0337267823` (the AI Studio project), with **two Firestore databases**:
+
+| Database | Used by | Rules |
+| :--- | :--- | :--- |
+| `ai-studio-2177fd45-…` (from `firebase-applet-config.json`) | **v1, live** | `firestore.rules` (v1). Never deployed by v2 tooling. |
+| `draft-dev` | **v2 dev** | `firestore.v2.rules`, deployed by the **Deploy (dev)** workflow. |
+
+Sign-in accounts (Firebase Auth) are shared by both, so the same Google or email-link account works everywhere.
+
+### 1.1 Create the database, backups and keyless deploy access
+
+1. Open **Google Cloud Shell** (console.cloud.google.com, the `>_` icon), signed in as a project Owner.
+2. Run:
+   ```bash
+   git clone https://github.com/14w-baseball/Draft-App.git && cd Draft-App
+   ```
+   ```bash
+   bash scripts/gcp-dev-setup.sh
+   ```
+   It is safe to run again, and it skips whatever already exists. It:
+   - creates the `draft-dev` database **in the same location as the v1 database**
+   - turns on **daily backups** of it, each kept for 14 days
+   - sets up **keyless sign-in from GitHub** (Workload Identity Federation), usable only from `main` of `14w-baseball/Draft-App`
+   - creates a `draft-deployer` service account that can deploy rules, indexes and TTL policies, and nothing else
+3. Copy the three values it prints into GitHub. Go to **Settings → Secrets and variables → Actions → Variables** (as *variables*, not secrets):
+   - `GCP_PROJECT_ID`
+   - `GCP_WORKLOAD_IDENTITY_PROVIDER`
+   - `GCP_DEPLOY_SERVICE_ACCOUNT`
+
+### 1.2 Turn on sign-in methods (Firebase console)
+
+Firebase console → **Authentication → Sign-in method**:
+- **Google**: enable it.
+- **Email/Password**: enable it, then enable **Email link (passwordless sign-in)**. v2 never uses passwords (D24).
+- **Authentication → Settings → Authorized domains**: add the domain the v2 dev site is served from (`localhost` is there by default).
+
+### 1.3 First deploy
+
+GitHub → **Actions → Deploy (dev) → Run workflow** (branch `main`). The job:
+1. Type-checks, then runs the full emulator suite (rules + data layer). Rules that fail their tests are never deployed.
+2. Signs in to Google Cloud without a key.
+3. Stops if `draft-dev` is missing, rather than letting the deploy create it in the wrong place.
+4. Deploys `firestore.v2.rules`, `firestore.v2.indexes.json` and the **TTL policies**.
+5. Lists the TTL policies and **fails if any collection is missing one**.
+
+TTL policies show `CREATING` for a while after the first deploy, then `ACTIVE`. To check them later from Cloud Shell:
+```bash
+gcloud firestore fields ttls list --database=draft-dev --project=gen-lang-client-0337267823
+```
+
+### 1.4 Make yourself the first league admin
+
+The rules let only a league admin write `config/app`, so the first one is added by hand:
+
+Firebase console → **Firestore** → choose database **`draft-dev`** → **Start collection** `config` → document ID `app`:
+
+| Field | Type | Value |
+| :--- | :--- | :--- |
+| `superAdminEmails` | array | your sign-in email, **lowercase** |
+| `seasons` | array | one map: `id` = `2027_SPRING`, `year` = `2027` (number), `type` = `SPRING`, `label` = `Spring 2027` |
+| `activeSeasonId` | string | `2027_SPRING` |
+
+Everything after this happens in **League HQ** (§3). Don't put real families' data in `draft-dev` until S8 says so; use the synthetic fixtures.
+
+### 1.5 Run the v2 app against dev
+
+```bash
+VITE_FIRESTORE_DATABASE_ID=draft-dev npm run dev
+```
+`VITE_FIRESTORE_DATABASE_ID` chooses the database; without it the app uses the v1 database from `firebase-applet-config.json`. For fully offline work, use the emulators instead: run `firebase emulators:start`, then
+
+```bash
+VITE_FIRESTORE_DATABASE_ID=draft-dev VITE_USE_EMULATORS=true npm run dev
+```
+
+Keep the database ID: `firebase.json` attaches `firestore.v2.rules` to `draft-dev` only, so without it the emulator serves the v1 database with no v2 rules.
+
+---
+
+## 2. Changing the rules
+
+1. Edit `firestore.v2.rules`, adding a rules test for every new allow or deny (`tests/rules/`).
+2. Open a PR. CI (`verify`) runs the emulator suite, and the other agent reviews it.
+3. After M merges, run **Deploy (dev)**.
+
+Production deploys are added at **S6**, as a separate job behind a GitHub **`production` environment** that needs M's approval.
+
+---
+
+## 3. Season set-up (league admin)
+
+In **League HQ**:
+1. **New season**, e.g. Spring 2027. Make it the **active season**; the sign-in panel and role cards follow it.
+2. **Create division** for each division that's running (AAA first). It starts in **Review** with 10 rounds and a random tie-break seed.
+3. **Add commissioner** to each division: name + email. The card shows **Invite sent** until they first sign in, then **✓ Signed in**.
+4. **League admins**: add a backup admin. You can't remove the last admin, or yourself.
+
+Each person signs in with Google or an emailed link. With one role they go straight in; with several (say, commissioner + coach) they choose every time (D24).
+
+---
+
+## 4. Commissioner: the five stages (D20)
+
+| Stage | What to do | What locks |
+| :--- | :--- | :--- |
+| **1. Review** | Import players (re-importing the same IDs updates them), score everyone, and resolve pitching for pitching divisions: a pitching score or *Cannot Pitch* (D18). Re-rank with drag or **Move to Round** (D13). | — |
+| **2. Board set up** | **Teams & coaches**: teams, practice days, coaches. Coaches' sign-in access follows this list automatically (D17). Place coaches' kids as **pre-draft picks**. Set the **draft date & time**; the coach lock becomes 24 h before it. | — |
+| **3. Open to coaches** | Turn on **Coaches can view**. Coaches see the board and players read-only and can **Suggest Round** with a short note (500 characters max). Triage suggestions in the inbox. | — |
+| **4. Locked for coaches** | Automatic at **draft time − 24 h**, or press **Lock now**. Coaches can still view, but can no longer suggest. | Coach suggestions |
+| **5. Draft** | **Start draft**. It is refused, with the names, while anyone has **no scores** or (in pitching divisions) **no pitching result**. It warns if a pre-drafted player's sibling is still in the pool. | Player ratings and order; Teams & coaches; pre-draft picks; the seed |
+
+**Re-roll seed** (tie-breaks, D1) is available until Start draft.
+
+---
+
+## 5. Draft night
+
+### Before
+- At least **two commissioner devices** signed in, plus a league admin reachable.
+- **Export** a JSON backup and the Board CSV (§7).
+- Check the board has **no integrity banner**.
+
+### Picking
+- Click a player to open **Details**, then **Draft to {team}**. Clicking a card never drafts.
+- **Practice-day conflict**: you are asked to confirm, and the override is recorded on the pick.
+- **Siblings (D9)**: drafting one sibling places up to 2 others on the same team in later open rounds, in the **same save**. The preview lists any sibling who couldn't be placed.
+- **Two commissioners click at once**: one pick saves; the other sees *"Another pick was saved first. The board has updated; check who is on the clock and try again."* Nothing is double-filled.
+
+### Undo
+**Undo last pick** removes the last pick **and any siblings placed with it**, together. Repeat it to go further back, including across rounds.
+
+### Wi-Fi drops / refresh
+- The **offline indicator** shows when the device is offline or showing saved data. A pick made offline shows straight away as **pending** and saves when the connection returns.
+- If another device filled that spot meanwhile, the offline pick is **refused on reconnect** and the board corrects itself. Re-pick from the updated board.
+- Refreshing or closing the tab is safe: the board is rebuilt from the saved pick log.
+- If one device stays confused, use another commissioner device. The board is identical everywhere.
+
+### Integrity banner
+Picks are refused with *"Board has integrity issues (…). Undo or resolve before making new picks."* Shown when the saved picks don't add up, for example a pick naming a player who was deleted by hand. **Picks are blocked** until it is fixed. Usually the fix is to **Undo** the last pick. If that doesn't clear it, call the league admin (see Emergency stop).
+
+### Emergency stop
+- **Before the first live pick**, a commissioner can **Stop draft**, which goes back to Board set up (`review`). Use it when Start draft was pressed too early, or a player's scores turn out to be missing or wrong:
+  1. Stop draft.
+  2. Fix the player: score them, set pitching, or remove them.
+  3. Start draft again.
+- **After picks exist**, only a **league admin** can stop the draft. While stopped with picks, players' ratings, order and the board stay frozen. Only **name, notes, special considerations, availability, field position and potential pick** can be edited. Then Start draft resumes from the same pick log.
+
+---
+
+## 6. After the draft
+
+- **Team names**: enter real names (D17). The board, coach views and exports switch from *Team N*.
+- **Trades** (Phase 2, S4b): not in the MVP.
+- **Exports** (§7): download the Board, Rosters and Player Details CSVs, plus a JSON backup.
+
+---
+
+## 7. Exports and backups
+
+**In the app (any time, by a commissioner):**
+
+| Export | File | Contents |
+| :--- | :--- | :--- |
+| Board CSV | `AAA_2027_SPRING_board_<date>.csv` | Grid of names, plus Total / Player Count / Avg Min-Max per team |
+| Rosters CSV | `…_rosters_<date>.csv` | Each team's players: round, pick #, how placed (pre-draft / live / sibling of pick N) |
+| Player Details CSV | `…_players_<date>.csv` | Every player, all ratings and scores, and where they went |
+| JSON backup | `…_backup_<date>.json` | Everything stored for the division; restores the identical board |
+
+CSV cells that start with `= + - @` get a leading `'`, so a spreadsheet can't run them as formulas.
+
+**Daily database backups** (set up by §1.1) are kept for 14 days. To restore one, from Cloud Shell:
+```bash
+gcloud firestore backups list --location=<database location> --project=gen-lang-client-0337267823
+```
+```bash
+gcloud firestore databases restore --source-backup=<backup name from the list> --destination-database=draft-dev-restore --project=gen-lang-client-0337267823
+```
+A restore always goes into a **new** database. Check it with `VITE_FIRESTORE_DATABASE_ID=draft-dev-restore npm run dev`, then decide what to copy back.
+
+---
+
+## 8. Data retention (D15)
+
+- Every v2 document carries `expireAt` = **season end + 2 years**, and never less than one year from the write. Season end defaults to 31 July (spring) or 31 December (fall).
+- **Firestore TTL** deletes documents after `expireAt`, usually within a day or so of it. Policies cover `divisions`, `players`, `preDraft`, `picks`, `taken`, `slots`, `members` and `roundSuggestions`, as set in `firestore.v2.indexes.json` and checked by the deploy.
+- The rules refuse any write whose `expireAt` is less than a year away, so TTL can never remove active-season data.
+- `expireAt` is not indexed, which is Google's advice for TTL fields.
+- New collections (trades, tryouts, league history) must be added to `firestore.v2.indexes.json` when they land.
+
+---
+
+## 9. Production and cutover (S6, later)
+
+Planned, not done yet:
+1. Archive a v1 export (D4).
+2. Promote `firestore.v2.rules` → `firestore.rules` and point the production entry in `firebase.json` at the production database.
+3. Add the gated `production` deploy job (M approves each run).
+4. Run this runbook's §1.3–1.4 checks against production.
+
+---
+
+## 10. Messages and what they mean
+
+| Message | Meaning / what to do |
+| :--- | :--- |
+| *Your commissioner has not opened the board to coaches yet.* | Coach signed in before **Coaches can view** was turned on. |
+| *You're not set up yet* | Signed in, but this email has no role in the active season. Check the email under Teams & coaches or League HQ. |
+| *That sign-in link has expired or was already used. Request a new one.* | Send a new link; each link works once and expires. |
+| *Another pick was saved first…* | Two devices picked at once, or an offline pick lost. Check the clock and pick again. |
+| *Picks exist; only a league admin can stop the draft now.* | Call the league admin (§5 Emergency stop). |
+| *The draft has started; this is frozen.* / *players are frozen* | Set-up and ratings lock at Start draft. Stop the draft first if no picks exist. |
+| *N player(s) have no scores yet (…)* / *need a pitching score or "Cannot Pitch"* | Start draft refused. Score them or remove them, then try again. |
+| *Board has integrity issues (…). Undo or resolve before making new picks.* | The saved picks don't add up (§5 Integrity banner). Undo, or call the league admin. |
+| *Suggestions are closed.* | The coach lock has passed, **Lock now** was pressed, or picks exist. |
