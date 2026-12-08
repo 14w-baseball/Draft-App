@@ -25,13 +25,16 @@ SA="${SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
 say() { printf '\n== %s\n' "$*"; }
 gc() { gcloud --project="$PROJECT" --quiet "$@"; }
 
+say "Enabling APIs (no-op if already on)"
+# cloudresourcemanager: firebase deploy looks up the project number for a named database,
+# and the deployer can't enable APIs itself.
+gc services enable firestore.googleapis.com firebaserules.googleapis.com \
+  iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com serviceusage.googleapis.com \
+  cloudresourcemanager.googleapis.com
+
 say "Project $PROJECT"
 PROJECT_NUMBER="$(gc projects describe "$PROJECT" --format='value(projectNumber)')"
 echo "Project number: $PROJECT_NUMBER"
-
-say "Enabling APIs (no-op if already on)"
-gc services enable firestore.googleapis.com firebaserules.googleapis.com \
-  iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com serviceusage.googleapis.com
 
 say "1. Firestore database '$DEV_DATABASE'"
 if gc firestore databases describe --database="$DEV_DATABASE" >/dev/null 2>&1; then
@@ -69,12 +72,16 @@ say "3c. Service account '$SA_NAME'"
 if ! gc iam service-accounts describe "$SA" >/dev/null 2>&1; then
   gc iam service-accounts create "$SA_NAME" --display-name="Draft-App Firestore deployer"
 fi
-# Deploy rules (firebaserules.admin), indexes + TTL (datastore.indexAdmin), check the
-# database exists (datastore.viewer), and call the APIs (serviceUsageConsumer).
-for ROLE in roles/firebaserules.admin roles/datastore.indexAdmin roles/datastore.viewer roles/serviceusage.serviceUsageConsumer; do
+# Deploy rules (firebaserules.admin); indexes, TTL and the database-exists check
+# (datastore.indexAdmin, which has databases.getMetadata but no document reads); call the
+# APIs (serviceUsageConsumer). Deliberately NOT datastore.viewer: that reads every document.
+for ROLE in roles/firebaserules.admin roles/datastore.indexAdmin roles/serviceusage.serviceUsageConsumer; do
   gc projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role="$ROLE" --condition=None >/dev/null
   echo "granted $ROLE"
 done
+# An earlier draft of this script granted datastore.viewer; take it back if present.
+gc projects remove-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
+  --role=roles/datastore.viewer --condition=None >/dev/null 2>&1 && echo "removed roles/datastore.viewer" || true
 gc iam service-accounts add-iam-policy-binding "$SA" \
   --role=roles/iam.workloadIdentityUser \
   --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/${REPO}" >/dev/null

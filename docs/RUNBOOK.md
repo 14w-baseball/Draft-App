@@ -77,7 +77,13 @@ Everything after this happens in **League HQ** (§3). Don't put real families' d
 ```bash
 VITE_FIRESTORE_DATABASE_ID=draft-dev npm run dev
 ```
-`VITE_FIRESTORE_DATABASE_ID` chooses the database; without it the app uses the v1 database from `firebase-applet-config.json`. For fully offline work, use the emulators instead (`VITE_USE_EMULATORS=true`, with `firebase emulators:start`).
+`VITE_FIRESTORE_DATABASE_ID` chooses the database; without it the app uses the v1 database from `firebase-applet-config.json`. For fully offline work, use the emulators instead: run `firebase emulators:start`, then
+
+```bash
+VITE_FIRESTORE_DATABASE_ID=draft-dev VITE_USE_EMULATORS=true npm run dev
+```
+
+Keep the database ID: `firebase.json` attaches `firestore.v2.rules` to `draft-dev` only, so without it the emulator serves the v1 database with no v2 rules.
 
 ---
 
