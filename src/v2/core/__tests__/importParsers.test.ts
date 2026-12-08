@@ -1,0 +1,647 @@
+import { describe, expect, it } from 'vitest';
+import {
+  enrollmentRecordsToPlayers,
+  mapDivisionName,
+  parseCsvText,
+  parseEnrollmentCsv,
+  parsePriorEvalSheet,
+  parseTeamsCoachesSheet,
+} from '../importParsers';
+import { SCORING_PROFILES, scorePool } from '../scoring';
+
+function makeSequentialIdGen(prefix = 'id'): () => string {
+  let n = 0;
+  return () => `${prefix}-${++n}`;
+}
+
+describe('parseCsvText', () => {
+  it('handles UTF-8 BOM, quoted commas, escaped quotes, embedded newlines, and CRLF', () => {
+    const csv = [
+      '\uFEFFName,Notes,Days',
+      '"Mercer, Alex","Throws ""hard""\nand listens well","Mon, Wed"',
+      '',
+      '   ,  ,  ',
+      'Jordan Kim,Solid glove,Tue',
+    ].join('\r\n');
+
+    expect(parseCsvText(csv)).toEqual([
+      ['Name', 'Notes', 'Days'],
+      ['Mercer, Alex', 'Throws "hard"\nand listens well', 'Mon, Wed'],
+      ['Jordan Kim', 'Solid glove', 'Tue'],
+    ]);
+  });
+
+  it('preserves interior empty cells for merged-header rows', () => {
+    const csv = ',,Hitting,,Fielding,\nPlayer Name,Unavailable,Power,Contact,Infield,Outfield\n';
+    expect(parseCsvText(csv)).toEqual([
+      ['', '', 'Hitting', '', 'Fielding', ''],
+      ['Player Name', 'Unavailable', 'Power', 'Contact', 'Infield', 'Outfield'],
+    ]);
+  });
+});
+
+describe('parsePriorEvalSheet', () => {
+  it('parses 2-row merged headers, typos (Aggresiveness, Unavaiable), trailing spaces, and keeps unrated pitching null', () => {
+    const rows = [
+      [
+        '',
+        '',
+        'Hitting ',
+        '',
+        'Fielding',
+        '',
+        'Throwing',
+        '',
+        'Baserunning',
+        '',
+        'Pitching',
+        '',
+        '',
+        'Catching',
+        '',
+        '',
+        '',
+        '',
+        '',
+      ],
+      [
+        'Player Name ',
+        'Unavaiable ',
+        'Power',
+        'Contact',
+        'Infield',
+        'Outfield',
+        'Accuracy',
+        'Power',
+        'Speed',
+        'Aggresiveness ',
+        'Pitcher',
+        'Speed',
+        'Strikes',
+        'Catcher',
+        'Awareness',
+        'Maturity',
+        'New to AAA ',
+        'Notes ',
+        'Special Needs ',
+      ],
+      [
+        '  Alex Mercer  ',
+        ' Mon / Wed ',
+        '4',
+        '5',
+        '4',
+        '3',
+        '4',
+        '4',
+        '5',
+        '4',
+        'Pitched',
+        '4',
+        '3',
+        'Yes',
+        'High',
+        'High',
+        'No',
+        ' Strong arm ',
+        ' Inhaler in bag ',
+      ],
+      [
+        'Devon Brooks',
+        'None',
+        '3',
+        '3',
+        '3',
+        '3',
+        '3',
+        '3',
+        '3',
+        '3',
+        '',
+        '',
+        '',
+        'Cannot Catch',
+        'Medium',
+        'Medium',
+        'New to AAA',
+        'Moved up from AA',
+        '',
+      ],
+      [
+        'Quinn Alvarez',
+        'Tue',
+        '4',
+        '4',
+        '3',
+        '4',
+        '4',
+        '3',
+        '4',
+        '4',
+        'Cannot Pitch',
+        'N/A',
+        '-',
+        'No',
+        'High',
+        'Medium',
+        'No',
+        '',
+        '',
+      ],
+      [
+        'Morgan Patel',
+        'TBD',
+        '3.5',
+        '4',
+        '3',
+        '3',
+        '3',
+        '3',
+        '4',
+        '3',
+        'Can Pitch, But Did Not Pitch',
+        '3',
+        '4',
+        'Catcher',
+        '',
+        '',
+        'No',
+        '',
+        '',
+      ],
+    ];
+
+    const result = parsePriorEvalSheet(rows, { generateId: makeSequentialIdGen('p') });
+    expect(result.warnings).toEqual([]);
+    expect(result.players).toHaveLength(4);
+
+    const [alex, devon, quinn, morgan] = result.players;
+    expect(alex.name).toBe('Alex Mercer');
+    expect(alex.unavailableDays).toEqual(['MON', 'WED']);
+    expect(alex.powerH).toBe(4);
+    expect(alex.contactH).toBe(5);
+    expect(alex.powerT).toBe(4);
+    expect(alex.aggrB).toBe(4);
+    expect(alex.pitcherStatus).toBe('Pitched');
+    expect(alex.speedP).toBe(4);
+    expect(alex.strikesP).toBe(3);
+    expect(alex.isCatcher).toBe(true);
+    expect(alex.newToDivision).toBe(false);
+    expect(alex.notes).toBe('Strong arm');
+    expect(alex.specialNeeds).toBe('Inhaler in bag');
+
+    // Unrated pitching stays null and pitcherStatus stays "" (never defaulted to "No" or 1)
+    expect(devon.pitcherStatus).toBe('');
+    expect(devon.speedP).toBeNull();
+    expect(devon.strikesP).toBeNull();
+    expect(devon.isCatcher).toBe(false);
+    expect(devon.newToDivision).toBe(true);
+
+    // "Cannot Pitch" keeps unrated speed/strikes as null (scoring.ts resolves to 1)
+    expect(quinn.pitcherStatus).toBe('Cannot Pitch');
+    expect(quinn.speedP).toBeNull();
+    expect(quinn.strikesP).toBeNull();
+
+    // "Can Pitch, But Did Not Pitch" retains rated pitching scores
+    expect(morgan.pitcherStatus).toBe('Can Pitch, But Did Not Pitch');
+    expect(morgan.speedP).toBe(3);
+    expect(morgan.strikesP).toBe(4);
+    expect(morgan.isCatcher).toBe(true);
+
+    // End-to-end check with scoring engine: Devon flags needsPitchingEval without NaN
+    const scored = scorePool(result.players, SCORING_PROFILES.aaa, 4);
+    const devonScored = scored.players.find((p) => p.id === devon.id)!;
+    const quinnScored = scored.players.find((p) => p.id === quinn.id)!;
+    expect(devonScored.needsPitchingEval).toBe(true);
+    expect(devonScored.rawOverall).not.toBeNull();
+    expect(Number.isFinite(devonScored.normalizedScore)).toBe(true);
+    expect(quinnScored.needsPitchingEval).toBe(false);
+  });
+
+  it('parses 3-row headers (title banner + category row + sub-headers) and carries down blank Col 0/1 team cells', () => {
+    const rows = [
+      ['Spring 2026 AAA End-of-Season Evaluations', '', '', '', '', '', '', '', '', '', '', ''],
+      ['Team', 'Coach', '', '', 'Hitting', '', 'Fielding', '', 'Throwing', '', 'Baserunning', ''],
+      ['', '', 'Player Name', 'Unavailable', 'Power', 'Contact', 'Infield', 'Outfield', 'Accuracy', 'Power', 'Speed', 'Aggresiveness'],
+      ['Blue Jays', 'Coach A', 'Sam Parker', 'Fri', '4', '4', '3', '3', '3', '4', '4', '3'],
+      ['', '', 'Riley Parker', 'None', '3', '4', '3', '3', '3', '3', '3', '3'],
+      ['', '', 'Avery Chen', 'Thu', '5', '4', '4', '4', '4', '4', '5', '4'],
+      ['Cardinals', 'Coach B', 'Noah Morales', 'Mon', '4', '3', '4', '4', '4', '3', '4', '4'],
+      ['', '', 'Mia Santos', 'None', '3', '3', '3', '3', '3', '3', '3', '3'],
+    ];
+
+    const result = parsePriorEvalSheet(rows, { generateId: makeSequentialIdGen('p') });
+    expect(result.warnings).toEqual([]);
+    expect(result.players.map((p) => p.name)).toEqual([
+      'Sam Parker',
+      'Riley Parker',
+      'Avery Chen',
+      'Noah Morales',
+      'Mia Santos',
+    ]);
+    expect(result.rowMeta.map((m) => m.priorTeam)).toEqual([
+      'Blue Jays',
+      'Blue Jays',
+      'Blue Jays',
+      'Cardinals',
+      'Cardinals',
+    ]);
+  });
+
+  it('parses 3-row vertically merged headers where Team and Player Name sit on row 0', () => {
+    const rows = [
+      ['Team', 'Player Name', 'Offense', '', 'Defense', ''],
+      ['', '', 'Hitting', '', 'Fielding', ''],
+      ['', '', 'Power', 'Contact', 'Infield', 'Outfield'],
+      ['Tigers', 'Casey Doyle', '4', '5', '4', '4'],
+      ['', 'Jamie Lin', '3', '3', '4', '3'],
+    ];
+
+    const result = parsePriorEvalSheet(rows, { generateId: makeSequentialIdGen('p') });
+    expect(result.players).toHaveLength(2);
+    expect(result.players[0].powerH).toBe(4);
+    expect(result.players[0].contactH).toBe(5);
+    expect(result.players[0].infieldF).toBe(4);
+    expect(result.players[0].outfieldF).toBe(4);
+    expect(result.rowMeta.map((m) => m.priorTeam)).toEqual(['Tigers', 'Tigers']);
+  });
+
+  it('parses 1-row flat sheets with duplicate bare Power and Speed columns cleanly', () => {
+    const csv = [
+      'Player Name,Unavailable,Power,Contact,Infield,Outfield,Accuracy,Power,Speed,Aggresiveness,Pitcher,Speed,Strikes,Catcher',
+      'Logan Grant,Wed,5,4,4,3,4,2,5,4,Pitched,3,4,No',
+    ].join('\n');
+
+    const result = parsePriorEvalSheet(csv, { generateId: makeSequentialIdGen('p') });
+    expect(result.warnings).toEqual([]);
+    expect(result.players).toHaveLength(1);
+    const p = result.players[0];
+    expect(p.powerH).toBe(5);
+    expect(p.powerT).toBe(2);
+    expect(p.speedB).toBe(5);
+    expect(p.speedP).toBe(3);
+    expect(p.strikesP).toBe(4);
+  });
+
+  it('detects trailing `*` siblings, strips `*` from names, groups by last name, and warns on orphan `*`', () => {
+    const csv = [
+      'Player Name,Power H,Contact H,Pitcher,Speed P,Strikes P',
+      'Alex Rivera*,4,4,Pitched,4,4',
+      'Sam Rivera *,3,3,Cannot Pitch,,',
+      'Jordan Lee Jr.*,5,4,Pitched,5,4',
+      'Taylor Lee*,4,3,Cannot Pitch,,',
+      'Jamie Lee**,3,3,Cannot Pitch,,',
+      'Solo Foster*,4,4,Pitched,3,3',
+      'Regular Foster,3,3,Cannot Pitch,,',
+    ].join('\n');
+
+    const result = parsePriorEvalSheet(csv, { generateId: makeSequentialIdGen('id') });
+    const byName = new Map(result.players.map((p) => [p.name, p]));
+
+    // Asterisks stripped from stored names
+    expect(byName.has('Alex Rivera')).toBe(true);
+    expect(byName.has('Sam Rivera')).toBe(true);
+    expect(byName.has('Jordan Lee Jr.')).toBe(true);
+    expect(byName.has('Taylor Lee')).toBe(true);
+    expect(byName.has('Jamie Lee')).toBe(true);
+    expect(byName.has('Solo Foster')).toBe(true);
+
+    // Twins share one siblingGroupId
+    const riveraGroup = byName.get('Alex Rivera')!.siblingGroupId;
+    expect(riveraGroup).toBeTruthy();
+    expect(byName.get('Sam Rivera')!.siblingGroupId).toBe(riveraGroup);
+
+    // Triplets (including Jr. suffix) share a distinct siblingGroupId
+    const leeGroup = byName.get('Jordan Lee Jr.')!.siblingGroupId;
+    expect(leeGroup).toBeTruthy();
+    expect(leeGroup).not.toBe(riveraGroup);
+    expect(byName.get('Taylor Lee')!.siblingGroupId).toBe(leeGroup);
+    expect(byName.get('Jamie Lee')!.siblingGroupId).toBe(leeGroup);
+    expect(result.siblingGroups[leeGroup!]).toHaveLength(3);
+
+    // Unmatched single `*` emits a warning and does not attach to unmarked same-last-name player
+    expect(byName.get('Solo Foster')!.siblingGroupId).toBeUndefined();
+    expect(byName.get('Regular Foster')!.siblingGroupId).toBeUndefined();
+    expect(result.warnings.some((w) => w.includes('Solo Foster'))).toBe(true);
+  });
+
+  it('preserves existing UUIDs on re-import and warns on out-of-range rating cells', () => {
+    const csv = [
+      'Player Name,Power H,Contact H',
+      'Alex Mercer,4,7',
+      'New Kid,0,bad',
+    ].join('\n');
+
+    const result = parsePriorEvalSheet(csv, {
+      existingPlayers: [{ id: 'existing-uuid-alex', name: 'Alex Mercer' }],
+      generateId: makeSequentialIdGen('new'),
+    });
+
+    expect(result.players[0].id).toBe('existing-uuid-alex');
+    expect(result.players[0].powerH).toBe(4);
+    expect(result.players[0].contactH).toBeNull();
+    expect(result.players[1].powerH).toBeNull();
+    expect(result.players[1].contactH).toBeNull();
+    expect(result.warnings).toHaveLength(2);
+  });
+});
+
+describe('parseEnrollmentCsv (in-browser PII stripping)', () => {
+  it('maps all 4 division names accurately and checks AAA before AA', () => {
+    expect(mapDivisionName('Spring 2027 - AAA Baseball')).toBe('aaa');
+    expect(mapDivisionName('AA Minors')).toBe('aa');
+    expect(mapDivisionName('Majors 12U')).toBe('majors');
+    expect(mapDivisionName('Pony 14U')).toBe('pony');
+    expect(mapDivisionName('T-Ball 6U')).toBeNull();
+  });
+
+  it('strips all family PII (address, phone, parent email/name, payment, waivers, full DOB) and keeps only safe fields', () => {
+    const syntheticEnrollmentCsv = [
+      [
+        'Order ID',
+        'Order Status',
+        'Division Name',
+        'Player First Name',
+        'Player Last Name',
+        'Player Birth Date',
+        'Street Address',
+        'City',
+        'State',
+        'Postal Code',
+        'Home Phone',
+        'Cell Phone',
+        'Parent 1 First Name',
+        'Parent 1 Last Name',
+        'Parent 1 Email',
+        'Parent 2 Email',
+        'Order Total',
+        'Amount Paid',
+        'Waiver Signed',
+        'Medical Release Signature',
+        'Unavailable Days',
+        'Play Up Request',
+        'Eval Date',
+        'New to Division',
+        'Special Needs',
+      ].join(','),
+      [
+        'ORD-99812',
+        'Paid',
+        'Spring 2027 - AAA',
+        'Alex',
+        'Mercer',
+        '04/17/2017',
+        '"742 Evergreen Terrace"',
+        'Springfield',
+        'PA',
+        '15217',
+        '555-0101',
+        '555-0199',
+        'Pat',
+        'Mercer',
+        'pat.mercer.private@example.com',
+        'sam.mercer.private@example.com',
+        '$185.00',
+        '$185.00',
+        'Signed by Pat Mercer',
+        'PAT_MERCER_SIG_2027',
+        'Tue/Thu',
+        'Yes',
+        '2027-03-06',
+        'Yes',
+        'Peanut allergy',
+      ].join(','),
+      [
+        'ORD-99813',
+        'Cancelled',
+        'Spring 2027 - AAA',
+        'Dropped',
+        'Player',
+        '08/22/2017',
+        '100 Main St',
+        'Springfield',
+        'PA',
+        '15218',
+        '555-0102',
+        '555-0188',
+        'Chris',
+        'Dropped',
+        'chris.dropped@example.com',
+        '',
+        '$185.00',
+        '$0.00',
+        'Yes',
+        'SIG',
+        'None',
+        'No',
+        '2027-03-06',
+        'No',
+        '',
+      ].join(','),
+      [
+        'ORD-99814',
+        'Active',
+        'T-Ball 6U',
+        'Tiny',
+        'Slugger',
+        '05/01/2021',
+        '200 Oak Ave',
+        'Springfield',
+        'PA',
+        '15217',
+        '555-0103',
+        '555-0177',
+        'Lee',
+        'Slugger',
+        'lee.slugger@example.com',
+        '',
+        '$95.00',
+        '$95.00',
+        'Yes',
+        'SIG',
+        'None',
+        'No',
+        '',
+        'Yes',
+        '',
+      ].join(','),
+      [
+        'ORD-99815',
+        'Completed',
+        'AA Baseball',
+        'Jordan',
+        'Rivera',
+        '2018-11-03',
+        '300 Elm Rd',
+        'Springfield',
+        'PA',
+        '15217',
+        '555-0104',
+        '555-0166',
+        'Dana',
+        'Rivera',
+        'dana.rivera@example.com',
+        '',
+        '$165.00',
+        '$165.00',
+        'Yes',
+        'DANA_SIG',
+        'None',
+        'No',
+        '2027-03-07',
+        'No',
+        '',
+      ].join(','),
+    ].join('\n');
+
+    const result = parseEnrollmentCsv(syntheticEnrollmentCsv);
+
+    expect(result.records).toHaveLength(2);
+    expect(result.byDivision.aaa).toHaveLength(1);
+    expect(result.byDivision.aa).toHaveLength(1);
+    expect(result.skippedInactiveCount).toBe(1);
+    expect(result.skippedOtherDivisionCount).toBe(1);
+
+    const alex = result.byDivision.aaa[0];
+    expect(alex).toEqual({
+      name: 'Alex Mercer',
+      division: 'aaa',
+      birthYear: 2017,
+      unavailableDays: ['TUE', 'THU'],
+      availabilityRaw: 'Tue/Thu',
+      isPlayUpRequest: true,
+      evalDate: '2027-03-06',
+      newToDivision: true,
+      specialNeeds: 'Peanut allergy',
+    });
+
+    // Full serialized output must contain ZERO synthetic family PII values!
+    const serialized = JSON.stringify(result);
+    const forbiddenPiiValues = [
+      'ORD-99812',
+      '742 Evergreen Terrace',
+      'Springfield',
+      '15217',
+      '555-0101',
+      '555-0199',
+      'pat.mercer.private@example.com',
+      'sam.mercer.private@example.com',
+      '$185.00',
+      'Signed by Pat Mercer',
+      'PAT_MERCER_SIG_2027',
+      '04/17/2017',
+      '04/17',
+      '2018-11-03',
+      '11-03',
+      'dana.rivera@example.com',
+    ];
+    for (const secret of forbiddenPiiValues) {
+      expect(serialized).not.toContain(secret);
+    }
+
+    // Stripped columns audit includes every family PII header plus full DOB
+    expect(result.strippedColumns).toEqual(
+      expect.arrayContaining([
+        'Order ID',
+        'Player Birth Date',
+        'Street Address',
+        'City',
+        'Postal Code',
+        'Home Phone',
+        'Cell Phone',
+        'Parent 1 Email',
+        'Parent 2 Email',
+        'Order Total',
+        'Amount Paid',
+        'Waiver Signed',
+        'Medical Release Signature',
+      ]),
+    );
+
+    // Converting to v2 Player docs leaves all skills null (unscored)
+    const players = enrollmentRecordsToPlayers(result.byDivision.aaa, {
+      generateId: makeSequentialIdGen('enr'),
+    });
+    expect(players).toHaveLength(1);
+    expect(players[0].id).toBe('enr-1');
+    expect(players[0].powerH).toBeNull();
+    expect(players[0].speedP).toBeNull();
+    expect(players[0].pitcherStatus).toBe('');
+    expect(players[0].specialNeeds).toBe('Peanut allergy');
+  });
+
+  it('supports optional single-division filtering', () => {
+    const csv = [
+      'Division Name,Player First Name,Player Last Name',
+      'AA,One,Player',
+      'AAA,Two,Player',
+      'Majors,Three,Player',
+    ].join('\n');
+
+    const result = parseEnrollmentCsv(csv, { division: 'aaa' });
+    expect(result.records.map((r) => r.name)).toEqual(['Two Player']);
+    expect(result.skippedOtherDivisionCount).toBe(2);
+  });
+});
+
+describe('parseTeamsCoachesSheet (D17)', () => {
+  it('groups one-row-per-coach into Team[] with normalized practice days, lowercase emails, and summary counts', () => {
+    const csv = [
+      'Team #,Practice day,Coach first name,Coach last name,Coach email',
+      '1,Fri,Priya,Subramanian,Priya.Subramanian@Example.com',
+      '1,Fri,Dan,Jones,dan.jones@example.com',
+      '2,Mon,Luis,Rivera,luis.rivera@example.com',
+      ',,Mei,Chen,mei.chen@example.com',
+      'Team 3,Tuesday,Sam,Lee,sam.lee@example.com',
+      '3,,Ada,Okafor,ada.okafor@example.com',
+      '4,Wed,Raj,Patel,raj.patel@example.com',
+    ].join('\n');
+
+    const result = parseTeamsCoachesSheet(csv, { generateId: makeSequentialIdGen('team') });
+    expect(result.warnings).toEqual([]);
+    expect(result.teams).toHaveLength(4);
+    expect(result.coachCount).toBe(7);
+    expect(result.practiceDayCount).toBe(4);
+
+    expect(result.teams[0]).toEqual({
+      id: 'team-1',
+      slotIndex: 1,
+      practiceDay: 'FRI',
+      coaches: [
+        { firstName: 'Priya', lastName: 'Subramanian', email: 'priya.subramanian@example.com' },
+        { firstName: 'Dan', lastName: 'Jones', email: 'dan.jones@example.com' },
+      ],
+    });
+    expect(result.teams[1].practiceDay).toBe('MON');
+    expect(result.teams[1].coaches).toHaveLength(2);
+    expect(result.teams[2].slotIndex).toBe(3);
+    expect(result.teams[2].practiceDay).toBe('TUE');
+    expect(result.teams[2].coaches).toHaveLength(2);
+  });
+
+  it('warns on conflicting practice days, missing practice day, invalid emails, and skips duplicate coaches', () => {
+    const csv = [
+      'Team #,Practice day,Coach first name,Coach last name,Coach email',
+      '2,Mon,Luis,Rivera,luis@example.com',
+      '2,Wed,Mei,Chen,mei@example.com',
+      '2,Mon,Luis,Rivera,LUIS@EXAMPLE.COM',
+      '1,,Raj,Patel,not-an-email',
+    ].join('\n');
+
+    const result = parseTeamsCoachesSheet(csv, {
+      existingTeams: [{ id: 'keep-team-2', slotIndex: 2 }],
+      generateId: makeSequentialIdGen('t'),
+    });
+
+    // Sorted by slotIndex (1 then 2) and preserves existing UUID for slot 2
+    expect(result.teams.map((t) => t.slotIndex)).toEqual([1, 2]);
+    expect(result.teams[1].id).toBe('keep-team-2');
+    expect(result.teams[1].practiceDay).toBe('MON');
+    expect(result.teams[1].coaches).toHaveLength(2); // duplicate skipped
+    expect(result.practiceDayCount).toBe(1); // team 1 had no practice day
+    expect(result.warnings.some((w) => w.includes('conflicting practice day'))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('duplicate coach'))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('invalid coach email'))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('no practice day'))).toBe(true);
+  });
+});
