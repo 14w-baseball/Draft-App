@@ -9,7 +9,7 @@ function walk(dir) {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
       if (relative(root, path) !== 'data') walk(path);
-    } else if (/\.(ts|tsx)$/.test(name) && /from\s+['"](firebase|@firebase)[/'"]/.test(readFileSync(path, 'utf8'))) {
+    } else if (/\.(ts|tsx)$/.test(name) && /(?:from|import\s*\(|import)\s*['"](?:firebase|@firebase)(?:\/|['"])/.test(readFileSync(path, 'utf8'))) {
       bad.push(path);
     }
   }

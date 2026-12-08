@@ -104,6 +104,23 @@ describe('sibling batches: linkedToPick (D9)', () => {
     await assertFails(writePicks(db, [pick(2, 'p3', 1, 't2'), pick(3, 'p4', 3, 't1', 1)]));
   });
 
+  it('denies chained links (a linked pick as trigger) and siblings in the same or an earlier round', async () => {
+    const db = as(env, COMMISH);
+    // 2 → 1, 3 → 2: a chain would bypass the 2-sibling cap.
+    await assertFails(writePicks(db, [pick(1, 'p3', 1), pick(2, 'p4', 2, 't1', 1), pick(3, 'p5', 3, 't1', 2)]));
+    await assertFails(writePicks(db, [pick(1, 'p3', 2), pick(2, 'p4', 2, 't1', 1)])); // same round
+    await assertFails(writePicks(db, [pick(1, 'p3', 3), pick(2, 'p4', 1, 't1', 1)])); // earlier round
+  });
+
+  it('worst case: a triplets batch at n > 1 by a super admin (config/app + picks/n-1 reads) creates and undoes', async () => {
+    const admin = as(env, ADMIN);
+    const asAdmin = (p: PickInput): PickInput => ({ ...p, by: ADMIN });
+    await assertSucceeds(writePicks(admin, [asAdmin(pick(1, 'p1', 1, 't2'))]));
+    const group = [pick(2, 'p3', 1, 't1'), pick(3, 'p4', 2, 't1', 2), pick(4, 'p5', 4, 't1', 2)].map(asAdmin);
+    await assertSucceeds(writePicks(admin, group));
+    await assertSucceeds(deletePicks(admin, group));
+  });
+
   it('undoes a sibling group only as a whole', async () => {
     const db = as(env, COMMISH);
     await assertSucceeds(writePicks(db, triplets));

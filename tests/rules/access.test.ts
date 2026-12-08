@@ -48,6 +48,13 @@ describe('sign-in and reads (SPEC §1.3, §5)', () => {
     await assertFails(getDoc(doc(as(env, COACH), M(COMMISH)))); // members stay private
   });
 
+  it('coaches have no access in setup (Stage 1), even if coachesCanView was left on (SPEC §4D)', async () => {
+    await seed(env, { phase: 'setup', coachesCanView: true });
+    await assertFails(getDoc(doc(as(env, COACH), P('p1'))));
+    await assertFails(getDoc(doc(as(env, COACH), `divisions/${DIV}`)));
+    await assertSucceeds(getDoc(doc(as(env, COMMISH), P('p1'))));
+  });
+
   it('commissioners and super admins read everything in the division', async () => {
     await seed(env, { coachesCanView: false });
     await assertSucceeds(getDoc(doc(as(env, COMMISH), P('p1'))));
@@ -139,6 +146,26 @@ describe('coach lock: coachLockAt + no live picks (D20)', () => {
     await assertFails(updateDoc(doc(as(env, COACH), S('s1')), { status: 'dismissed' }));
   });
 
+  it('commissioners delete suggestions only before the draft and before live picks (SPEC §3)', async () => {
+    const add = () =>
+      env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore() as never, S('s1')), suggestion('s1')));
+    await seed(env);
+    await add();
+    await assertSucceeds(deleteDoc(doc(as(env, COMMISH), S('s1'))));
+
+    await env.clearFirestore();
+    await seed(env, { phase: 'drafting' });
+    await add();
+    await assertFails(deleteDoc(doc(as(env, COMMISH), S('s1'))));
+    await assertFails(deleteDoc(doc(as(env, ADMIN), S('s1'))));
+
+    await env.clearFirestore();
+    await seed(env, { phase: 'review', livePicks: true }); // emergency stop
+    await add();
+    await assertFails(deleteDoc(doc(as(env, COMMISH), S('s1'))));
+    await assertFails(updateDoc(doc(as(env, COMMISH), S('s1')), { status: 'dismissed' }));
+  });
+
   it('never locks commissioners: player edits still allowed after coachLockAt, before drafting', async () => {
     await seed(env, { draftInMs: DAY - 1000, coachLockedEarly: true });
     await assertSucceeds(updateDoc(doc(as(env, COMMISH), P('p1')), { notes: 'late fix', powerH: 4 }));
@@ -174,6 +201,7 @@ describe('division config and phase changes (D10, D17, D20)', () => {
     await assertFails(setDoc(doc(as(env, COMMISH), 'divisions/2027_FALL_majors'), data));
     await assertFails(setDoc(doc(as(env, ADMIN), 'divisions/2027_FALL_pony'), data));
     await assertFails(setDoc(doc(as(env, ADMIN), 'divisions/2027_FALL_majors'), { ...data, phase: 'drafting' }));
+    await assertFails(setDoc(doc(as(env, ADMIN), 'divisions/2027_FALL_majors'), { ...data, rounds: 0 }));
     await assertSucceeds(setDoc(doc(as(env, ADMIN), 'divisions/2027_FALL_majors'), data));
   });
 
@@ -192,6 +220,7 @@ describe('division config and phase changes (D10, D17, D20)', () => {
     const db = as(env, COMMISH);
     await assertFails(updateDoc(doc(db, D), { phase: 'drafting', playersFrozenAt: Date.now(), rounds: 5 }));
     await assertFails(updateDoc(doc(as(env, COACH), D), { phase: 'drafting', playersFrozenAt: Date.now() }));
+    await assertFails(updateDoc(doc(db, D), { phase: 'drafting', playersFrozenAt: 'now' }));
     await assertSucceeds(updateDoc(doc(db, D), { phase: 'drafting', playersFrozenAt: Date.now() }));
   });
 
@@ -258,5 +287,47 @@ describe('pre-draft triple lock', () => {
     undo.delete(doc(db, `divisions/${DIV}/slots/2-t1`));
     await assertSucceeds(undo.commit());
     await assertSucceeds(deleteDoc(doc(db, P('p2'))));
+  });
+
+  it('denies pre-draft locks that carry a pickNumber', async () => {
+    await seed(env);
+    const db = as(env, COMMISH);
+    const b = writeBatch(db);
+    b.set(doc(db, `divisions/${DIV}/preDraft/1-t1`), pre('1-t1', 'p2'));
+    b.set(doc(db, `divisions/${DIV}/taken/p2`), { playerId: 'p2', source: 'pre_draft', slotKey: '1-t1', pickNumber: 1, expireAt: futureExpire() });
+    b.set(doc(db, `divisions/${DIV}/slots/1-t1`), { slotKey: '1-t1', round: 1, teamId: 't1', source: 'pre_draft', expireAt: futureExpire() });
+    await assertFails(b.commit());
+    const c = writeBatch(db);
+    c.set(doc(db, `divisions/${DIV}/preDraft/1-t1`), pre('1-t1', 'p2'));
+    c.set(doc(db, `divisions/${DIV}/taken/p2`), { playerId: 'p2', source: 'pre_draft', slotKey: '1-t1', expireAt: futureExpire() });
+    c.set(doc(db, `divisions/${DIV}/slots/1-t1`), { slotKey: '1-t1', round: 1, teamId: 't1', source: 'pre_draft', pickNumber: 1, expireAt: futureExpire() });
+    await assertFails(c.commit());
+  });
+
+  it('a live pick cannot reuse pre-draft locks, even ones carrying pickNumber', async () => {
+    await seed(env, { phase: 'drafting' });
+    // Plant pre-draft locks with pickNumber: 1 directly (as if written before this rule existed).
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const raw = ctx.firestore() as never;
+      await setDoc(doc(raw, `divisions/${DIV}/preDraft/1-t1`), pre('1-t1', 'p2'));
+      await setDoc(doc(raw, `divisions/${DIV}/taken/p2`), { playerId: 'p2', source: 'pre_draft', slotKey: '1-t1', pickNumber: 1, expireAt: futureExpire() });
+      await setDoc(doc(raw, `divisions/${DIV}/slots/1-t1`), { slotKey: '1-t1', round: 1, teamId: 't1', source: 'pre_draft', pickNumber: 1, expireAt: futureExpire() });
+    });
+    await assertFails(
+      setDoc(doc(as(env, COMMISH), `divisions/${DIV}/picks/1`), {
+        n: 1, round: 1, teamId: 't1', playerId: 'p2', by: COMMISH, at: Date.now(), expireAt: futureExpire(),
+      }),
+    );
+  });
+
+  it('denies a pre-draft pick for a player deleted in the same batch', async () => {
+    await seed(env);
+    const db = as(env, COMMISH);
+    const b = writeBatch(db);
+    b.delete(doc(db, P('p2')));
+    b.set(doc(db, `divisions/${DIV}/preDraft/2-t1`), pre('2-t1', 'p2'));
+    b.set(doc(db, `divisions/${DIV}/taken/p2`), { playerId: 'p2', source: 'pre_draft', slotKey: '2-t1', expireAt: futureExpire() });
+    b.set(doc(db, `divisions/${DIV}/slots/2-t1`), { slotKey: '2-t1', round: 2, teamId: 't1', source: 'pre_draft', expireAt: futureExpire() });
+    await assertFails(b.commit());
   });
 });

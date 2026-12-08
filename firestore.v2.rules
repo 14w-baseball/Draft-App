@@ -34,9 +34,10 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
+      let app = /databases/$(database)/documents/config/app;
       return isSignedIn() && (
         request.auth.token.superAdmin == true ||
-        userEmail() in get(/databases/$(database)/documents/config/app).data.get('superAdminEmails', [])
+        (exists(app) && userEmail() in get(app).data.get('superAdminEmails', []))
       );
     }
 
@@ -63,10 +64,14 @@ service cloud.firestore {
       return isCommissioner(divisionId) || isSuperAdmin();
     }
 
-    // Coaches read once the board is opened to them or the draft is live (D14, D19).
+    // Coaches read once the board is opened to them in review, or the draft is live (D14, D19).
+    // Never in setup (Stage 1), even if coachesCanView was left on (SPEC §4D).
     function coachCanRead(divisionId) {
       let div = divisionDoc(divisionId);
-      return isCoach(divisionId) && (div.phase == 'drafting' || div.get('coachesCanView', false) == true);
+      return isCoach(divisionId) && (
+        div.phase == 'drafting' ||
+        (div.phase == 'review' && div.get('coachesCanView', false) == true)
+      );
     }
 
     function canRead(divisionId) {
@@ -149,6 +154,7 @@ service cloud.firestore {
         && divisionId == string(request.resource.data.seasonYear) + '_' + request.resource.data.seasonType + '_' + request.resource.data.division
         && request.resource.data.phase == 'setup'
         && request.resource.data.rounds is int
+        && request.resource.data.rounds >= 1
         && validCoachLock(request.resource.data)
         && validExpireAt();
 
@@ -173,6 +179,7 @@ service cloud.firestore {
             && resource.data.phase == 'review'
             && request.resource.data.phase == 'drafting'
             && changedKeys().hasOnly(['phase', 'playersFrozenAt'])
+            && request.resource.data.playersFrozenAt is int
           ) ||
           // Stop the draft: commissioner while no live picks, super admin any time.
           (
@@ -295,7 +302,8 @@ service cloud.firestore {
           )
         );
 
-        allow delete: if canManage(divisionId) || (
+        // Frozen once the draft starts or live picks exist (SPEC §3).
+        allow delete: if (canManage(divisionId) && beforeDraft(divisionId)) || (
           isCoach(divisionId)
           && coachWindowOpen(divisionId)
           && resource.data.coachEmail == userEmail()
@@ -319,7 +327,8 @@ service cloud.firestore {
           && request.resource.data.by == userEmail()
           && request.resource.data.at is int
           && validExpireAt()
-          && exists(docPath(divisionId, 'players', request.resource.data.playerId))
+          && existsAfter(docPath(divisionId, 'players', request.resource.data.playerId))
+          && getAfter(docPath(divisionId, 'taken', request.resource.data.playerId)).data.source == 'pre_draft'
           && getAfter(docPath(divisionId, 'taken', request.resource.data.playerId)).data.slotKey == slotKey
           && getAfter(docPath(divisionId, 'slots', slotKey)).data.source == 'pre_draft';
 
@@ -353,6 +362,9 @@ service cloud.firestore {
             && !exists(docPath(divisionId, 'picks', string(d.linkedToPick)))
             && existsAfter(docPath(divisionId, 'picks', string(d.linkedToPick)))
             && getAfter(docPath(divisionId, 'picks', string(d.linkedToPick))).data.teamId == d.teamId
+            // The trigger is a regular pick (no chains), and siblings go to later rounds (D9).
+            && !('linkedToPick' in getAfter(docPath(divisionId, 'picks', string(d.linkedToPick))).data)
+            && d.round > getAfter(docPath(divisionId, 'picks', string(d.linkedToPick))).data.round
           );
         }
 
@@ -370,7 +382,9 @@ service cloud.firestore {
           && validExpireAt()
           && (int(pickNum) == 1 || existsAfter(docPath(divisionId, 'picks', string(int(pickNum) - 1))))
           && linkedOk(int(pickNum), request.resource.data)
+          && getAfter(docPath(divisionId, 'taken', request.resource.data.playerId)).data.source == 'live'
           && getAfter(docPath(divisionId, 'taken', request.resource.data.playerId)).data.pickNumber == int(pickNum)
+          && getAfter(docPath(divisionId, 'slots', slotKeyOf(request.resource.data.round, request.resource.data.teamId))).data.source == 'live'
           && getAfter(docPath(divisionId, 'slots', slotKeyOf(request.resource.data.round, request.resource.data.teamId))).data.pickNumber == int(pickNum);
 
         allow delete: if canManage(divisionId)
@@ -398,6 +412,7 @@ service cloud.firestore {
             (
               beforeDraft(divisionId)
               && request.resource.data.source == 'pre_draft'
+              && !('pickNumber' in request.resource.data)
               && request.resource.data.slotKey is string
               && getAfter(docPath(divisionId, 'preDraft', request.resource.data.slotKey)).data.playerId == playerId
             ) ||
@@ -439,6 +454,7 @@ service cloud.firestore {
             (
               beforeDraft(divisionId)
               && request.resource.data.source == 'pre_draft'
+              && !('pickNumber' in request.resource.data)
               && getAfter(docPath(divisionId, 'preDraft', slotKey)).data.slotKey == slotKey
             ) ||
             (
