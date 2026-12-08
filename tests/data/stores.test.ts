@@ -136,6 +136,8 @@ describe('division store (useDraft)', () => {
     const d = division(MOCK_COMMISSIONER, commissioner);
     const s = await d.until((x) => live(x) && (x.derived?.integrityIssues.length ?? 0) > 0, 'integrity issue');
     expect(s.derived!.integrityIssues[0]).toMatch(/ghost/);
+    // The backup keeps the flagged pick exactly as stored (no expireAt), so nothing is lost.
+    expect(s.backup!.picks).toEqual([{ n: 1, round: 1, teamId: 'team-1', playerId: 'ghost', by: MOCK_COMMISSIONER, at: NOW }]);
     const r = await d.store.commands.makePick('p-001');
     expect(r.ok).toBe(false);
     d.close();

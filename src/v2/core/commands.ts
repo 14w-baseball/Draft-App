@@ -48,10 +48,21 @@ export interface TeamsInput {
   rounds: number;
 }
 
+export interface MakePickOptions {
+  /** The commissioner confirmed a practice-day conflict for this turn. */
+  conflictOverride?: boolean;
+  /** Refuse unless this is still the pick on the clock. */
+  expectedPickNumber?: number;
+}
+
 export interface DraftCommands {
   // Live draft (commissioner / super admin)
-  /** Drafts to the team on the clock; may also place up to 2 siblings (D9). Warnings list skipped siblings. */
-  makePick(playerId: string, options?: { conflictOverride?: boolean }): Promise<CommandResult>;
+  /**
+   * Drafts to the team on the clock; may also place up to 2 siblings (D9). Warnings list skipped siblings.
+   * Pass `expectedPickNumber` (`derived.nextTurn.nextPickNumber` when the screen opened the pick) so a
+   * click can't land on the next team if the turn moved on meanwhile.
+   */
+  makePick(playerId: string, options?: MakePickOptions): Promise<CommandResult>;
   /** Undoes the last pick and any siblings placed with it, together. */
   undoLastPick(): Promise<CommandResult>;
   /** `review → drafting`, gated by `validateStartDraft` (D10, D18). */

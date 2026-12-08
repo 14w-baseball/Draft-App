@@ -538,16 +538,23 @@ export function validateLivePick(derived: DerivedDraftState, playerId: string): 
  * any auto-slotted siblings as `picks/{n+1}`, `picks/{n+2}` with `linkedToPick: n`.
  * The data layer writes all of them (with their `taken`/`slots` locks) in one batch.
  */
+/** `makePick` was opened for a turn that has since been taken. */
+export const STALE_TURN_MESSAGE =
+  'The board moved on while this was open. Check who is on the clock and try again.';
+
 export function planLivePick(
   config: DivisionConfig,
   derived: DerivedDraftState,
   playerId: string,
-  meta: { by: string; at: number; conflictOverride?: boolean },
+  meta: { by: string; at: number; conflictOverride?: boolean; expectedPickNumber?: number },
 ): LivePickPlan {
   const check = validateLivePick(derived, playerId);
   if (!check.ok || !derived.nextTurn) return { ...check, picks: [] };
 
   const { nextPickNumber: n, round, teamId, slotKey } = derived.nextTurn;
+  if (meta.expectedPickNumber !== undefined && meta.expectedPickNumber !== n) {
+    return { ok: false, reason: STALE_TURN_MESSAGE, warnings: [], picks: [] };
+  }
   const trigger: LivePick = { n, round, teamId, playerId, by: meta.by, at: meta.at };
   if (meta.conflictOverride) trigger.conflictOverride = true;
 
