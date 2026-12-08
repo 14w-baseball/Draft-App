@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  AppHooksProvider,
+  buildAaaFixture,
+  createMockBackend,
+  createMockHooks,
+  MOCK_AAA_ID,
+  MOCK_COACH,
+  MOCK_COMMISSIONER,
+} from '../../state';
+import { LiveDraftScreen } from '../board/LiveDraftScreen';
+
+afterEach(() => cleanup());
+
+function renderLiveDraft(opts: {
+  signedInAs: string;
+  mode?: 'commissioner' | 'coach';
+  withOpenItems?: boolean;
+  onOpenPlayerDetails?: () => void;
+}) {
+  const backend = createMockBackend({
+    signedInAs: opts.signedInAs,
+    divisions: [
+      buildAaaFixture({
+        phase: 'drafting',
+        teamCount: 4,
+        rounds: opts.withOpenItems ? 30 : 17,
+        withOpenItems: opts.withOpenItems,
+      }),
+    ],
+  });
+  const hooks = createMockHooks(backend);
+  const view = render(
+    <AppHooksProvider hooks={hooks}>
+      <LiveDraftScreen
+        divisionId={MOCK_AAA_ID}
+        mode={opts.mode}
+        onOpenPlayerDetails={opts.onOpenPlayerDetails}
+      />
+    </AppHooksProvider>,
+  );
+  return { backend, view };
+}
+
+describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
+  it('renders Grid headers (Practice, Team N, coach last names), opens Details Modal on card click (never direct draft), drafts, and undoes twins together', async () => {
+    const onOpenDetails = vi.fn();
+    const { backend } = renderLiveDraft({
+      signedInAs: MOCK_COMMISSIONER,
+      onOpenPlayerDetails: onOpenDetails,
+    });
+
+    // Headers: Practice day, Team N, blue coach last names
+    const board = screen.getByRole('region', { name: 'Draft board' });
+    expect(within(board).getByText('Team 1')).toBeTruthy();
+    expect(within(board).getByText('Subramanian/Jones')).toBeTruthy();
+    expect(within(board).getByText('MON')).toBeTruthy();
+    // Board must NOT show team totals or averages (D17)
+    expect(within(board).queryByText(/Min-Max/i)).toBeNull();
+
+    // Expand button invokes Player Details callback
+    fireEvent.click(screen.getByRole('button', { name: 'Open Player Details' }));
+    expect(onOpenDetails).toHaveBeenCalledTimes(1);
+
+    // Find the first twin player in the available pool
+    const draftSnap = backend.draftSnapshot(MOCK_AAA_ID);
+    const twin = draftSnap.derived!.availablePlayers.find((p) => p.siblingGroupId)!;
+    const sibling = draftSnap.derived!.availablePlayers.find(
+      (p) => p.siblingGroupId === twin.siblingGroupId && p.id !== twin.id,
+    )!;
+
+    // Clicking the card opens Details Modal and does NOT draft directly (D21)
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Open details for ${twin.name}`) }));
+    const dialog = screen.getByRole('dialog', { name: `Player details: ${twin.name}` });
+    expect(dialog).toBeTruthy();
+    expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.lastLivePick).toBeNull();
+    // Modal shows sibling auto-slot preview chip
+    expect(within(dialog).getByText(new RegExp(`Sibling ${sibling.name}`))).toBeTruthy();
+
+    // Confirming "Draft to ..." drafts BOTH twins onto the board
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Draft to / }));
+    // If the twin happened to have a practice conflict, confirm the conflict modal too
+    const conflictDialog = screen.queryByRole('dialog', { name: 'Practice day conflict' });
+    if (conflictDialog) {
+      fireEvent.click(within(conflictDialog).getByRole('button', { name: 'Draft anyway (logged)' }));
+    }
+
+    await waitFor(() => {
+      const latest = backend.draftSnapshot(MOCK_AAA_ID).derived!;
+      expect(latest.takenPlayerIds.has(twin.id)).toBe(true);
+      expect(latest.takenPlayerIds.has(sibling.id)).toBe(true);
+    });
+
+    // Both names appear on the board grid
+    expect(within(board).getByText(twin.name)).toBeTruthy();
+    expect(within(board).getByText(sibling.name)).toBeTruthy();
+
+    // Undo last pick removes BOTH twins atomically
+    fireEvent.click(screen.getByRole('button', { name: /Undo last pick/ }));
+    await waitFor(() => {
+      const latest = backend.draftSnapshot(MOCK_AAA_ID).derived!;
+      expect(latest.takenPlayerIds.has(twin.id)).toBe(false);
+      expect(latest.takenPlayerIds.has(sibling.id)).toBe(false);
+    });
+  });
+
+  it('triggers Practice day conflict confirmation modal and logs override when confirmed', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER });
+    const snap = backend.draftSnapshot(MOCK_AAA_ID);
+    const onClockTeam = snap.config!.teams.find((t) => t.id === snap.derived!.nextTurn!.teamId)!;
+    const conflicted = snap.derived!.availablePlayers.find((p) =>
+      p.unavailableDays.includes(onClockTeam.practiceDay),
+    )!;
+    expect(conflicted).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: `Open details for ${conflicted.name} (practice day conflict)` }),
+    );
+    const detailsDialog = screen.getByRole('dialog', { name: `Player details: ${conflicted.name}` });
+    fireEvent.click(within(detailsDialog).getByRole('button', { name: /^Draft to / }));
+
+    // Conflict modal appears; cancelling does NOT draft
+    const conflictDialog = screen.getByRole('dialog', { name: 'Practice day conflict' });
+    fireEvent.click(within(conflictDialog).getByRole('button', { name: 'Pick someone else' }));
+    expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.takenPlayerIds.has(conflicted.id)).toBe(false);
+
+    // Re-open and confirm override
+    fireEvent.click(
+      screen.getByRole('button', { name: `Open details for ${conflicted.name} (practice day conflict)` }),
+    );
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Draft to / }));
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: 'Practice day conflict' })).getByRole('button', {
+        name: 'Draft anyway (logged)',
+      }),
+    );
+
+    await waitFor(() => {
+      const latest = backend.draftSnapshot(MOCK_AAA_ID).derived!;
+      expect(latest.takenPlayerIds.has(conflicted.id)).toBe(true);
+      expect(latest.lastLivePick?.conflictOverride).toBe(true);
+    });
+  });
+
+  it('supports Available Players search (name, pitcher, catcher, new, free-day) and Card/List toggle with zero filter chips', () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER });
+    const pool = screen.getByRole('region', { name: 'Available players' });
+    const search = within(pool).getByRole('searchbox', { name: 'Search available players' });
+    const available = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers;
+
+    // Free-day keyword "mon" excludes players unavailable on MON
+    const monUnavailable = available.find((p) => p.unavailableDays.includes('MON'))!;
+    const monFree = available.find((p) => !p.unavailableDays.includes('MON'))!;
+    fireEvent.change(search, { target: { value: 'mon' } });
+    expect(within(pool).queryByText(monUnavailable.name)).toBeNull();
+    expect(within(pool).getByText(monFree.name)).toBeTruthy();
+
+    // "catcher" keyword filters to catchers only
+    const nonCatcher = available.find((p) => !p.isCatcher)!;
+    const catcher = available.find((p) => p.isCatcher)!;
+    fireEvent.change(search, { target: { value: 'catcher' } });
+    expect(within(pool).queryByText(nonCatcher.name)).toBeNull();
+    expect(within(pool).getByText(catcher.name)).toBeTruthy();
+
+    // "pitcher" keyword excludes "Cannot Pitch" players
+    const nonPitcher = available.find((p) => p.pitcherStatus === 'Cannot Pitch')!;
+    const pitcher = available.find((p) => p.pitcherStatus === 'Pitched')!;
+    fireEvent.change(search, { target: { value: 'pitcher' } });
+    expect(within(pool).queryByText(nonPitcher.name)).toBeNull();
+    expect(within(pool).getByText(pitcher.name)).toBeTruthy();
+
+    // "new" keyword filters to newToDivision players only
+    const returning = available.find((p) => !p.newToDivision)!;
+    const newcomer = available.find((p) => p.newToDivision)!;
+    fireEvent.change(search, { target: { value: 'new' } });
+    expect(within(pool).queryByText(returning.name)).toBeNull();
+    expect(within(pool).getByText(newcomer.name)).toBeTruthy();
+
+    // Switch to List view
+    fireEvent.change(search, { target: { value: '' } });
+    fireEvent.click(within(pool).getByRole('button', { name: 'List view' }));
+    expect(within(pool).getByText('OVR')).toBeTruthy();
+  });
+
+  it('updates post-draft team names and reacts to offline status', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER });
+    fireEvent.click(screen.getByRole('button', { name: 'Team names' }));
+    const modal = screen.getByRole('dialog', { name: 'Edit team names' });
+    fireEvent.change(within(modal).getByLabelText('Team 1 name'), { target: { value: 'Cardinals' } });
+    fireEvent.click(within(modal).getByRole('button', { name: 'Save team names' }));
+
+    await waitFor(() => {
+      expect(within(screen.getByRole('region', { name: 'Draft board' })).getByText('Cardinals')).toBeTruthy();
+    });
+
+    act(() => backend.setOffline(true));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Offline'));
+  });
+
+  it('shows IntegrityBanner and disables drafting when integrityIssues exist during drafting', () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, withOpenItems: true });
+    expect(screen.getByRole('alert').textContent).toContain('Draft integrity issue — live picks are paused');
+
+    const first = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers[0];
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Open details for ${first.name}`) }));
+    const dialog = screen.getByRole('dialog', { name: `Player details: ${first.name}` });
+    expect(within(dialog).queryByRole('button', { name: /^Draft to / })).toBeNull();
+  });
+});
+
+describe('LiveDraftScreen — Coach Live View (D19, D22)', () => {
+  it('renders read-only board without commissioner controls, shows Available Players with scores & specialNeeds, and Close-only Details Modal', () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COACH, mode: 'coach' });
+
+    // Coach identity pill present; NO commissioner controls; NO "My team" panel
+    expect(screen.getByText(/Coach Okafor · Team 3/)).toBeTruthy();
+    expect(screen.getByText(/View only/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Undo last pick/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Team names' })).toBeNull();
+    expect(screen.queryByText(/My team/i)).toBeNull();
+
+    // Available Players panel includes scores and specialNeeds in Details Modal (D14, D19)
+    const snap = backend.draftSnapshot(MOCK_AAA_ID);
+    const specialPlayer = snap.derived!.availablePlayers.find((p) => p.specialNeeds.length > 0)!;
+    expect(specialPlayer).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Open details for ${specialPlayer.name}`) }));
+    const dialog = screen.getByRole('dialog', { name: `Player details: ${specialPlayer.name}` });
+    expect(within(dialog).getByText(specialPlayer.specialNeeds)).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeTruthy();
+    // Coach MUST NEVER see a Draft button (D22)
+    expect(within(dialog).queryByRole('button', { name: /^Draft to / })).toBeNull();
+  });
+});

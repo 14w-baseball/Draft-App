@@ -1,0 +1,539 @@
+import { useMemo, useState } from 'react';
+import {
+  DIVISION_LABELS,
+  getPracticeConflicts,
+  profileFor,
+  resolveSiblingAutoSlots,
+  type ScoredPlayer,
+} from '../../core';
+import { type TeamColumn, useAppHooks } from '../../state';
+import { AvailablePlayersPanel } from '../pool/AvailablePlayersPanel';
+import { buildConflictText, PlayerDetailsModal } from '../pool/PlayerDetailsModal';
+import { IntegrityBanner } from '../shared/IntegrityBanner';
+import { BRAND } from '../shared/theme';
+import { ConflictConfirmModal } from './ConflictConfirmModal';
+import { DraftBoardGrid } from './DraftBoardGrid';
+import { ExportMenuModal } from './ExportMenuModal';
+import { TeamNamesModal } from './TeamNamesModal';
+
+export interface LiveDraftScreenProps {
+  divisionId: string;
+  /**
+   * Forces read-only Coach Live View even when a dual-role user (`['commissioner', 'coach']`)
+   * chose their Coach role at sign-in. Defaults to commissioner view when `viewer.canManage`.
+   */
+  mode?: 'commissioner' | 'coach';
+  onOpenPlayerDetails?: () => void;
+}
+
+function teamBannerName(col: TeamColumn | undefined): string {
+  if (!col) return '—';
+  return col.coachLastNames || col.displayName;
+}
+
+function coachGreeting(col: TeamColumn | undefined, email: string): string {
+  if (!col) return email;
+  const matched = col.team.coaches.find((c) => c.email.toLowerCase() === email.toLowerCase());
+  const coachLabel = matched?.lastName
+    ? `Coach ${matched.lastName}`
+    : col.coachLastNames
+      ? `Coach ${col.coachLastNames.split('/')[0]}`
+      : 'Coach';
+  return `${coachLabel} · ${col.displayName}`;
+}
+
+/**
+ * Live Draft Board (commissioner, `docs/mocks/DraftBoard.png`) and Coach Live View
+ * (`docs/mocks/CoachView.png`) bound exclusively to `useAppHooks().useDraft(divisionId)`.
+ */
+export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveDraftScreenProps) {
+  const { useDraft } = useAppHooks();
+  const draft = useDraft(divisionId);
+
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+  const [pendingConflictPlayer, setPendingConflictPlayer] = useState<ScoredPlayer | null>(null);
+  const [projectorMode, setProjectorMode] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [teamNamesOpen, setTeamNamesOpen] = useState(false);
+  const [pickWarnings, setPickWarnings] = useState<string[]>([]);
+
+  const isCommissionerMode = mode !== 'coach' && draft.viewer.canManage;
+
+  const columnByTeamId = useMemo(
+    () => new Map(draft.columns.map((c) => [c.team.id, c])),
+    [draft.columns],
+  );
+
+  const playerNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of draft.derived?.pool ?? []) map.set(p.id, p.name);
+    return map;
+  }, [draft.derived?.pool]);
+
+  if (draft.loading) {
+    return (
+      <div style={centeredShellStyle}>
+        <span style={{ fontSize: 15, color: BRAND.inkMuted }}>Loading draft board…</span>
+      </div>
+    );
+  }
+
+  if (draft.error || !draft.config || !draft.derived) {
+    return (
+      <div style={centeredShellStyle}>
+        <div
+          role="alert"
+          style={{
+            background: BRAND.surface,
+            border: `1px solid ${BRAND.border}`,
+            borderRadius: 14,
+            padding: '24px 28px',
+            maxWidth: 460,
+            textAlign: 'center',
+          }}
+        >
+          <strong style={{ display: 'block', fontSize: 16, marginBottom: 6 }}>Unable to open board</strong>
+          <span style={{ fontSize: 14, color: BRAND.inkMuted }}>{draft.error ?? 'Division not found.'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const { config, derived, columns, viewer, commands, status } = draft;
+  const profile = profileFor(config);
+  const nextTurn = derived.nextTurn;
+  const onClockCol = nextTurn ? columnByTeamId.get(nextTurn.teamId) : undefined;
+  const coachCol = viewer.teamId ? columnByTeamId.get(viewer.teamId) : undefined;
+
+  const onDeckCols = derived.upcomingTeamIds
+    .slice(1, 4)
+    .map((id) => columnByTeamId.get(id))
+    .filter((c): c is TeamColumn => !!c);
+  const onDeckText = onDeckCols.length > 0 ? onDeckCols.map(teamBannerName).join(' → ') : '—';
+
+  const divisionTitle = `${DIVISION_LABELS[config.division]} ${config.seasonType}`;
+  const isComplete = derived.phase === 'complete';
+  const hasIntegrityIssues = derived.integrityIssues.length > 0;
+
+  // Commissioner highlights on-the-clock column; Coach highlights own team column (D22).
+  const highlightedTeamId = isCommissionerMode ? (nextTurn?.teamId ?? null) : (viewer.teamId ?? null);
+  const conflictRefCol = isCommissionerMode ? onClockCol : coachCol;
+  const conflictPracticeDay = conflictRefCol?.practiceDay ?? null;
+
+  const selectedPlayer =
+    selectedPlayerId !== null
+      ? derived.availablePlayers.find((p) => p.id === selectedPlayerId) ?? null
+      : null;
+
+  const selectedConflictDay =
+    selectedPlayer && conflictPracticeDay
+      ? getPracticeConflicts([conflictPracticeDay], selectedPlayer.unavailableDays)[0] ?? null
+      : null;
+
+  const selectedConflictText =
+    selectedConflictDay && conflictRefCol
+      ? buildConflictText(selectedConflictDay, teamBannerName(conflictRefCol), !isCommissionerMode)
+      : null;
+
+  const selectedSiblingPreview =
+    selectedPlayer && isCommissionerMode && nextTurn && config.phase === 'drafting'
+      ? resolveSiblingAutoSlots({
+          config,
+          pool: derived.pool,
+          board: derived.board,
+          takenPlayerIds: derived.takenPlayerIds,
+          triggerPlayerId: selectedPlayer.id,
+          teamId: nextTurn.teamId,
+          currentRound: nextTurn.round,
+        })
+      : null;
+
+  const canDraftSelected =
+    isCommissionerMode &&
+    config.phase === 'drafting' &&
+    !isComplete &&
+    !hasIntegrityIssues &&
+    nextTurn !== null;
+
+  const executePick = async (player: ScoredPlayer, conflictOverride: boolean) => {
+    setPickWarnings([]);
+    const res = await commands.makePick(player.id, conflictOverride ? { conflictOverride: true } : undefined);
+    if (res.ok) {
+      setSelectedPlayerId(null);
+      setPendingConflictPlayer(null);
+      if (res.warnings.length > 0) setPickWarnings(res.warnings);
+    } else {
+      setPendingConflictPlayer(null);
+    }
+  };
+
+  const handleDraftFromModal = () => {
+    if (!selectedPlayer || !canDraftSelected) return;
+    if (selectedConflictDay) {
+      setSelectedPlayerId(null);
+      setPendingConflictPlayer(selectedPlayer);
+    } else {
+      void executePick(selectedPlayer, false);
+    }
+  };
+
+  const handleUndo = async () => {
+    setPickWarnings([]);
+    await commands.undoLastPick();
+  };
+
+  const connectionLabel = draft.offline
+    ? draft.hasPendingWrites
+      ? '● Offline · pending sync'
+      : '● Offline'
+    : draft.hasPendingWrites
+      ? '● Syncing…'
+      : '● Live';
+  const connectionColor =
+    draft.offline || draft.hasPendingWrites ? BRAND.warnOrange : BRAND.navyDark;
+
+  const commandError = status.makePick.error ?? status.undoLastPick.error;
+
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        boxSizing: 'border-box',
+        background: BRAND.pageBg,
+        fontFamily: 'Inter, system-ui, sans-serif',
+        color: BRAND.ink,
+        padding: '20px 24px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 14,
+      }}
+    >
+      {/* Top Banner Strip */}
+      <header style={{ display: 'flex', gap: 14, alignItems: 'stretch', flexWrap: 'wrap' }}>
+        {/* On-the-clock banner (Navy with subtle red left accent edge, D25) */}
+        <div
+          style={{
+            flex: '1 1 380px',
+            background: BRAND.navy,
+            borderLeft: `6px solid ${BRAND.redAccent}`,
+            color: '#FFFFFF',
+            borderRadius: 14,
+            padding: '14px 20px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            justifyContent: 'center',
+          }}
+        >
+          <span
+            style={{
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: '0.06em',
+              color: '#DCE6F4',
+              textTransform: 'uppercase',
+            }}
+          >
+            {isComplete
+              ? `DRAFT COMPLETE · ${divisionTitle} DRAFT`
+              : config.phase !== 'drafting'
+                ? `BOARD PREVIEW · ${divisionTitle} DRAFT`
+                : `ON THE CLOCK · ${divisionTitle} DRAFT`}
+          </span>
+          <span
+            style={{
+              fontFamily: "'Space Grotesk', Inter, system-ui, sans-serif",
+              fontSize: 28,
+              fontWeight: 700,
+              lineHeight: 1.15,
+            }}
+          >
+            {isComplete
+              ? 'All picks recorded'
+              : nextTurn && onClockCol
+                ? `Round ${nextTurn.round} — ${teamBannerName(onClockCol)}`
+                : 'Draft paused'}
+          </span>
+        </div>
+
+        {/* On Deck Card */}
+        <div
+          style={{
+            flex: '0 1 340px',
+            minWidth: 240,
+            background: BRAND.surface,
+            border: `1px solid ${BRAND.border}`,
+            borderRadius: 14,
+            padding: '14px 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+            justifyContent: 'center',
+          }}
+        >
+          <span style={{ fontSize: 12, fontWeight: 700, color: BRAND.inkMuted, letterSpacing: '0.04em' }}>
+            ON DECK
+          </span>
+          <span
+            style={{
+              fontFamily: "'Space Grotesk', Inter, system-ui, sans-serif",
+              fontSize: 22,
+              fontWeight: 700,
+              lineHeight: 1.2,
+            }}
+          >
+            {onDeckText}
+          </span>
+        </div>
+
+        {/* Right Controls (Commissioner) OR Identity Pill (Coach, D22) */}
+        {isCommissionerMode ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, justifyContent: 'center' }}>
+            <button
+              type="button"
+              disabled={!derived.canUndo || status.undoLastPick.pending}
+              onClick={() => void handleUndo()}
+              style={{
+                font: 'inherit',
+                fontSize: 14,
+                fontWeight: 700,
+                minHeight: 42,
+                padding: '0 16px',
+                borderRadius: 10,
+                border: `1.5px solid ${BRAND.borderStrong}`,
+                background: BRAND.surface,
+                color: BRAND.ink,
+                cursor: !derived.canUndo || status.undoLastPick.pending ? 'not-allowed' : 'pointer',
+                opacity: !derived.canUndo || status.undoLastPick.pending ? 0.5 : 1,
+              }}
+            >
+              {status.undoLastPick.pending ? 'Undoing…' : '↶ Undo last pick'}
+            </button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                aria-pressed={projectorMode}
+                onClick={() => setProjectorMode((p) => !p)}
+                style={{
+                  ...smallActionBtnStyle,
+                  background: projectorMode ? BRAND.navySoft : BRAND.surface,
+                  borderColor: projectorMode ? BRAND.navy : BRAND.borderStrong,
+                  color: projectorMode ? BRAND.navy : BRAND.ink,
+                }}
+              >
+                {projectorMode ? 'Exit projector' : 'Projector'}
+              </button>
+              <button type="button" onClick={() => setExportOpen(true)} style={smallActionBtnStyle}>
+                Export
+              </button>
+              <button
+                type="button"
+                onClick={() => setTeamNamesOpen(true)}
+                style={{
+                  ...smallActionBtnStyle,
+                  ...(isComplete ? { background: BRAND.navy, color: '#FFFFFF', borderColor: BRAND.navy } : {}),
+                }}
+              >
+                Team names
+              </button>
+            </div>
+            <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor }}>
+              {connectionLabel}
+            </span>
+          </div>
+        ) : (
+          <div
+            style={{
+              minWidth: 220,
+              background: BRAND.surface,
+              border: `1px solid ${BRAND.border}`,
+              borderRadius: 14,
+              padding: '14px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              justifyContent: 'center',
+            }}
+          >
+            <span style={{ fontSize: 12, color: BRAND.inkSubtle }}>Signed in as</span>
+            <span style={{ fontSize: 15, fontWeight: 700 }}>{coachGreeting(coachCol, viewer.email)}</span>
+            <span
+              role="status"
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                color: draft.offline ? BRAND.warnOrange : BRAND.inkMuted,
+                background: '#EEF1F4',
+                padding: '3px 8px',
+                borderRadius: 999,
+                alignSelf: 'flex-start',
+              }}
+            >
+              View only · {draft.offline ? 'Offline' : '● Live'}
+            </span>
+          </div>
+        )}
+      </header>
+
+      {/* Integrity Issue Banner */}
+      <IntegrityBanner issues={derived.integrityIssues} canManage={isCommissionerMode} />
+
+      {/* Command Error Banner */}
+      {commandError && (
+        <div
+          role="alert"
+          style={{
+            background: BRAND.warnRedBg,
+            border: `1px solid ${BRAND.warnRedBorder}`,
+            borderRadius: 10,
+            padding: '10px 14px',
+            fontSize: 13,
+            color: BRAND.warnRed,
+          }}
+        >
+          {commandError}
+        </div>
+      )}
+
+      {/* Non-blocking Sibling / Pick Warnings */}
+      {pickWarnings.length > 0 && (
+        <div
+          role="status"
+          style={{
+            background: BRAND.warnOrangeBg,
+            border: '1px solid #FDE68A',
+            borderRadius: 10,
+            padding: '10px 14px',
+            fontSize: 13,
+            color: '#92400E',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <span>{pickWarnings.join(' ')}</span>
+          <button
+            type="button"
+            onClick={() => setPickWarnings([])}
+            style={{
+              font: 'inherit',
+              fontSize: 12,
+              fontWeight: 700,
+              border: 'none',
+              background: 'transparent',
+              color: '#92400E',
+              cursor: 'pointer',
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Main Split: Draft Board Grid + Available Players Panel */}
+      <main style={{ flex: 1, minHeight: 0, display: 'flex', gap: 16 }}>
+        <DraftBoardGrid
+          columns={columns}
+          rounds={config.rounds}
+          board={derived.board}
+          playerNameById={playerNameById}
+          currentRound={derived.currentRound}
+          nextTurn={config.phase === 'drafting' ? nextTurn : null}
+          highlightedTeamId={highlightedTeamId}
+          tintHighlightedColumn={!isCommissionerMode}
+        />
+
+        {!projectorMode && (
+          <AvailablePlayersPanel
+            players={derived.availablePlayers}
+            allPlayers={derived.pool}
+            profile={profile}
+            conflictPracticeDay={conflictPracticeDay}
+            readOnly={!isCommissionerMode}
+            onSelectPlayer={(p) => setSelectedPlayerId(p.id)}
+            onOpenPlayerDetails={onOpenPlayerDetails}
+          />
+        )}
+      </main>
+
+      {/* Player Details Modal */}
+      {selectedPlayer && (
+        <PlayerDetailsModal
+          player={selectedPlayer}
+          profile={profile}
+          conflictText={selectedConflictText}
+          siblingPreview={selectedSiblingPreview}
+          playerNameById={playerNameById}
+          canDraft={canDraftSelected}
+          draftLabel={onClockCol ? `Draft to ${teamBannerName(onClockCol)}` : undefined}
+          draftPending={status.makePick.pending}
+          onDraft={handleDraftFromModal}
+          onClose={() => setSelectedPlayerId(null)}
+        />
+      )}
+
+      {/* Practice-Day Conflict Confirmation Modal (Commissioner only) */}
+      {isCommissionerMode && pendingConflictPlayer && onClockCol && (
+        <ConflictConfirmModal
+          playerName={pendingConflictPlayer.name}
+          conflictDay={onClockCol.practiceDay}
+          teamLabel={teamBannerName(onClockCol)}
+          pending={status.makePick.pending}
+          onCancel={() => setPendingConflictPlayer(null)}
+          onConfirm={() => void executePick(pendingConflictPlayer, true)}
+        />
+      )}
+
+      {/* Export Modal */}
+      {isCommissionerMode && exportOpen && (
+        <ExportMenuModal
+          config={config}
+          derived={derived}
+          members={draft.members}
+          roundSuggestions={draft.roundSuggestions}
+          exportedBy={viewer.email}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
+
+      {/* Post-Draft Team Names Modal (D17) */}
+      {isCommissionerMode && teamNamesOpen && (
+        <TeamNamesModal
+          columns={columns}
+          existingNames={config.teamNames ?? {}}
+          pending={status.updateTeamNames.pending}
+          error={status.updateTeamNames.error}
+          onSave={async (names) => {
+            const res = await commands.updateTeamNames(names);
+            return res.ok;
+          }}
+          onClose={() => setTeamNamesOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+const centeredShellStyle = {
+  minHeight: '100vh',
+  background: BRAND.pageBg,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  fontFamily: 'Inter, system-ui, sans-serif',
+  padding: 24,
+} as const;
+
+const smallActionBtnStyle = {
+  font: 'inherit',
+  fontSize: 13,
+  fontWeight: 600,
+  minHeight: 36,
+  padding: '0 10px',
+  borderRadius: 10,
+  border: `1.5px solid ${BRAND.borderStrong}`,
+  background: BRAND.surface,
+  color: BRAND.ink,
+  cursor: 'pointer',
+} as const;
