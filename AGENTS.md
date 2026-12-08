@@ -22,7 +22,7 @@ npm run build      # Production Vite build
 4. **One-Way 4-Layer Boundaries:** Follow `ui → state → data → core`. `core/` has zero external/framework imports; `data/` is the only layer allowed to import Firebase; `ui/` must never import Firebase directly.
 5. **No Client-Side AI Keys:** Never expose `GEMINI_API_KEY` or other LLM keys via Vite `define` or `VITE_*` env vars. AI sidecar features must run server-side and never block core draft operations.
 6. **Structured Days & Stable IDs:** Use `DayOfWeek` enums (`'MON' | 'TUE' | ...`) for practice/availability conflict checks and UUIDs (`crypto.randomUUID()`) for team/player IDs.
-7. **Non-Breaking Transition Until PR #3:** Keep v2 code under `src/v2/` and rules in `firestore.v2.rules` until PR #3 cuts over from v1 cleanly.
+7. **Non-Breaking Transition Until S6:** Keep v2 code under `src/v2/` and rules in `firestore.v2.rules` until build-plan step S6 (cutover, see [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md)) cuts over from v1 cleanly.
 
 ## Coder / Reviewer Rule & GitHub Workflow
 
