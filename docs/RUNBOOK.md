@@ -199,13 +199,12 @@ A restore always goes into a **new** database. Check it with `VITE_FIRESTORE_DAT
 
 ---
 
-## 9. Production and cutover (S6, later)
+## 9. Production and cutover (S6)
 
-Planned, not done yet:
-1. Archive a v1 export (D4).
-2. Promote `firestore.v2.rules` → `firestore.rules` and point the production entry in `firebase.json` at the production database.
-3. Add the gated `production` deploy job (M approves each run).
-4. Run this runbook's §1.3–1.4 checks against production.
+Production is v2 on **Firebase Hosting** (`https://gen-lang-client-0337267823.web.app`) with its own database, **`draft-prod`**. v1's database is only exported, never changed. The full plan, one-time set-up and cutover-day order are in **[`docs/CUTOVER.md`](CUTOVER.md)**.
+
+- **Deploy:** GitHub → Actions → **Deploy (prod)** → Run workflow, then approve. Every test runs, then rules go out first, then the app. It refuses to run until the cutover PR has merged.
+- **Recovery:** `draft-prod` has 7-day point-in-time recovery plus daily backups kept 30 days. A restore always goes into a **new** database (§7).
 
 ---
 
