@@ -16,6 +16,7 @@ export function createMockHooks(backend: MockBackend): AppHooks {
       () => ({
         signInWithGoogle: backend.auth.signInWithGoogle,
         sendEmailLink: backend.auth.sendEmailLink,
+        confirmEmailLink: backend.auth.confirmEmailLink,
         signOut: backend.auth.signOut,
       }),
       [],

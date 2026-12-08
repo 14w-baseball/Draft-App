@@ -57,6 +57,25 @@ describe('mock auth routing (D24)', () => {
     expect(me.signedInAt).toBeTypeOf('number'); // League HQ shows "✓ Signed in"
   });
 
+  it('a link opened on another device asks for the email first', async () => {
+    const b = backend();
+    await b.auth.sendEmailLink(MOCK_COACH);
+    b.openEmailLinkElsewhere();
+    expect(b.authSnapshot()).toMatchObject({ status: 'confirm_email', emailLinkSentTo: null });
+    expect(await b.auth.confirmEmailLink('other@example.com')).toMatchObject({ ok: false });
+    expect((await b.auth.confirmEmailLink(' Sam.Coach@Example.com ')).ok).toBe(true);
+    expect(b.authSnapshot()).toMatchObject({ status: 'ready', user: { email: MOCK_COACH } });
+  });
+
+  it('an expired link shows its reason on the sign-in panel until the next attempt', async () => {
+    const b = backend();
+    await b.auth.sendEmailLink(MOCK_COACH);
+    b.openExpiredEmailLink();
+    expect(b.authSnapshot()).toMatchObject({ status: 'signed_out', notice: expect.stringMatching(/expired/) });
+    await b.auth.sendEmailLink(MOCK_COACH);
+    expect(b.authSnapshot().notice).toBeNull();
+  });
+
   it('"Use a different email" returns to the sign-in panel', async () => {
     const b = backend();
     await b.auth.sendEmailLink(MOCK_COACH);

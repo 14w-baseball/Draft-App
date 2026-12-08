@@ -14,7 +14,6 @@ import {
   DivisionId,
   DivisionMember,
   divisionDocId,
-  divisionStage,
   makeSlotKey,
   MemberRole,
   planLivePick,
@@ -23,11 +22,9 @@ import {
   SeasonType,
   seasonId as makeSeasonId,
   seasonLabel,
-  teamDisplayName,
   validateStartDraft,
 } from '../../core';
 import type {
-  AuthStatus,
   CommandResult,
   DivisionCard,
   DraftCommands,
@@ -36,19 +33,23 @@ import type {
   RoleChoice,
   SeasonSummary,
   SignedInUser,
-  TeamColumn,
   TeamsInput,
-  UseAuthResult,
-  UseDraftResult,
-  UseLeagueHQResult,
   Viewer,
 } from '../contracts';
+import {
+  AuthSnapshot,
+  buildDivisionCard,
+  buildDraftView,
+  DraftSnapshot,
+  emptyDraftView,
+  LeagueSnapshot,
+  makeViewer,
+  resolveAuth,
+  teamLabel,
+} from '../views';
 import { buildAaaFixture, MOCK_AAA_ID, MOCK_COMMISSIONER, MOCK_SEASON_ID, MOCK_SUPER_ADMIN, MockDivisionData } from './fixtures';
 
-/** Snapshot parts of each hook result (no commands or per-command status). */
-export type AuthSnapshot = Omit<UseAuthResult, 'signInWithGoogle' | 'sendEmailLink' | 'cancelEmailLink' | 'chooseRole' | 'switchRole' | 'signOut' | 'command'>;
-export type DraftSnapshot = Omit<UseDraftResult, 'commands' | 'status'>;
-export type LeagueSnapshot = Omit<UseLeagueHQResult, 'commands' | 'status'>;
+export type { AuthSnapshot, DraftSnapshot, LeagueSnapshot } from '../views';
 
 /** The 7 order-neutral player fields editable during an emergency stop (SPEC §3). */
 const STOP_EDITABLE_FIELDS = new Set<string>([
@@ -82,6 +83,9 @@ export class MockBackend {
 
   private user: SignedInUser | null = null;
   private emailLinkSentTo: string | null = null;
+  /** The link's email, when the link was opened "on another device" (dev helper). */
+  private pendingLinkEmail: string | null = null;
+  private notice: string | null = null;
   private activeChoice: RoleChoice | null = null;
   private superAdmins: string[];
   private seasons: SeasonSummary[];
@@ -143,6 +147,22 @@ export class MockBackend {
     this.changed();
   }
 
+  /** Opens the pending email link as if on another device: the screen must ask for the email. */
+  openEmailLinkElsewhere(): void {
+    if (!this.emailLinkSentTo) return;
+    this.pendingLinkEmail = this.emailLinkSentTo;
+    this.emailLinkSentTo = null;
+    this.changed();
+  }
+
+  /** Opens an expired / already-used sign-in link: back to sign-in with the reason. */
+  openExpiredEmailLink(): void {
+    this.emailLinkSentTo = null;
+    this.pendingLinkEmail = null;
+    this.notice = 'That sign-in link has expired or was already used. Request a new one.';
+    this.changed();
+  }
+
   /** Completes the pending email link, as if the user clicked it. */
   completeEmailLink(): void {
     if (!this.emailLinkSentTo) return;
@@ -177,18 +197,7 @@ export class MockBackend {
   }
 
   private viewerFor(d: MockDivisionData | undefined): Viewer {
-    const m = d ? this.member(d) : undefined;
-    const isSuperAdmin = this.isSuperAdmin();
-    const isCommissioner = !!m?.roles.includes('commissioner');
-    const isCoach = !!m?.roles.includes('coach');
-    return {
-      email: this.user?.email ?? '',
-      isSuperAdmin,
-      isCommissioner,
-      isCoach,
-      teamId: isCoach ? m?.teamId ?? null : null,
-      canManage: isSuperAdmin || isCommissioner,
-    };
+    return makeViewer(this.user?.email ?? '', this.isSuperAdmin(), d ? this.member(d) : undefined);
   }
 
   private choices(): RoleChoice[] {
@@ -207,8 +216,7 @@ export class MockBackend {
         const team = role === 'coach' ? d.config.teams.find((t) => t.id === m.teamId) : undefined;
         if (team) {
           choice.teamId = team.id;
-          const coaches = team.coaches.map((c) => c.lastName).join('/');
-          choice.teamLabel = coaches ? `${teamDisplayName(d.config, team)} · ${coaches}` : teamDisplayName(d.config, team);
+          choice.teamLabel = teamLabel(d.config, team);
         }
         out.push(choice);
       }
@@ -223,15 +231,13 @@ export class MockBackend {
   authSnapshot = (): AuthSnapshot =>
     this.cached('auth', () => {
       const choices = this.choices();
-      // A chosen role that no longer exists (role removed, season switched) is dropped.
-      const chosen = this.activeChoice
-        ? choices.find((c) => c.role === this.activeChoice!.role && c.divisionId === this.activeChoice!.divisionId) ?? null
-        : null;
-      const active = chosen ?? (choices.length === 1 ? choices[0] : null);
-      let status: AuthStatus;
-      if (!this.user) status = this.emailLinkSentTo ? 'email_link_sent' : 'signed_out';
-      else if (choices.length === 0) status = 'not_set_up';
-      else status = active ? 'ready' : 'choose_role';
+      const { status, active } = resolveAuth({
+        signedIn: !!this.user,
+        emailLinkSentTo: this.emailLinkSentTo,
+        needsEmailConfirm: this.pendingLinkEmail !== null,
+        choices,
+        activeChoice: this.activeChoice,
+      });
       const season = this.seasons.find((s) => s.id === this.activeSeasonId);
       return {
         status,
@@ -239,6 +245,7 @@ export class MockBackend {
         choices,
         active,
         emailLinkSentTo: this.emailLinkSentTo,
+        notice: this.notice,
         seasonLabel: season?.label ?? '',
       };
     });
@@ -247,20 +254,7 @@ export class MockBackend {
     this.cached(`draft:${divisionId}`, () => {
       const d = this.divisions.get(divisionId);
       const viewer = this.viewerFor(d);
-      const empty: DraftSnapshot = {
-        loading: false,
-        error: null,
-        config: null,
-        derived: null,
-        stage: null,
-        columns: [],
-        viewer,
-        members: [],
-        roundSuggestions: [],
-        canSuggest: false,
-        offline: this.offline,
-        hasPendingWrites: false,
-      };
+      const empty: DraftSnapshot = emptyDraftView(viewer, { offline: this.offline });
       if (!this.user) return { ...empty, error: 'Sign in to see this division.' };
       if (!d) return { ...empty, error: 'Division not found.' };
       if (!viewer.canManage) {
@@ -269,25 +263,7 @@ export class MockBackend {
           return { ...empty, error: 'Your commissioner has not opened the board to coaches yet.' };
         }
       }
-      const derived = this.derive(d);
-      const columns: TeamColumn[] = [...d.config.teams]
-        .sort((a, b) => a.slotIndex - b.slotIndex)
-        .map((team) => ({
-          team,
-          displayName: teamDisplayName(d.config, team),
-          coachLastNames: team.coaches.map((c) => c.lastName).join('/'),
-          practiceDay: team.practiceDay,
-        }));
-      return {
-        ...empty,
-        config: d.config,
-        derived,
-        stage: divisionStage(d.config, this.now()),
-        columns,
-        members: viewer.canManage ? d.members : [],
-        roundSuggestions: viewer.canManage ? d.suggestions : d.suggestions.filter((s) => s.coachEmail === viewer.email),
-        canSuggest: viewer.isCoach && coachesCanSuggest(d.config, this.now(), d.picks.length > 0),
-      };
+      return buildDraftView(d, viewer, this.now(), { offline: this.offline, hasPendingWrites: false });
     });
 
   leagueSnapshot = (): LeagueSnapshot =>
@@ -312,45 +288,7 @@ export class MockBackend {
   }
 
   private divisionCard(season: string, division: DivisionId): DivisionCard {
-    const divisionId = divisionDocId(season, division);
-    const d = this.divisions.get(divisionId);
-    const card: DivisionCard = {
-      divisionId,
-      division,
-      divisionLabel: DIVISION_LABELS[division],
-      exists: !!d,
-      stage: null,
-      draftAt: null,
-      coachLockAt: null,
-      coachLockedEarly: false,
-      rosterSize: 0,
-      teamCount: 0,
-      topOpenItem: null,
-      commissioners: [],
-    };
-    if (!d) return card;
-    const derived = this.derive(d);
-    const unscored = derived.pool.filter((p) => p.rawOverall === null).length;
-    const noPitching = derived.pool.filter((p) => p.needsPitchingEval).length;
-    const openSuggestions = d.suggestions.filter((s) => s.status === 'open').length;
-    const topOpenItem =
-      derived.integrityIssues[0] ??
-      (unscored ? `${unscored} player${unscored === 1 ? '' : 's'} missing scores` : null) ??
-      (noPitching ? `${noPitching} player${noPitching === 1 ? ' needs' : 's need'} pitching scores` : null) ??
-      (openSuggestions ? `${openSuggestions} coach suggestion${openSuggestions === 1 ? '' : 's'} waiting` : null);
-    return {
-      ...card,
-      stage: divisionStage(d.config, this.now()),
-      draftAt: d.config.draftAt ?? null,
-      coachLockAt: d.config.coachLockAt ?? null,
-      coachLockedEarly: d.config.coachLockedEarly === true,
-      rosterSize: d.players.length,
-      teamCount: d.config.teams.length,
-      topOpenItem,
-      commissioners: d.members
-        .filter((m) => m.roles.includes('commissioner'))
-        .map((m) => ({ name: m.name, email: m.email, signedIn: typeof m.signedInAt === 'number' })),
-    };
+    return buildDivisionCard(season, division, this.divisions.get(divisionDocId(season, division)), this.now());
   }
 
   // -------------------------------------------------------------------------
@@ -359,12 +297,14 @@ export class MockBackend {
 
   readonly auth = {
     signInWithGoogle: async (): Promise<CommandResult> => {
+      this.notice = null;
       this.signInAs(this.googleAccount);
       this.stampSignedIn();
       return this.settle(ok());
     },
     sendEmailLink: async (email: string): Promise<CommandResult> => {
       const clean = email.trim().toLowerCase();
+      this.notice = null;
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return this.settle(fail('Enter a valid email address.'));
       this.user = null;
       this.emailLinkSentTo = clean;
@@ -373,7 +313,18 @@ export class MockBackend {
     },
     cancelEmailLink: (): void => {
       this.emailLinkSentTo = null;
+      this.pendingLinkEmail = null;
+      this.notice = null;
       this.changed();
+    },
+    confirmEmailLink: async (email: string): Promise<CommandResult> => {
+      const clean = email.trim().toLowerCase();
+      if (!this.pendingLinkEmail) return this.settle(fail('Open the sign-in link from your email first.'));
+      if (clean !== this.pendingLinkEmail) return this.settle(fail('That is not the email this link was sent to.'));
+      this.pendingLinkEmail = null;
+      this.signInAs(clean);
+      this.stampSignedIn();
+      return this.settle(ok());
     },
     chooseRole: (choice: RoleChoice): void => {
       this.activeChoice = choice;
