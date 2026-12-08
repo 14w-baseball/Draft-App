@@ -22,10 +22,20 @@ export interface FirebaseHandles {
 
 let handles: FirebaseHandles | null = null;
 
+const viteEnv = (): Record<string, string | undefined> =>
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+
 /** `VITE_USE_EMULATORS=true` points the app at local emulators (Auth 9099, Firestore 8080). */
 function useEmulators(): boolean {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  return env?.VITE_USE_EMULATORS === 'true';
+  return viteEnv().VITE_USE_EMULATORS === 'true';
+}
+
+/**
+ * The Firestore database: `VITE_FIRESTORE_DATABASE_ID` (e.g. `draft-dev` for the v2 dev
+ * database, see docs/RUNBOOK.md), else the AI Studio database in firebase-applet-config.json.
+ */
+export function firestoreDatabaseId(): string {
+  return viteEnv().VITE_FIRESTORE_DATABASE_ID || firebaseConfig.firestoreDatabaseId;
 }
 
 /** Lazily creates the app with an offline-capable Firestore cache (IndexedDB, multi-tab). */
@@ -35,7 +45,7 @@ export function getFirebase(): FirebaseHandles {
   const db = initializeFirestore(
     app,
     { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) },
-    firebaseConfig.firestoreDatabaseId,
+    firestoreDatabaseId(),
   );
   const auth = getAuth(app);
   if (useEmulators()) {

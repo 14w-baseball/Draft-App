@@ -1,4 +1,11 @@
 {
+  "firestore": [
+    {
+      "database": "draft-dev",
+      "rules": "firestore.v2.rules",
+      "indexes": "firestore.v2.indexes.json"
+    }
+  ],
   "emulators": {
     "firestore": { "port": 8080 },
     "auth": { "port": 9099 },

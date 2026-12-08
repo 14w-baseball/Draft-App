@@ -195,7 +195,7 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
 
 ### S7: Deploy, Environments & Ops Runbook (`claude` → `agy`, with `M`)
 * **Scope:**
-  * Separate **dev** and **prod** Firebase projects (D5).
+  * Dev environment per D5: a `draft-dev` Firestore database in the existing project (prod stays on v1's database until S6).
   * Manual `workflow_dispatch` GitHub Actions deploy via OIDC (deploys Hosting + Firestore rules together; prod protected by GitHub Environment approval from `M`).
   * Configure **Firestore TTL policies** on `expireAt` across all player/eval/draft collections (D15) and seed `config/app.superAdminEmails` + initial AAA commissioners.
   * Scheduled Firestore backup + `docs/RUNBOOK.md` covering pre-season setup, coach lock (`draftAt` / `coachLockAt`), draft night (undo, emergency stop, raced `null`/`needsPitchingEval` recovery via commissioner or super-admin `drafting → review` while `!hasLivePicks()` → score/remove → resume, Wi-Fi drop, post-draft team naming & trades), TTL retention, and post-draft export.
@@ -242,7 +242,7 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
 | **D2** | Draft-order metric & Round 2+ rule | **RESOLVED (`M`)** | Sum derived **`Min-Max`** (`normalizedScore`); **R1** = pre-draft total, **R2+** = `SUM(Rounds 1…r-1)`. |
 | **D3** | Per-division weights & pitching rule | **RESOLVED (`M`)** | `AA` = `40/30/20/10/0`; `AAA/Majors/Pony` = `30/20/10/10/30`; `-1` New to Div for all 4; `"Can Pitch, But Did Not Pitch"` uses Speed/Strikes; `"Cannot Pitch"` = `1`; unrated pitching stays blank (`null`). |
 | **D4** | v1 historical data | *Needs `M` confirm* | **Recommend:** Start fresh from prior eval sheets and archive a v1 Firestore export before S6. |
-| **D5** | Hosting & Firebase projects | *Needs `M` confirm* | **Recommend:** Separate `dev` and `prod` Firebase projects on Firebase Hosting. |
+| **D5** | Hosting & Firebase projects | **RESOLVED (`M`)** | **One project** (the AI Studio project `gen-lang-client-0337267823`) with **two Firestore databases**: v1's AI Studio database (prod until S6) and `draft-dev` for v2. Shared Auth. CI deploys v2 rules/indexes/TTL to `draft-dev` only (`Deploy (dev)` workflow, keyless WIF); the gated production job is added at S6. See `docs/RUNBOOK.md` §1. |
 | **D6** | CI shape for rules emulator tests | *Needs `M` confirm* | **Recommend:** Inside single `verify` check (one required check on `main`). |
 | **D7** | Sign-in methods | **RESOLVED (`M`)** | Confirmed by **D24**: Google + Email Sign-In Link (no passwords). |
 | **D8** | Target dates (Tryouts & Draft Night) | **OPEN (`M`)** | Needed to schedule S8 and decide whether `S5b` tryout capture lands before AAA tryouts. |
