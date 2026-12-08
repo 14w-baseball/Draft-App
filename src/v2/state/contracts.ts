@@ -57,6 +57,8 @@ export interface RoleChoice {
   divisionLabel?: string;
   /** Set for coaches. */
   teamId?: string;
+  /** Coach role card subtitle, e.g. "Team 1 · Subramanian/Jones". */
+  teamLabel?: string;
 }
 
 /**
@@ -81,10 +83,13 @@ export interface UseAuthResult {
   seasonLabel: string;
   signInWithGoogle(): Promise<CommandResult>;
   sendEmailLink(email: string): Promise<CommandResult>;
+  /** "Use a different email": back to `signed_out` from `email_link_sent`. */
+  cancelEmailLink(): void;
   chooseRole(choice: RoleChoice): void;
   /** Back to the chooser; only offered when `choices.length > 1`. */
   switchRole(): void;
   signOut(): Promise<CommandResult>;
+  /** Status of the most recent auth action only; cleared by the next action or `cancelEmailLink`. */
   command: CommandState;
 }
 
@@ -138,6 +143,8 @@ export interface DraftCommands {
   updateTeamNames(names: Record<string, string>): Promise<CommandResult>;
 
   // Board set up (commissioner / super admin, before live picks)
+  /** Review (`setup`) ↔ Board set up (`review`). Starting the draft is `startDraft`. */
+  setPhase(phase: 'setup' | 'review'): Promise<CommandResult>;
   saveTeams(input: TeamsInput): Promise<CommandResult>;
   assignPreDraft(round: number, teamId: string, playerId: string): Promise<CommandResult>;
   removePreDraft(slotKey: string): Promise<CommandResult>;
@@ -145,10 +152,11 @@ export interface DraftCommands {
   /** Sets `draftAt` and `coachLockAt = draftAt - 24h`; `null` clears both (D20). */
   setDraftAt(draftAt: number | null): Promise<CommandResult>;
   setCoachLockedEarly(locked: boolean): Promise<CommandResult>;
-  /** Opening to coaches also moves `setup → review`. */
+  /** Opening needs a draft date (the lock is 24h before it); it also moves `setup → review`. */
   setCoachesCanView(canView: boolean): Promise<CommandResult>;
 
   // Players (commissioner / super admin, before live picks)
+  /** Upserts by `player.id`: same ID replaces, new ID adds; players not listed are kept. */
   importPlayers(players: Player[]): Promise<CommandResult>;
   updatePlayer(playerId: string, patch: PlayerPatch): Promise<CommandResult>;
   deletePlayer(playerId: string): Promise<CommandResult>;
@@ -221,7 +229,10 @@ export interface DivisionCard {
   stage: DivisionStage | null;
   draftAt: number | null;
   coachLockAt: number | null;
+  /** "Lock now" was pressed (vs. locked by time). */
+  coachLockedEarly: boolean;
   rosterSize: number;
+  teamCount: number;
   /** The single most important open item, e.g. "3 players need pitching scores". */
   topOpenItem: string | null;
   commissioners: CommissionerSummary[];

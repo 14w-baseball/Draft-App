@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { AppHooks, UseAuthResult, UseDraftResult, UseLeagueHQResult } from '../contracts';
 import { useCommandStatus } from '../useCommandStatus';
 import type { MockBackend } from './mockBackend';
@@ -20,15 +20,18 @@ export function createMockHooks(backend: MockBackend): AppHooks {
       }),
       [],
     );
-    const { commands, status } = useCommandStatus(async);
-    const anyPending = Object.values(status).find((s) => s.pending);
-    const anyError = Object.values(status).find((s) => s.error);
+    const { commands, latest, reset } = useCommandStatus(async);
+    const cancelEmailLink = useCallback(() => {
+      reset();
+      backend.auth.cancelEmailLink();
+    }, [reset]);
     return {
       ...snap,
       ...commands,
+      cancelEmailLink,
       chooseRole: backend.auth.chooseRole,
       switchRole: backend.auth.switchRole,
-      command: { pending: !!anyPending, error: anyError?.error ?? null },
+      command: latest,
     };
   }
 

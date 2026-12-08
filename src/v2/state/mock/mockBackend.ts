@@ -46,7 +46,7 @@ import type {
 import { buildAaaFixture, MOCK_AAA_ID, MOCK_COMMISSIONER, MOCK_SEASON_ID, MOCK_SUPER_ADMIN, MockDivisionData } from './fixtures';
 
 /** Snapshot parts of each hook result (no commands or per-command status). */
-export type AuthSnapshot = Omit<UseAuthResult, 'signInWithGoogle' | 'sendEmailLink' | 'chooseRole' | 'switchRole' | 'signOut' | 'command'>;
+export type AuthSnapshot = Omit<UseAuthResult, 'signInWithGoogle' | 'sendEmailLink' | 'cancelEmailLink' | 'chooseRole' | 'switchRole' | 'signOut' | 'command'>;
 export type DraftSnapshot = Omit<UseDraftResult, 'commands' | 'status'>;
 export type LeagueSnapshot = Omit<UseLeagueHQResult, 'commands' | 'status'>;
 
@@ -133,7 +133,11 @@ export class MockBackend {
 
   /** Signs in directly as `email` (skips Google / the email link). */
   signInAs(email: string | null): void {
-    this.user = email ? { email: email.toLowerCase(), displayName: email.split('@')[0] } : null;
+    const clean = email?.trim().toLowerCase();
+    const known = clean
+      ? [...this.divisions.values()].flatMap((d) => d.members).find((m) => m.email === clean)?.name
+      : undefined;
+    this.user = clean ? { email: clean, displayName: known ?? clean.split('@')[0] } : null;
     this.emailLinkSentTo = null;
     this.activeChoice = null;
     this.changed();
@@ -141,7 +145,9 @@ export class MockBackend {
 
   /** Completes the pending email link, as if the user clicked it. */
   completeEmailLink(): void {
-    if (this.emailLinkSentTo) this.signInAs(this.emailLinkSentTo);
+    if (!this.emailLinkSentTo) return;
+    this.signInAs(this.emailLinkSentTo);
+    this.stampSignedIn();
   }
 
   setOffline(offline: boolean): void {
@@ -197,7 +203,14 @@ export class MockBackend {
       const divisionLabel = `${DIVISION_LABELS[d.config.division]} · ${seasonLabel(d.config.seasonYear, d.config.seasonType)}`;
       for (const role of order) {
         if (!(m.roles as MemberRole[]).includes(role)) continue;
-        out.push({ role, divisionId: d.config.id, divisionLabel, ...(role === 'coach' && m.teamId ? { teamId: m.teamId } : {}) });
+        const choice: RoleChoice = { role, divisionId: d.config.id, divisionLabel };
+        const team = role === 'coach' ? d.config.teams.find((t) => t.id === m.teamId) : undefined;
+        if (team) {
+          choice.teamId = team.id;
+          const coaches = team.coaches.map((c) => c.lastName).join('/');
+          choice.teamLabel = coaches ? `${teamDisplayName(d.config, team)} · ${coaches}` : teamDisplayName(d.config, team);
+        }
+        out.push(choice);
       }
     }
     return out;
@@ -210,7 +223,11 @@ export class MockBackend {
   authSnapshot = (): AuthSnapshot =>
     this.cached('auth', () => {
       const choices = this.choices();
-      const active = this.activeChoice ?? (choices.length === 1 ? choices[0] : null);
+      // A chosen role that no longer exists (role removed, season switched) is dropped.
+      const chosen = this.activeChoice
+        ? choices.find((c) => c.role === this.activeChoice!.role && c.divisionId === this.activeChoice!.divisionId) ?? null
+        : null;
+      const active = chosen ?? (choices.length === 1 ? choices[0] : null);
       let status: AuthStatus;
       if (!this.user) status = this.emailLinkSentTo ? 'email_link_sent' : 'signed_out';
       else if (choices.length === 0) status = 'not_set_up';
@@ -305,7 +322,9 @@ export class MockBackend {
       stage: null,
       draftAt: null,
       coachLockAt: null,
+      coachLockedEarly: false,
       rosterSize: 0,
+      teamCount: 0,
       topOpenItem: null,
       commissioners: [],
     };
@@ -324,7 +343,9 @@ export class MockBackend {
       stage: divisionStage(d.config, this.now()),
       draftAt: d.config.draftAt ?? null,
       coachLockAt: d.config.coachLockAt ?? null,
+      coachLockedEarly: d.config.coachLockedEarly === true,
       rosterSize: d.players.length,
+      teamCount: d.config.teams.length,
       topOpenItem,
       commissioners: d.members
         .filter((m) => m.roles.includes('commissioner'))
@@ -349,6 +370,10 @@ export class MockBackend {
       this.emailLinkSentTo = clean;
       this.changed();
       return this.settle(ok());
+    },
+    cancelEmailLink: (): void => {
+      this.emailLinkSentTo = null;
+      this.changed();
     },
     chooseRole: (choice: RoleChoice): void => {
       this.activeChoice = choice;
@@ -412,6 +437,8 @@ export class MockBackend {
 
       undoLastPick: () =>
         manage((d) => {
+          if (d.config.phase !== 'drafting') return fail('Undo works only while the draft is running.');
+          if (d.config.tradesOpen) return fail('Trades are open; close them before undoing picks.');
           const group = this.derive(d).undoGroup;
           if (group.length === 0) return fail('There is no live pick to undo.');
           const remove = new Set(group.map((p) => p.n));
@@ -458,7 +485,11 @@ export class MockBackend {
           if (d.preDraft.some((p) => !ids.has(p.teamId) || p.round > input.rounds)) {
             return fail('Remove pre-draft picks on deleted teams or rounds first.');
           }
-          d.config = { ...d.config, teams: input.teams, rounds: input.rounds };
+          const teams = input.teams.map((t) => ({
+            ...t,
+            coaches: t.coaches.map((c) => ({ firstName: c.firstName.trim(), lastName: c.lastName.trim(), email: c.email.trim().toLowerCase() })),
+          }));
+          d.config = { ...d.config, teams, rounds: input.rounds };
           this.syncCoachMembers(d);
           return ok();
         }),
@@ -483,6 +514,13 @@ export class MockBackend {
           return d.preDraft.length === before ? fail('No pre-draft pick in that slot.') : ok();
         }),
 
+      setPhase: (phase) =>
+        beforeDraft((d) => {
+          if (phase !== 'setup' && phase !== 'review') return fail('Use Start draft to begin the draft.');
+          d.config = { ...d.config, phase };
+          return ok();
+        }),
+
       rerollTieBreakSeed: () =>
         beforeDraft((d) => {
           d.config = { ...d.config, tieBreakSeed: `seed-${this.now().toString(36)}-${++this.idCounter}` };
@@ -504,6 +542,7 @@ export class MockBackend {
 
       setCoachesCanView: (canView) =>
         beforeDraft((d) => {
+          if (canView && typeof d.config.draftAt !== 'number') return fail('Set the draft date and time first.');
           d.config = { ...d.config, coachesCanView: canView, phase: canView && d.config.phase === 'setup' ? 'review' : d.config.phase };
           return ok();
         }),
@@ -609,7 +648,7 @@ export class MockBackend {
       const coach = coachTeam.get(m.email);
       const roles = m.roles.filter((r) => r !== 'coach');
       if (coach) {
-        next.push({ ...m, roles: [...roles, 'coach'], teamId: coach.teamId });
+        next.push({ ...m, name: coach.name || m.name, roles: [...roles, 'coach'], teamId: coach.teamId });
         coachTeam.delete(m.email);
       } else if (roles.length > 0) {
         const { teamId: _drop, ...rest } = m;

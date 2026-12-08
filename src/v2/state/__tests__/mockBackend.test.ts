@@ -30,6 +30,22 @@ describe('mock auth routing (D24)', () => {
     expect(b.authSnapshot().status).toBe('not_set_up');
   });
 
+  it('labels coach role cards and drops a chosen role that no longer exists', async () => {
+    const b = backend();
+    b.signInAs(MOCK_COMMISSIONER);
+    expect(b.authSnapshot().user?.displayName).toBe('Pat Subramanian');
+    const coachChoice = b.authSnapshot().choices.find((c) => c.role === 'coach')!;
+    expect(coachChoice.teamLabel).toBe('Team 1 · Subramanian/Jones');
+
+    b.auth.chooseRole(coachChoice);
+    expect(b.authSnapshot().active?.role).toBe('coach');
+    // Remove Pat as Team 1's coach: the chosen coach role is gone, so only commissioner remains.
+    const cfg = b.division(MOCK_AAA_ID)!.config;
+    const teams = cfg.teams.map((t) => (t.id === 'team-1' ? { ...t, coaches: t.coaches.slice(1) } : t));
+    await b.draftCommands(MOCK_AAA_ID).saveTeams({ teams, rounds: cfg.rounds });
+    expect(b.authSnapshot()).toMatchObject({ status: 'ready', active: { role: 'commissioner' } });
+  });
+
   it('email link: sent, then signed in on completion', async () => {
     const b = backend();
     expect((await b.auth.sendEmailLink('nope')).ok).toBe(false);
@@ -37,6 +53,15 @@ describe('mock auth routing (D24)', () => {
     expect(b.authSnapshot()).toMatchObject({ status: 'email_link_sent', emailLinkSentTo: MOCK_COACH });
     b.completeEmailLink();
     expect(b.authSnapshot().user?.email).toBe(MOCK_COACH);
+    const me = b.division(MOCK_AAA_ID)!.members.find((m) => m.email === MOCK_COACH)!;
+    expect(me.signedInAt).toBeTypeOf('number'); // League HQ shows "✓ Signed in"
+  });
+
+  it('"Use a different email" returns to the sign-in panel', async () => {
+    const b = backend();
+    await b.auth.sendEmailLink(MOCK_COACH);
+    b.auth.cancelEmailLink();
+    expect(b.authSnapshot()).toMatchObject({ status: 'signed_out', emailLinkSentTo: null });
   });
 
   it('keeps snapshots referentially stable until something changes', () => {
@@ -137,6 +162,17 @@ describe('mock live draft', () => {
     expect(b.draftSnapshot(MOCK_AAA_ID).columns[0].displayName).toBe('Cardinals');
   });
 
+  it('undo works only while drafting', async () => {
+    const b = backend();
+    b.signInAs(MOCK_COMMISSIONER);
+    const cmd = b.draftCommands(MOCK_AAA_ID);
+    await cmd.startDraft();
+    await cmd.makePick('p-001');
+    b.signInAs(MOCK_SUPER_ADMIN);
+    expect((await b.draftCommands(MOCK_AAA_ID).stopDraft()).ok).toBe(true); // emergency stop
+    expect(await b.draftCommands(MOCK_AAA_ID).undoLastPick()).toMatchObject({ ok: false });
+  });
+
   it('coaches cannot draft', async () => {
     const b = backend();
     b.signInAs(MOCK_COACH);
@@ -145,6 +181,38 @@ describe('mock live draft', () => {
 });
 
 describe('mock setup commands', () => {
+  it('moves Review ↔ Board set up without opening to coaches', async () => {
+    const b = createMockBackend({ now: () => NOW, divisions: [buildAaaFixture({ now: NOW, phase: 'setup', coachesCanView: false })] });
+    b.signInAs(MOCK_COMMISSIONER);
+    const cmd = b.draftCommands(MOCK_AAA_ID);
+    expect((await cmd.setPhase('review')).ok).toBe(true);
+    expect(b.draftSnapshot(MOCK_AAA_ID).stage?.key).toBe('board_setup');
+    expect((await cmd.startDraft()).ok).toBe(true); // no need to open to coaches first
+  });
+
+  it('opening to coaches needs a draft date', async () => {
+    const b = createMockBackend({ now: () => NOW, divisions: [buildAaaFixture({ now: NOW, coachesCanView: false })] });
+    b.signInAs(MOCK_COMMISSIONER);
+    const cmd = b.draftCommands(MOCK_AAA_ID);
+    await cmd.setDraftAt(null);
+    expect(await cmd.setCoachesCanView(true)).toMatchObject({ ok: false, reason: 'Set the draft date and time first.' });
+    await cmd.setDraftAt(NOW + 5 * 86_400_000);
+    expect((await cmd.setCoachesCanView(true)).ok).toBe(true);
+  });
+
+  it('normalises coach emails and keeps member names fresh', async () => {
+    const b = backend();
+    b.signInAs(MOCK_COMMISSIONER);
+    const cfg = b.division(MOCK_AAA_ID)!.config;
+    const teams = cfg.teams.map((t) =>
+      t.id === 'team-3' ? { ...t, coaches: [{ firstName: 'Samantha', lastName: 'Okafor', email: ' Sam.Coach@Example.com ' }] } : t,
+    );
+    await b.draftCommands(MOCK_AAA_ID).saveTeams({ teams, rounds: cfg.rounds });
+    const d = b.division(MOCK_AAA_ID)!;
+    expect(d.config.teams[2].coaches[0].email).toBe(MOCK_COACH);
+    expect(d.members.find((m) => m.email === MOCK_COACH)?.name).toBe('Samantha Okafor');
+  });
+
   it('syncs coach members from Teams & coaches but keeps the commissioner role (D17)', async () => {
     const b = backend();
     b.signInAs(MOCK_COMMISSIONER);
@@ -199,7 +267,13 @@ describe('mock League HQ (D23)', () => {
       ['Pony', false],
     ]);
     const aaa = hq.divisions[1];
-    expect(aaa).toMatchObject({ rosterSize: 120, stage: { key: 'open_to_coaches' }, topOpenItem: '2 coach suggestions waiting' });
+    expect(aaa).toMatchObject({
+      rosterSize: 120,
+      teamCount: 12,
+      coachLockedEarly: false,
+      stage: { key: 'open_to_coaches' },
+      topOpenItem: '2 coach suggestions waiting',
+    });
     expect(aaa.commissioners).toEqual([{ name: 'Pat Subramanian', email: MOCK_COMMISSIONER, signedIn: true }]);
 
     expect((await b.league.addCommissioner(MOCK_AAA_ID, 'Backup Person', 'Backup@Example.com')).ok).toBe(true);
