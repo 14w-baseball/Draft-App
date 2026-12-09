@@ -192,6 +192,45 @@ describe('mock live draft', () => {
     expect(await b.draftCommands(MOCK_AAA_ID).undoLastPick()).toMatchObject({ ok: false });
   });
 
+  it('refuses a stale pick (expectedPickNumber) and keeps the confirmed conflict on the right turn', async () => {
+    const b = backend();
+    b.signInAs(MOCK_COMMISSIONER);
+    const cmd = b.draftCommands(MOCK_AAA_ID);
+    await cmd.startDraft();
+    expect((await cmd.makePick('p-001', { expectedPickNumber: 1 })).ok).toBe(true);
+    const stale = await cmd.makePick('p-002', { expectedPickNumber: 1, conflictOverride: true });
+    expect(stale).toMatchObject({ ok: false, reason: expect.stringMatching(/moved on/) });
+    expect(b.division(MOCK_AAA_ID)!.picks).toHaveLength(1);
+  });
+
+  it('backup carries the stored records as saved, limited to what the viewer may read', async () => {
+    const b = backend();
+    b.signInAs(MOCK_COMMISSIONER);
+    const cmd = b.draftCommands(MOCK_AAA_ID);
+    await cmd.startDraft();
+    await cmd.makePick('p-001');
+    const stored = b.division(MOCK_AAA_ID)!;
+    const mine = b.draftSnapshot(MOCK_AAA_ID).backup!;
+    expect(mine.picks).toEqual(stored.picks); // original by/at, not the exporter's
+    expect(mine.picks[0].by).toBe(MOCK_COMMISSIONER);
+    expect(mine.players).toHaveLength(stored.players.length);
+    expect(mine.preDraft).toEqual(stored.preDraft);
+    expect(mine.members!.length).toBeGreaterThan(0);
+
+    b.signInAs(MOCK_COACH);
+    const coachView = b.draftSnapshot(MOCK_AAA_ID).backup!;
+    expect(coachView.members).toEqual([]);
+    expect(coachView.suggestions!.every((s) => s.coachEmail === MOCK_COACH)).toBe(true);
+  });
+
+  it('clearing an optional player field removes it, like Firestore', async () => {
+    const b = backend();
+    b.signInAs(MOCK_COMMISSIONER);
+    expect((await b.draftCommands(MOCK_AAA_ID).updatePlayer('p-021', { siblingGroupId: undefined })).ok).toBe(true);
+    const p = b.division(MOCK_AAA_ID)!.players.find((x) => x.id === 'p-021')!;
+    expect('siblingGroupId' in p).toBe(false);
+  });
+
   it('coaches cannot draft', async () => {
     const b = backend();
     b.signInAs(MOCK_COACH);
