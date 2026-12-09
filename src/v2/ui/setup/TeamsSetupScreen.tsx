@@ -128,6 +128,12 @@ function teamAccessSummary(
   return { label: 'Invite sent', color: S5_BRAND.inkMuted };
 }
 
+interface CoachDraft {
+  first: string;
+  last: string;
+  email: string;
+}
+const EMPTY_COACH: CoachDraft = { first: '', last: '', email: '' };
 /**
  * Teams & Coaches Setup Screen (`docs/mocks/TeamsSetup.png`, D17).
  *
@@ -146,10 +152,11 @@ export function TeamsSetupScreen({
   const [rounds, setRounds] = useState(10);
   const [dirty, setDirty] = useState(false);
 
-  const [addingCoachTeamId, setAddingCoachTeamId] = useState<string | null>(null);
-  const [coachFirst, setCoachFirst] = useState('');
-  const [coachLast, setCoachLast] = useState('');
-  const [coachEmail, setCoachEmail] = useState('');
+  /** The always-visible "next coach" fields on each team row, keyed by team ID. */
+  const [coachDrafts, setCoachDrafts] = useState<Record<string, CoachDraft>>({});
+  const draftFor = (teamId: string): CoachDraft => coachDrafts[teamId] ?? EMPTY_COACH;
+  const setDraftField = (teamId: string, field: keyof CoachDraft, value: string) =>
+    setCoachDrafts((prev) => ({ ...prev, [teamId]: { ...(prev[teamId] ?? EMPTY_COACH), [field]: value } }));
 
   const [importPreview, setImportPreview] = useState<TeamsImportPreview | null>(null);
   const [lastImport, setLastImport] = useState<LastImportUndo | null>(null);
@@ -162,7 +169,7 @@ export function TeamsSetupScreen({
     setImportPreview(null);
     setLastImport(null);
     setFeedback(null);
-    setAddingCoachTeamId(null);
+    setCoachDrafts({});
   }, [divisionId]);
 
   useEffect(() => {
@@ -230,6 +237,7 @@ export function TeamsSetupScreen({
   function addCoachToTeam(ev: FormEvent, teamId: string) {
     ev.preventDefault();
     setFeedback(null);
+    const { first: coachFirst, last: coachLast, email: coachEmail } = draftFor(teamId);
     const email = coachEmail.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setFeedback({ kind: 'error', text: 'Enter a valid coach email address.' });
@@ -247,10 +255,7 @@ export function TeamsSetupScreen({
     setTeams((prev) =>
       prev.map((t) => (t.id === teamId ? { ...t, coaches: [...t.coaches, newCoach] } : t)),
     );
-    setCoachFirst('');
-    setCoachLast('');
-    setCoachEmail('');
-    setAddingCoachTeamId(null);
+    setCoachDrafts((prev) => ({ ...prev, [teamId]: EMPTY_COACH }));
     setDirty(true);
   }
 
@@ -380,7 +385,7 @@ export function TeamsSetupScreen({
           {!isFrozen && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: S5_BRAND.inkMuted }}>
-                Rounds
+                Rounds (players per team)
                 <input
                   type="number"
                   aria-label="Rounds"
@@ -431,7 +436,7 @@ export function TeamsSetupScreen({
         {/* Tie-break seed info + frozen notice */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 12, color: S5_BRAND.inkMuted }}>
           <span>
-            Tie-break seed: <code style={{ fontWeight: 600 }}>{config.tieBreakSeed}</code> (deterministic; re-rollable until Start draft)
+            Tie-break seed: <code style={{ fontWeight: 600 }}>{config.tieBreakSeed}</code>. It fairly orders players whose scores are exactly equal; you rarely need to re-roll it.
           </span>
           {isFrozen && (
             <span style={{ color: S5_BRAND.warnOrangeDark, fontWeight: 600 }}>
@@ -628,7 +633,7 @@ export function TeamsSetupScreen({
           {teams.map((team) => {
             const boardLabel = team.coaches.map((c) => c.lastName.trim()).filter(Boolean).join('/') || '—';
             const access = teamAccessSummary(team, memberByEmail);
-            const addingHere = addingCoachTeamId === team.id;
+            const coachDraft = draftFor(team.id);
 
             return (
               <div
@@ -745,68 +750,43 @@ export function TeamsSetupScreen({
                     </div>
                   ))}
 
-                  {!isFrozen &&
-                    (addingHere ? (
-                      <form
-                        onSubmit={(ev) => addCoachToTeam(ev, team.id)}
-                        style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}
-                      >
-                        <input
-                          type="text"
-                          placeholder="First name"
-                          aria-label={`Team ${team.slotIndex} coach first name`}
-                          value={coachFirst}
-                          onChange={(ev) => setCoachFirst(ev.target.value)}
-                          style={{ ...smallInputStyle, width: 105 }}
-                        />
-                        <input
-                          type="text"
-                          placeholder="Last name"
-                          aria-label={`Team ${team.slotIndex} coach last name`}
-                          value={coachLast}
-                          onChange={(ev) => setCoachLast(ev.target.value)}
-                          required
-                          style={{ ...smallInputStyle, width: 115 }}
-                        />
-                        <input
-                          type="email"
-                          placeholder="coach@example.com"
-                          aria-label={`Team ${team.slotIndex} coach email`}
-                          value={coachEmail}
-                          onChange={(ev) => setCoachEmail(ev.target.value)}
-                          required
-                          style={{ ...smallInputStyle, flex: '1 1 160px' }}
-                        />
-                        <button type="submit" style={smallPrimaryBtnStyle}>
-                          Add
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddingCoachTeamId(null);
-                            setCoachFirst('');
-                            setCoachLast('');
-                            setCoachEmail('');
-                          }}
-                          style={smallSecondaryBtnStyle}
-                        >
-                          Cancel
-                        </button>
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddingCoachTeamId(team.id);
-                          setCoachFirst('');
-                          setCoachLast('');
-                          setCoachEmail('');
-                        }}
-                        style={textLinkButtonStyle}
-                      >
-                        + Add coach
+                  {!isFrozen && (
+                    <form
+                      onSubmit={(ev) => addCoachToTeam(ev, team.id)}
+                      aria-label={`Add a coach to Team ${team.slotIndex}`}
+                      style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="First name"
+                        aria-label={`Team ${team.slotIndex} coach first name`}
+                        value={coachDraft.first}
+                        onChange={(ev) => setDraftField(team.id, 'first', ev.target.value)}
+                        style={{ ...smallInputStyle, width: 105 }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Last name"
+                        aria-label={`Team ${team.slotIndex} coach last name`}
+                        value={coachDraft.last}
+                        onChange={(ev) => setDraftField(team.id, 'last', ev.target.value)}
+                        required
+                        style={{ ...smallInputStyle, width: 115 }}
+                      />
+                      <input
+                        type="email"
+                        placeholder="coach@example.com"
+                        aria-label={`Team ${team.slotIndex} coach email`}
+                        value={coachDraft.email}
+                        onChange={(ev) => setDraftField(team.id, 'email', ev.target.value)}
+                        required
+                        style={{ ...smallInputStyle, flex: '1 1 160px' }}
+                      />
+                      <button type="submit" style={smallPrimaryBtnStyle}>
+                        {team.coaches.length === 0 ? 'Add' : 'Add another'}
                       </button>
-                    ))}
+                    </form>
+                  )}
                 </div>
 
                 {/* Board label preview */}
@@ -950,14 +930,3 @@ const iconRemoveBtnStyle: React.CSSProperties = {
   cursor: 'pointer',
 };
 
-const textLinkButtonStyle: React.CSSProperties = {
-  font: 'inherit',
-  fontSize: 13,
-  fontWeight: 700,
-  color: S5_BRAND.navy,
-  background: 'transparent',
-  border: 'none',
-  padding: '4px 0',
-  cursor: 'pointer',
-  alignSelf: 'flex-start',
-};
