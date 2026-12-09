@@ -21,7 +21,6 @@ import { S5_BRAND, triggerTextDownload } from '../s5Tokens';
 import { suggestCoachKids } from './coachKidSuggest';
 import { PlayerEditModal } from './PlayerEditModal';
 import {
-  DraftTimeModal,
   StageWorkflowBar,
   StartDraftChecklistModal,
 } from './StageWorkflowBar';
@@ -77,7 +76,6 @@ export function PlayerDetailsScreen({
 
   const [showInbox, setShowInbox] = useState(false);
   const [showCoachKids, setShowCoachKids] = useState(false);
-  const [draftTimeOpen, setDraftTimeOpen] = useState(false);
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [suggestPlayerId, setSuggestPlayerId] = useState<string | null>(null);
@@ -388,19 +386,6 @@ export function PlayerDetailsScreen({
               </>
             )}
 
-            {canRerank && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActionError(null);
-                  setDraftTimeOpen(true);
-                }}
-                style={secondaryButtonStyle}
-              >
-                Change draft time
-              </button>
-            )}
-
             {canRerank && config.coachesCanView && !config.coachLockedEarly && (
               <button
                 type="button"
@@ -467,7 +452,6 @@ export function PlayerDetailsScreen({
             const res = await commands.stopDraft();
             if (!res.ok) setActionError(res.reason ?? 'Could not stop draft.');
           }}
-          onOpenDraftTime={() => setDraftTimeOpen(true)}
         />
 
         {/* Error banner */}
@@ -1168,19 +1152,6 @@ export function PlayerDetailsScreen({
       </div>
 
       {/* Modals */}
-      {draftTimeOpen && (
-        <DraftTimeModal
-          draftAt={config.draftAt}
-          pending={status.setDraftAt.pending}
-          error={status.setDraftAt.error}
-          onSave={async (ms) => {
-            const res = await commands.setDraftAt(ms);
-            return res.ok;
-          }}
-          onClose={() => setDraftTimeOpen(false)}
-        />
-      )}
-
       {checklistOpen && (
         <StartDraftChecklistModal
           config={config}

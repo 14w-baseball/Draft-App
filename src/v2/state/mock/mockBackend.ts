@@ -4,6 +4,7 @@
  * and hook tests run against it until the real data layer lands.
  */
 import {
+  blankTeams,
   coachesCanSuggest,
   computeCoachLockAt,
   deriveDraft,
@@ -22,6 +23,7 @@ import {
   SeasonType,
   seasonId as makeSeasonId,
   seasonLabel,
+  resolveDivisionSetup,
   validateStartDraft,
 } from '../../core';
 import type {
@@ -635,26 +637,51 @@ export class MockBackend {
         return ok();
       }),
 
-    createDivision: (division) =>
+    createDivision: (division, options) =>
       this.admin(() => {
+        const setup = resolveDivisionSetup(options);
+        if (!setup.ok) return fail(setup.reason);
         const season = this.seasons.find((s) => s.id === this.activeSeasonId);
         if (!season) return fail('Pick a season first.');
         const id = divisionDocId(season.id, division);
         if (this.divisions.has(id)) return fail('That division already exists this season.');
+        const draftAt = typeof season.draftAt === 'number' ? season.draftAt : null;
         const config: DivisionConfig = {
           id,
           seasonYear: season.year,
           seasonType: season.type,
           division,
-          teams: [],
-          rounds: 10,
+          teams: blankTeams(setup.value.teamCount, () => `team-${++this.idCounter}`),
+          rounds: setup.value.rounds,
           phase: 'setup',
           coachesCanView: false,
           tradesOpen: false,
+          draftAt,
+          coachLockAt: draftAt === null ? null : computeCoachLockAt(draftAt),
           tieBreakSeed: `seed-${this.now().toString(36)}-${++this.idCounter}`,
         };
-        this.divisions.set(id, { config, players: [], preDraft: [], picks: [], members: [], suggestions: [] });
+        const c = setup.value.commissioner;
+        const members: DivisionMember[] = c ? [{ email: c.email, name: c.name, roles: ['commissioner'] }] : [];
+        this.divisions.set(id, { config, players: [], preDraft: [], picks: [], members, suggestions: [] });
         return ok();
+      }),
+
+    setSeasonDraftAt: (seasonId, draftAt) =>
+      this.admin(() => {
+        if (draftAt !== null && !Number.isFinite(draftAt)) return fail('Pick a valid date and time.');
+        if (!this.seasons.some((s) => s.id === seasonId)) return fail('Unknown season.');
+        this.seasons = this.seasons.map((s) => (s.id === seasonId ? { ...s, draftAt } : s));
+        const warnings: string[] = [];
+        for (const division of DIVISION_ORDER) {
+          const d = this.divisions.get(divisionDocId(seasonId, division));
+          if (!d) continue;
+          if (d.config.phase !== 'setup' && d.config.phase !== 'review') {
+            warnings.push(`${division.toUpperCase()} has started drafting, so its draft time wasn't changed.`);
+            continue;
+          }
+          d.config = { ...d.config, draftAt, coachLockAt: draftAt === null ? null : computeCoachLockAt(draftAt) };
+        }
+        return { ok: true, warnings };
       }),
 
     addCommissioner: (divisionId, name, email) =>

@@ -18,6 +18,8 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
+  blankTeams,
+  computeCoachLockAt,
   DIVISION_ORDER,
   DivisionConfig,
   DivisionId,
@@ -28,9 +30,10 @@ import {
   SeasonType,
   seasonId as makeSeasonId,
   seasonLabel,
+  resolveDivisionSetup,
 } from '../core';
 import type { CommandResult, LeagueCommands, SeasonSummary } from '../core';
-import { clean, computeExpireAt, defaultSeasonEnd, divisionFromDoc, divisionToDoc, memberFromDoc, playerFromDoc, suggestionFromDoc } from './convert';
+import { clean, computeExpireAt, toTimestamp, defaultSeasonEnd, divisionFromDoc, divisionToDoc, memberFromDoc, playerFromDoc, suggestionFromDoc } from './convert';
 import { friendlyError, isEmail } from './draftRepo';
 
 const ok: CommandResult = { ok: true, warnings: [] };
@@ -147,6 +150,28 @@ export function createLeagueCommands(
     return s.exists() ? divisionFromDoc(s.id, s.data()) : null;
   };
 
+  const addCommissionerTo = async (divisionId: string, name: string, email: string): Promise<CommandResult> => {
+    const clean_ = email.trim().toLowerCase();
+    if (!isEmail(clean_)) return fail('Enter a valid email address.');
+    if (!name.trim()) return fail('Enter a name.');
+    const config = await divisionConfig(divisionId);
+    if (!config) return fail('Division not found.');
+    const existing = await getDoc(memberRef(divisionId, clean_));
+    const roles: string[] = existing.data()?.roles ?? [];
+    if (roles.includes('commissioner')) return fail('Already a commissioner here.');
+    await setDoc(
+      memberRef(divisionId, clean_),
+      clean({
+        ...(existing.data() ?? {}),
+        email: clean_,
+        name: existing.data()?.name ?? name.trim(),
+        roles: [...roles, 'commissioner'],
+        expireAt: computeExpireAt(config, now()),
+      }),
+    );
+    return ok;
+  };
+
   return {
     createSeason: (year: number, type: SeasonType) =>
       attempt(async () => {
@@ -170,8 +195,10 @@ export function createLeagueCommands(
         return ok;
       }),
 
-    createDivision: (division) =>
+    createDivision: (division, options) =>
       attempt(async () => {
+        const setup = resolveDivisionSetup(options);
+        if (!setup.ok) return fail(setup.reason);
         const snap = getSnapshot();
         const season = snap?.seasons.find((s) => s.id === snap.activeSeasonId);
         if (!season) return fail('Pick a season first.');
@@ -179,45 +206,63 @@ export function createLeagueCommands(
         if (await divisionConfig(id)) return fail('That division already exists this season.');
         const bytes = new Uint8Array(8);
         globalThis.crypto.getRandomValues(bytes);
+        const draftAt = typeof season.draftAt === 'number' ? season.draftAt : null;
         const config: DivisionConfig = {
           id,
           seasonYear: season.year,
           seasonType: season.type,
           division,
-          teams: [],
-          rounds: 10,
+          teams: blankTeams(setup.value.teamCount, () => globalThis.crypto.randomUUID()),
+          rounds: setup.value.rounds,
           phase: 'setup',
           coachesCanView: false,
           tradesOpen: false,
+          draftAt,
+          coachLockAt: draftAt === null ? null : computeCoachLockAt(draftAt),
           seasonEnd: defaultSeasonEnd(season.year, season.type),
           tieBreakSeed: Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''),
         };
         await setDoc(doc(db, `divisions/${id}`), divisionToDoc(config, now()));
-        return ok;
+        const c = setup.value.commissioner;
+        if (!c) return ok;
+        const added = await addCommissionerTo(id, c.name, c.email);
+        return added.ok ? ok : fail(`Division created, but the commissioner wasn't added: ${added.reason ?? 'unknown error'}`);
       }),
 
-    addCommissioner: (divisionId, name, email) =>
+    setSeasonDraftAt: (seasonId, draftAt) =>
       attempt(async () => {
-        const clean_ = email.trim().toLowerCase();
-        if (!isEmail(clean_)) return fail('Enter a valid email address.');
-        if (!name.trim()) return fail('Enter a name.');
-        const config = await divisionConfig(divisionId);
-        if (!config) return fail('Division not found.');
-        const existing = await getDoc(memberRef(divisionId, clean_));
-        const roles: string[] = existing.data()?.roles ?? [];
-        if (roles.includes('commissioner')) return fail('Already a commissioner here.');
-        await setDoc(
-          memberRef(divisionId, clean_),
-          clean({
-            ...(existing.data() ?? {}),
-            email: clean_,
-            name: existing.data()?.name ?? name.trim(),
-            roles: [...roles, 'commissioner'],
-            expireAt: computeExpireAt(config, now()),
-          }),
-        );
-        return ok;
+        if (draftAt !== null && !Number.isFinite(draftAt)) return fail('Pick a valid date and time.');
+        const season = getSnapshot()?.seasons.find((s) => s.id === seasonId);
+        if (!season) return fail('Unknown season.');
+        await runTransaction(db, async (tx) => {
+          const app = await tx.get(appRef);
+          const seasons: SeasonSummary[] = app.data()?.seasons ?? [];
+          tx.update(appRef, { seasons: seasons.map((s) => (s.id === seasonId ? { ...s, draftAt } : s)) });
+        });
+        // Each division keeps its own copy, which drives its coach lock and the rules (D20).
+        // Divisions that have started drafting keep theirs; the rules refuse the change anyway.
+        const warnings: string[] = [];
+        for (const division of DIVISION_ORDER) {
+          const config = await divisionConfig(divisionDocId(seasonId, division));
+          if (!config) continue;
+          if (config.phase !== 'setup' && config.phase !== 'review') {
+            warnings.push(`${division.toUpperCase()} has started drafting, so its draft time wasn't changed.`);
+            continue;
+          }
+          try {
+            await updateDoc(doc(db, `divisions/${config.id}`), {
+              draftAt: toTimestamp(draftAt),
+              coachLockAt: draftAt === null ? null : toTimestamp(computeCoachLockAt(draftAt)),
+              expireAt: computeExpireAt(config, now()),
+            });
+          } catch (e) {
+            warnings.push(`${division.toUpperCase()}: ${friendlyError(e, "its draft time couldn't be updated.")}`);
+          }
+        }
+        return { ok: true, warnings };
       }),
+
+    addCommissioner: (divisionId, name, email) => attempt(() => addCommissionerTo(divisionId, name, email)),
 
     removeCommissioner: (divisionId, email) =>
       attempt(async () => {
