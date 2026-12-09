@@ -74,9 +74,10 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
       expect(updated.rawOverall).toBe(originalRaw); // raw never changes
     });
 
-    // Crossing badge R1 ←R3 and adjusted counter appear
-    expect(screen.getByText(/R1 ←R3/)).toBeTruthy();
-    expect(screen.getByText('1 player adjusted')).toBeTruthy();
+    // "Moved ↑N" tag (eval rank → now) and the moved counter appear
+    const movedTag = screen.getByText(/^Moved ↑\d+$/);
+    expect(movedTag.getAttribute('title')).toMatch(/^Eval rank \d+ → now \d+/);
+    expect(screen.getByText('1 player moved by the commissioner')).toBeTruthy();
 
     // Undo restores original round. The button stays disabled until the move's save settles
     // (the backend can update first), so wait for it rather than clicking a disabled button.
@@ -87,7 +88,30 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
       const restored = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === target.id)!;
       expect(restored.commishAdjustment).toBeUndefined();
     });
-    expect(screen.getByText('0 players adjusted')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(/moved by the commissioner/)).toBeNull());
+    expect(screen.queryByText(/^Moved [↑↓]/)).toBeNull();
+  });
+
+  it('shows the eval sheet columns in sheet order, with only All / New / Siblings / Needs scores filters', () => {
+    renderDetails();
+    const table = screen.getByRole('table', { name: 'Player details' });
+    const groups = within(table)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    const order = ['#', 'PLAYER', 'HITTING', 'FIELDING', 'THROWING', 'BASERUNNING', 'PITCHING', 'CATCHING', 'GAME IQ', 'FIELD POSITION', 'NOTES', 'RANKING'];
+    const idx = order.map((g) => groups.indexOf(g));
+    expect(idx.every((i) => i >= 0)).toBe(true);
+    expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+    for (const sub of ['Power', 'Contact', 'Infield', 'Outfield', 'Accuracy', 'Aggr.', 'Pitcher', 'Strikes', 'Catcher', 'Awareness', 'Maturity']) {
+      expect(groups).toContain(sub);
+    }
+    for (const gone of ['MIN-MAX', 'PRIOR TEAM', 'POTENTIAL DRAFT PICK']) expect(groups).not.toContain(gone);
+
+    const filters = screen.getAllByRole('button', { pressed: false }).concat(screen.getAllByRole('button', { pressed: true }));
+    const labels = filters.map((b) => b.textContent ?? '');
+    expect(labels.some((l) => l.startsWith('All '))).toBe(true);
+    expect(labels.some((l) => l.startsWith('Needs scores'))).toBe(true);
+    for (const gone of ['Pitchers', 'Catchers', 'Coach flags']) expect(labels.some((l) => l.startsWith(gone))).toBe(false);
   });
 
   it('has no Export CSV, Teams & coaches or Start draft buttons (they live on the tabs / Draft board)', () => {
@@ -130,8 +154,8 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     ];
     backend.tick();
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /Most-Flagged Inbox \(1\)/ })).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: /Most-Flagged Inbox \(1\)/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Coach flags \(1 open\)/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Coach flags \(1 open\)/ }));
     const inbox = screen.getByRole('region', { name: 'Most-Flagged Inbox' });
     expect(within(inbox).getByText(new RegExp(p2.name))).toBeTruthy();
     fireEvent.click(within(inbox).getByRole('button', { name: 'Resolve' }));

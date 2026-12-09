@@ -1,13 +1,11 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
-  classifyPitcherStatus,
   computeAdjustmentBetweenNeighbors,
   computeAdjustmentForTargetRound,
   DIVISION_LABELS,
   formatDays,
   mergeSeasonEvals,
   parsePriorEvalSheet,
-  pitchingAverage,
   priorSeasons,
   profileFor,
   scorePool,
@@ -51,13 +49,7 @@ export interface PlayerDetailsScreenProps {
   now?: () => number;
 }
 
-type FilterKey = 'all' | 'pitchers' | 'catchers' | 'new' | 'siblings' | 'needs_scores' | 'flagged';
-
-function avgSkill(a: Rating, b: Rating): string {
-  const vals = [a, b].filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
-  if (vals.length === 0) return '—';
-  return (vals.reduce((s, v) => s + v, 0) / vals.length).toFixed(1);
-}
+type FilterKey = 'all' | 'new' | 'siblings' | 'needs_scores';
 
 /**
  * Player Details, Drag-to-Rerank & 5-Stage Workflow screen
@@ -89,8 +81,8 @@ export function PlayerDetailsScreen({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Compute unadjusted projected rounds once per pool so crossing badges (`R1 ← R2`) stay accurate (D13).
-  const rawRoundById = useMemo(() => {
+  // Each player's rank from their evals alone, for the "Moved ↑3" tag (D13).
+  const rawRankById = useMemo(() => {
     const map = new Map<string, number>();
     if (!draft.config || !draft.derived) return map;
     const profile = profileFor(draft.config);
@@ -100,7 +92,7 @@ export function PlayerDetailsScreen({
       return rest;
     });
     const rawPool = scorePool(unadjusted, profile, draft.config.teams.length).players;
-    for (const p of rawPool) map.set(p.id, p.fullPoolProjectedRound);
+    for (const p of rawPool) map.set(p.id, p.fullPoolRank);
     return map;
   }, [draft.config, draft.derived]);
 
@@ -196,8 +188,6 @@ export function PlayerDetailsScreen({
 
   // Filter counts
   const pool = derived.pool;
-  const pitchersCount = pool.filter((p) => classifyPitcherStatus(p.pitcherStatus) === 'rated').length;
-  const catchersCount = pool.filter((p) => p.isCatcher).length;
   const newCount = pool.filter((p) => p.newToDivision).length;
   const siblingsCount = pool.filter((p) => siblingNamesByPlayerId.has(p.id)).length;
   const needsScoresCount = pool.filter((p) => p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval)).length;
@@ -206,13 +196,10 @@ export function PlayerDetailsScreen({
 
   const q = search.trim().toLowerCase();
   const visiblePool = pool.filter((p) => {
-    if (filter === 'pitchers' && classifyPitcherStatus(p.pitcherStatus) !== 'rated') return false;
-    if (filter === 'catchers' && !p.isCatcher) return false;
     if (filter === 'new' && !p.newToDivision) return false;
     if (filter === 'siblings' && !siblingNamesByPlayerId.has(p.id)) return false;
     if (filter === 'needs_scores' && !(p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval))) return false;
-    if (filter === 'flagged' && !openSuggestionsByPlayerId.has(p.id)) return false;
-    if (q && !p.name.toLowerCase().includes(q) && !(p.scoreSource ?? '').toLowerCase().includes(q)) return false;
+    if (q && !p.name.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -332,21 +319,35 @@ export function PlayerDetailsScreen({
 
   const chips: Array<{ key: FilterKey; label: string }> = [
     { key: 'all', label: `All ${pool.length}` },
-    ...(profile.hasPitching ? [{ key: 'pitchers' as const, label: `Pitchers ${pitchersCount}` }] : []),
-    ...(profile.hasCatching ? [{ key: 'catchers' as const, label: `Catchers ${catchersCount}` }] : []),
     { key: 'new', label: `New to ${DIVISION_LABELS[config.division]} ${newCount}` },
     { key: 'siblings', label: `Siblings ${siblingsCount}` },
-    ...(needsScoresCount > 0 ? [{ key: 'needs_scores' as const, label: `Needs scores ${needsScoresCount}` }] : []),
-    ...(isCommish ? [{ key: 'flagged' as const, label: `Coach flags ${openFlagsCount}` }] : []),
+    { key: 'needs_scores', label: `Needs scores ${needsScoresCount}` },
   ];
+
+  // Enrollment columns appear once enrollment data (practice days, special needs) is in.
+  const showCantPlay = pool.some((p) => p.unavailableDays.length > 0);
+  const showSpecialNeeds = pool.some((p) => Boolean(p.specialNeeds?.trim()));
+  const headerGroups: Array<{ label: string; cols: string[]; sub?: boolean }> = [
+    { label: 'HITTING', cols: ['Power', 'Contact'] },
+    { label: 'FIELDING', cols: ['Infield', 'Outfield'] },
+    { label: 'THROWING', cols: ['Accuracy', 'Power'] },
+    { label: 'BASERUNNING', cols: ['Speed', 'Aggr.'] },
+    ...(profile.hasPitching ? [{ label: 'PITCHING', cols: ['Pitcher', 'Speed', 'Strikes'] }] : []),
+    ...(profile.hasCatching ? [{ label: 'CATCHING', cols: ['Catcher'], sub: true }] : []),
+    { label: 'GAME IQ', cols: ['Awareness', 'Maturity'] },
+    { label: 'FIELD POSITION', cols: ['Position'] },
+    { label: 'NOTES', cols: ['Notes'] },
+    ...(showCantPlay || showSpecialNeeds
+      ? [{ label: 'ENROLLMENT', cols: [...(showCantPlay ? ['Can’t play'] : []), ...(showSpecialNeeds ? ['Special needs'] : [])], sub: true }]
+      : []),
+    { label: 'RANKING', cols: ['Overall', 'Proj. Rd', 'Scores from'] },
+    { label: canRerank ? 'MOVE' : canCoachSuggest ? 'SUGGEST' : 'STATUS', cols: ['—'] },
+  ];
+  const columnCount = headerGroups.reduce((n, g) => n + g.cols.length, 0);
 
   const preDraftEntries = Object.values(derived.board)
     .filter((e) => e.source === 'pre_draft')
     .sort((a, b) => a.round - b.round || a.slotKey.localeCompare(b.slotKey));
-
-  const gridCols = profile.hasPitching
-    ? '20px 34px minmax(180px, 1.4fr) 72px 104px 56px 38px 38px 38px 38px 38px 64px 104px 200px'
-    : '20px 34px minmax(180px, 1.4fr) 72px 104px 56px 38px 38px 38px 38px 64px 104px 200px';
 
   return (
     <div style={pageStyle}>
@@ -366,7 +367,7 @@ export function PlayerDetailsScreen({
             <span style={{ fontSize: 14, color: S5_BRAND.inkMuted }}>
               {pool.length} players · {config.teams.length} teams · {config.rounds} rounds ·{' '}
               {canRerank
-                ? 'drag a player up or down to change their projected round — raw scores never change'
+                ? 'drag ⋮⋮ or use ▲ ▼ / round to change the draft order — eval scores never change'
                 : 'sorted by Overall, grouped by projected round'}
             </span>
           </div>
@@ -535,18 +536,21 @@ export function PlayerDetailsScreen({
         {/* Commissioner utility toggles: Most-Flagged Inbox + Coach's Kid Auto-Suggest / Pre-Draft */}
         {isCommish && (
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button
-              type="button"
-              aria-expanded={showInbox}
-              onClick={() => setShowInbox((v) => !v)}
-              style={{
-                ...secondaryButtonStyle,
-                borderColor: openFlagsCount > 0 ? S5_BRAND.warnOrangeBorder : S5_BRAND.borderStrong,
-                background: showInbox ? S5_BRAND.navySoft : S5_BRAND.surface,
-              }}
-            >
-              Most-Flagged Inbox ({openFlagsCount})
-            </button>
+            {/* Coach flags only exist once coaches can see this page (stage 3). */}
+            {(config.coachesCanView || openFlagsCount > 0) && (
+              <button
+                type="button"
+                aria-expanded={showInbox}
+                onClick={() => setShowInbox((v) => !v)}
+                style={{
+                  ...secondaryButtonStyle,
+                  borderColor: openFlagsCount > 0 ? S5_BRAND.warnOrangeBorder : S5_BRAND.borderStrong,
+                  background: showInbox ? S5_BRAND.navySoft : S5_BRAND.surface,
+                }}
+              >
+                Coach flags ({openFlagsCount} open)
+              </button>
+            )}
 
             <button
               type="button"
@@ -563,7 +567,7 @@ export function PlayerDetailsScreen({
           </div>
         )}
 
-        {isCommish && showInbox && (
+        {isCommish && showInbox && (config.coachesCanView || openFlagsCount > 0) && (
           <MostFlaggedInbox
             suggestions={roundSuggestions}
             poolById={poolById}
@@ -711,7 +715,7 @@ export function PlayerDetailsScreen({
           </section>
         )}
 
-        {/* Filter chips + search + adjusted count (PlayerDetails.dc.html L33-38) */}
+        {/* Filter chips + name filter + adjusted count */}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {chips.map((c) => {
             const active = filter === c.key;
@@ -757,22 +761,24 @@ export function PlayerDetailsScreen({
             }}
           />
 
-          <span
-            style={{
-              marginLeft: 'auto',
-              fontSize: 13,
-              fontWeight: 600,
-              color: S5_BRAND.warnOrangeDark,
-              background: S5_BRAND.warnAmberPillBg,
-              padding: '6px 12px',
-              borderRadius: 999,
-            }}
-          >
-            {adjustedCount} {adjustedCount === 1 ? 'player adjusted' : 'players adjusted'}
-          </span>
+          {adjustedCount > 0 && (
+            <span
+              style={{
+                marginLeft: 'auto',
+                fontSize: 13,
+                fontWeight: 600,
+                color: S5_BRAND.warnOrangeDark,
+                background: S5_BRAND.warnAmberPillBg,
+                padding: '6px 12px',
+                borderRadius: 999,
+              }}
+            >
+              {adjustedCount} {adjustedCount === 1 ? 'player moved by the commissioner' : 'players moved by the commissioner'}
+            </span>
+          )}
         </div>
 
-        {/* Player Details Table (PlayerDetails.dc.html L39-80) */}
+        {/* Player Details table: the eval sheet's columns in the sheet's order; # and Player pinned. */}
         <div
           style={{
             background: S5_BRAND.surface,
@@ -781,76 +787,85 @@ export function PlayerDetailsScreen({
             overflowX: 'auto',
           }}
         >
-          <div style={{ minWidth: 1080 }}>
-            {/* Column headers */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: gridCols,
-                gap: 8,
-                padding: '10px 14px',
-                background: S5_BRAND.surfaceMuted,
-                borderBottom: `1px solid ${S5_BRAND.border}`,
-                fontSize: 11,
-                fontWeight: 700,
-                color: S5_BRAND.inkMuted,
-                letterSpacing: '0.03em',
-              }}
-            >
-              <span />
-              <span>#</span>
-              <span>PLAYER</span>
-              <span>PROJ. RD</span>
-              <span>OVERALL</span>
-              <span>MIN-MAX</span>
-              <span>HIT</span>
-              <span>FIELD</span>
-              <span>THROW</span>
-              <span>BASE</span>
-              {profile.hasPitching && <span>PITCH</span>}
-              <span>CAN’T PLAY</span>
-              <span>SCORES FROM</span>
-              <span>{canRerank ? 'ADJUST' : canCoachSuggest ? 'SUGGEST' : 'STATUS'}</span>
-            </div>
+          <table aria-label="Player details" style={{ borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, width: 'max-content', minWidth: '100%' }}>
+            <thead>
+              <tr>
+                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(0, RANK_COL_W), textAlign: 'left' }}>#</th>
+                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), textAlign: 'left', borderRight: `2px solid ${S5_BRAND.border}` }}>
+                  PLAYER
+                </th>
+                {headerGroups.map((g) =>
+                  g.cols.length === 1 && !g.sub ? (
+                    <th key={g.label} rowSpan={2} style={{ ...thStyle, ...groupEdge }}>
+                      {g.label}
+                    </th>
+                  ) : (
+                    <th key={g.label} colSpan={g.cols.length} scope="colgroup" style={{ ...thStyle, ...groupEdge }}>
+                      {g.label}
+                    </th>
+                  ),
+                )}
+              </tr>
+              <tr>
+                {headerGroups
+                  .filter((g) => g.cols.length > 1 || g.sub)
+                  .flatMap((g) =>
+                    g.cols.map((c, i) => (
+                      <th key={`${g.label}-${c}`} scope="col" style={{ ...thStyle, ...(i === 0 ? groupEdge : {}), fontWeight: 600 }}>
+                        {c}
+                      </th>
+                    )),
+                  )}
+              </tr>
+            </thead>
+            <tbody>
+              {groupedRounds.length === 0 && (
+                <tr>
+                  <td colSpan={2 + columnCount} style={{ padding: '24px 16px', color: S5_BRAND.inkMuted }}>
+                    No players match this filter.
+                  </td>
+                </tr>
+              )}
 
-            {groupedRounds.length === 0 && (
-              <div style={{ padding: '24px 16px', fontSize: 14, color: S5_BRAND.inkMuted }}>
-                No players match this filter.
-              </div>
-            )}
-
-            {groupedRounds.map((group) => {
-              const firstRank = group.players[0].fullPoolRank + 1;
-              const lastRank = group.players[group.players.length - 1].fullPoolRank + 1;
-              return (
-                <div key={group.round}>
-                  <div
-                    style={{
-                      padding: '8px 14px',
-                      background: S5_BRAND.navySoft,
-                      borderBottom: `1px solid ${S5_BRAND.border}`,
-                      fontSize: 13,
-                      fontWeight: 700,
-                      color: S5_BRAND.navyDark,
-                    }}
-                  >
-                    Round {group.round} · ranks {firstRank}–{lastRank}
-                  </div>
-
-                  {group.players.map((p) => {
+              {groupedRounds.map((group) => {
+                const firstRank = group.players[0].fullPoolRank + 1;
+                const lastRank = group.players[group.players.length - 1].fullPoolRank + 1;
+                return [
+                  <tr key={`round-${group.round}`}>
+                    <td
+                      colSpan={2}
+                      style={{
+                        ...pinnedStyle(0, RANK_COL_W + PLAYER_COL_W),
+                        padding: '6px 10px',
+                        background: S5_BRAND.navySoft,
+                        borderBottom: `1px solid ${S5_BRAND.border}`,
+                        fontWeight: 700,
+                        color: S5_BRAND.navyDark,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Round {group.round} · ranks {firstRank}–{lastRank}
+                    </td>
+                    <td colSpan={columnCount} style={{ background: S5_BRAND.navySoft, borderBottom: `1px solid ${S5_BRAND.border}` }} />
+                  </tr>,
+                  ...group.players.map((p) => {
                     const adj = p.commishAdjustment ?? 0;
                     const hasAdj = adj !== 0;
-                    const rawRound = rawRoundById.get(p.id) ?? p.fullPoolProjectedRound;
-                    const crossedRound = rawRound !== p.fullPoolProjectedRound;
+                    const evalRank = rawRankById.get(p.id);
+                    const moved = evalRank === undefined ? 0 : evalRank - p.fullPoolRank;
                     const placement = placementByPlayerId.get(p.id);
                     const siblings = siblingNamesByPlayerId.get(p.id);
                     const myOpenSuggestions = openSuggestionsByPlayerId.get(p.id) ?? [];
-                    const pitchVal = profile.hasPitching ? pitchingAverage(p) : null;
                     const isDraggable = canRerank && filter === 'all' && !q && p.rawOverall !== null;
+                    const rowBg = dragPlayerId === p.id ? '#F1F5FB' : hasAdj ? '#FFFBF5' : S5_BRAND.surface;
+                    const dropLine =
+                      dragOverId === p.id && dragPlayerId && dragPlayerId !== p.id ? `3px solid ${S5_BRAND.navy}` : undefined;
+                    const cell: React.CSSProperties = { ...tdStyle, background: rowBg, ...(dropLine ? { borderTop: dropLine } : {}) };
 
                     return (
-                      <div
+                      <tr
                         key={p.id}
+                        data-testid={`player-row-${p.id}`}
                         draggable={isDraggable}
                         onDragStart={
                           isDraggable
@@ -885,284 +900,269 @@ export function PlayerDetailsScreen({
                               }
                             : undefined
                         }
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: gridCols,
-                          gap: 8,
-                          padding: '8px 14px',
-                          borderBottom: `1px solid ${S5_BRAND.rowDivider}`,
-                          borderTop:
-                            dragOverId === p.id && dragPlayerId && dragPlayerId !== p.id
-                              ? `3px solid ${S5_BRAND.navy}`
-                              : '3px solid transparent',
-                          background:
-                            dragPlayerId === p.id
-                              ? '#F1F5FB'
-                              : hasAdj
-                                ? '#FFFBF5'
-                                : S5_BRAND.surface,
-                          fontSize: 13,
-                          alignItems: 'center',
-                          cursor: isDraggable ? 'grab' : 'default',
-                        }}
+                        style={{ cursor: isDraggable ? 'grab' : 'default' }}
                       >
-                        {/* Grip */}
-                        <span aria-hidden="true" style={{ color: '#9CA3AF', fontSize: 15, letterSpacing: -2 }}>
-                          {isDraggable ? '⋮⋮' : ''}
-                        </span>
-
-                        {/* Rank */}
-                        <span style={{ color: S5_BRAND.inkMuted }}>{p.fullPoolRank + 1}</span>
+                        {/* # (with drag handle) */}
+                        <td style={{ ...cell, ...pinnedStyle(0, RANK_COL_W), color: S5_BRAND.inkMuted, whiteSpace: 'nowrap' }}>
+                          <span aria-hidden="true" title={isDraggable ? 'Drag to move' : undefined} style={{ color: '#9CA3AF', letterSpacing: -2, marginRight: 4 }}>
+                            {isDraggable ? '⋮⋮' : ''}
+                          </span>
+                          {p.fullPoolRank + 1}
+                        </td>
 
                         {/* Player + tags */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                          <span style={{ fontSize: 14, fontWeight: 700 }}>{p.name}</span>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                            {placement?.source === 'pre_draft' && (
-                              <span style={tagPill('#E0EAFF', '#1E3A8A')}>
-                                Coach’s kid · {teamNameById.get(placement.teamId) ?? placement.teamId} (pre-draft R{placement.round})
-                              </span>
-                            )}
-                            {siblings && (
-                              <span style={tagPill(S5_BRAND.siblingBg, S5_BRAND.siblingFg)}>
-                                * Sibling of {siblings.join(', ')}
-                              </span>
-                            )}
-                            {p.newToDivision && <span style={tagPill('#E0EAFF', '#1E3A8A')}>New</span>}
-                            {p.rawOverall === null && (
-                              <span style={tagPill(S5_BRAND.warnRedBg, S5_BRAND.warnRed)}>Missing scores</span>
-                            )}
-                            {p.rawOverall !== null && profile.hasPitching && p.needsPitchingEval && (
-                              <span style={tagPill(S5_BRAND.warnOrangeBg, S5_BRAND.warnOrangeDark)}>Needs pitching score</span>
-                            )}
-                            {p.specialNeeds && (
-                              <span style={tagPill(S5_BRAND.warnRedBg, S5_BRAND.warnRed)} title={p.specialNeeds}>
-                                Special note
-                              </span>
-                            )}
+                        <td style={{ ...cell, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), borderRight: `2px solid ${S5_BRAND.border}` }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            <span style={{ fontSize: 14, fontWeight: 700 }}>{p.name}</span>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                              {placement?.source === 'pre_draft' && (
+                                <span style={tagPill('#E0EAFF', '#1E3A8A')}>
+                                  Coach’s kid · {teamNameById.get(placement.teamId) ?? placement.teamId} (pre-draft R{placement.round})
+                                </span>
+                              )}
+                              {siblings && (
+                                <span style={tagPill(S5_BRAND.siblingBg, S5_BRAND.siblingFg)}>* Sibling of {siblings.join(', ')}</span>
+                              )}
+                              {p.newToDivision && <span style={tagPill('#E0EAFF', '#1E3A8A')}>New</span>}
+                              {p.rawOverall === null && (
+                                <span style={tagPill(S5_BRAND.warnRedBg, S5_BRAND.warnRed)}>Missing scores</span>
+                              )}
+                              {p.rawOverall !== null && profile.hasPitching && p.needsPitchingEval && (
+                                <span style={tagPill(S5_BRAND.warnOrangeBg, S5_BRAND.warnOrangeDark)}>Needs pitching score</span>
+                              )}
+                              {hasAdj && moved !== 0 && evalRank !== undefined && (
+                                <span
+                                  style={tagPill(S5_BRAND.warnAmberPillBg, S5_BRAND.warnOrangeDark)}
+                                  title={[
+                                    `Eval rank ${evalRank + 1} → now ${p.fullPoolRank + 1}`,
+                                    p.adjustmentBy ? `by ${p.adjustmentBy}` : '',
+                                    p.adjustmentReason ?? '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                >
+                                  Moved {moved > 0 ? '↑' : '↓'}
+                                  {Math.abs(moved)}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
+                        </td>
 
-                        {/* Projected round + crossing badge (D13) */}
-                        <span
-                          style={{
-                            fontWeight: 700,
-                            color: crossedRound ? S5_BRAND.warnOrangeDark : S5_BRAND.ink,
-                          }}
-                        >
-                          R{p.fullPoolProjectedRound}
-                          {crossedRound ? ` ←R${rawRound}` : ''}
-                        </span>
-
-                        {/* Overall + raw/adjustment attribution */}
-                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span style={{ fontWeight: 700 }}>
-                            {p.effectiveRating !== null ? p.effectiveRating.toFixed(2) : '—'}
-                          </span>
-                          {hasAdj && p.rawOverall !== null && (
-                            <span
-                              title={
-                                [p.adjustmentBy ? `by ${p.adjustmentBy}` : '', p.adjustmentReason ?? '']
-                                  .filter(Boolean)
-                                  .join(' · ') || undefined
-                              }
-                              style={{ fontSize: 11, fontWeight: 600, color: S5_BRAND.warnOrangeDark }}
-                            >
-                              raw {p.rawOverall.toFixed(2)} · {adj > 0 ? '+' : ''}
-                              {adj.toFixed(2)}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Min-Max */}
-                        <span style={{ fontWeight: 600 }}>
-                          {p.normalizedScore !== null ? p.normalizedScore.toFixed(2) : '—'}
-                        </span>
-
-                        {/* Skill averages */}
-                        <span>{avgSkill(p.powerH, p.contactH)}</span>
-                        <span>{avgSkill(p.infieldF, p.outfieldF)}</span>
-                        <span>{avgSkill(p.accuracyT, p.powerT)}</span>
-                        <span>{avgSkill(p.speedB, p.aggrB)}</span>
+                        {/* Eval sheet columns, in the sheet's order */}
+                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.powerH)}</td>
+                        <td style={{ ...cell, ...num }}>{rating(p.contactH)}</td>
+                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.infieldF)}</td>
+                        <td style={{ ...cell, ...num }}>{rating(p.outfieldF)}</td>
+                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.accuracyT)}</td>
+                        <td style={{ ...cell, ...num }}>{rating(p.powerT)}</td>
+                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.speedB)}</td>
+                        <td style={{ ...cell, ...num }}>{rating(p.aggrB)}</td>
                         {profile.hasPitching && (
-                          <span style={{ color: p.needsPitchingEval ? S5_BRAND.warnOrangeDark : S5_BRAND.ink }}>
-                            {pitchVal !== null ? pitchVal.toFixed(1) : '—'}
-                          </span>
+                          <>
+                            <td style={{ ...cell, ...groupEdge, color: p.needsPitchingEval ? S5_BRAND.warnOrangeDark : S5_BRAND.ink }}>
+                              <div style={{ width: 96, whiteSpace: 'normal', lineHeight: 1.3 }}>{p.pitcherStatus?.trim() || '—'}</div>
+                            </td>
+                            <td style={{ ...cell, ...num }}>{rating(p.speedP)}</td>
+                            <td style={{ ...cell, ...num }}>{rating(p.strikesP)}</td>
+                          </>
+                        )}
+                        {profile.hasCatching && <td style={{ ...cell, ...num, ...groupEdge }}>{p.isCatcher ? 'Yes' : 'No'}</td>}
+                        <td style={{ ...cell, ...groupEdge }}>{p.awareness?.trim() || '—'}</td>
+                        <td style={{ ...cell }}>{p.maturity?.trim() || '—'}</td>
+                        <td style={{ ...cell, ...groupEdge, whiteSpace: 'nowrap' }}>{p.potentialFieldPosition?.trim() || '—'}</td>
+                        <td style={{ ...cell, ...groupEdge }}>
+                          <div style={{ width: 340, whiteSpace: 'normal', lineHeight: 1.4 }}>{p.notes?.trim() || '—'}</div>
+                        </td>
+
+                        {/* Enrollment columns: only once enrollment data is in */}
+                        {showCantPlay && (
+                          <td style={{ ...cell, ...groupEdge, whiteSpace: 'nowrap' }}>
+                            {p.unavailableDays.length > 0 ? formatDays(p.unavailableDays) : '—'}
+                          </td>
+                        )}
+                        {showSpecialNeeds && (
+                          <td style={{ ...cell, ...(showCantPlay ? {} : groupEdge), color: p.specialNeeds ? S5_BRAND.warnRed : S5_BRAND.ink }}>
+                            <div style={{ width: 200, whiteSpace: 'normal', lineHeight: 1.4 }}>{p.specialNeeds?.trim() || '—'}</div>
+                          </td>
                         )}
 
-                        {/* Can't play */}
-                        <span>{p.unavailableDays.length > 0 ? formatDays(p.unavailableDays) : '—'}</span>
+                        {/* Ranking */}
+                        <td style={{ ...cell, ...num, ...groupEdge, fontWeight: 700 }}>
+                          {p.effectiveRating !== null ? p.effectiveRating.toFixed(2) : '—'}
+                        </td>
+                        <td style={{ ...cell, ...num, fontWeight: 700 }}>R{p.fullPoolProjectedRound}</td>
+                        <td style={{ ...cell, whiteSpace: 'nowrap', fontSize: 12, color: '#374151' }}>{p.scoreSource || '—'}</td>
 
-                        {/* Score source */}
-                        <span style={{ fontSize: 12, color: '#374151', overflowWrap: 'anywhere' }}>
-                          {p.scoreSource || '—'}
-                        </span>
-
-                        {/* Actions column */}
-                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                          {canRerank && p.rawOverall !== null && (
-                            <>
-                              <button
-                                type="button"
-                                aria-label={`Move ${p.name} up`}
-                                disabled={status.setPlayerAdjustment.pending}
-                                onClick={() => void movePlayerByDelta(p.id, -1)}
-                                style={nudgeBtnStyle}
-                              >
-                                ▲
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Move ${p.name} down`}
-                                disabled={status.setPlayerAdjustment.pending}
-                                onClick={() => void movePlayerByDelta(p.id, 1)}
-                                style={nudgeBtnStyle}
-                              >
-                                ▼
-                              </button>
-                              <select
-                                aria-label={`Move ${p.name} to round`}
-                                value={String(p.fullPoolProjectedRound)}
-                                disabled={status.setPlayerAdjustment.pending}
-                                onChange={(ev) => void movePlayerToRound(p.id, Number(ev.target.value))}
-                                style={{
-                                  font: 'inherit',
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  height: 30,
-                                  borderRadius: 6,
-                                  border: `1px solid ${S5_BRAND.borderStrong}`,
-                                  background: S5_BRAND.surface,
-                                  padding: '0 4px',
-                                }}
-                              >
-                                {Array.from({ length: config.rounds }, (_, i) => i + 1).map((r) => (
-                                  <option key={r} value={r}>
-                                    R{r}
-                                  </option>
-                                ))}
-                              </select>
-                              {hasAdj && (
+                        {/* Actions */}
+                        <td style={{ ...cell, ...groupEdge }}>
+                          <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'nowrap' }}>
+                            {canRerank && p.rawOverall !== null && (
+                              <>
                                 <button
                                   type="button"
-                                  aria-label={`Undo adjustment for ${p.name}`}
+                                  aria-label={`Move ${p.name} up`}
                                   disabled={status.setPlayerAdjustment.pending}
-                                  onClick={() => void undoAdjustment(p.id)}
+                                  onClick={() => void movePlayerByDelta(p.id, -1)}
+                                  style={nudgeBtnStyle}
+                                >
+                                  ▲
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Move ${p.name} down`}
+                                  disabled={status.setPlayerAdjustment.pending}
+                                  onClick={() => void movePlayerByDelta(p.id, 1)}
+                                  style={nudgeBtnStyle}
+                                >
+                                  ▼
+                                </button>
+                                <select
+                                  aria-label={`Move ${p.name} to round`}
+                                  value={String(p.fullPoolProjectedRound)}
+                                  disabled={status.setPlayerAdjustment.pending}
+                                  onChange={(ev) => void movePlayerToRound(p.id, Number(ev.target.value))}
                                   style={{
                                     font: 'inherit',
                                     fontSize: 11,
                                     fontWeight: 700,
                                     height: 30,
-                                    padding: '0 8px',
                                     borderRadius: 6,
-                                    border: 'none',
-                                    background: S5_BRAND.warnAmberPillBg,
-                                    color: S5_BRAND.warnOrangeDark,
-                                    cursor: 'pointer',
+                                    border: `1px solid ${S5_BRAND.borderStrong}`,
+                                    background: S5_BRAND.surface,
+                                    padding: '0 4px',
                                   }}
                                 >
-                                  Undo
-                                </button>
-                              )}
-                            </>
-                          )}
+                                  {Array.from({ length: config.rounds }, (_, i) => i + 1).map((r) => (
+                                    <option key={r} value={r}>
+                                      R{r}
+                                    </option>
+                                  ))}
+                                </select>
+                                {hasAdj && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Undo adjustment for ${p.name}`}
+                                    title="Back to where the evals put this player"
+                                    disabled={status.setPlayerAdjustment.pending}
+                                    onClick={() => void undoAdjustment(p.id)}
+                                    style={{
+                                      font: 'inherit',
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      height: 30,
+                                      padding: '0 8px',
+                                      borderRadius: 6,
+                                      border: 'none',
+                                      background: S5_BRAND.warnAmberPillBg,
+                                      color: S5_BRAND.warnOrangeDark,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    Undo
+                                  </button>
+                                )}
+                              </>
+                            )}
 
-                          {canEditPlayer && (
-                            <button
-                              type="button"
-                              aria-label={`Edit ${p.name}`}
-                              onClick={() => {
-                                setActionError(null);
-                                setEditingPlayerId(p.id);
-                              }}
-                              style={{
-                                font: 'inherit',
-                                fontSize: 11,
-                                fontWeight: 600,
-                                height: 30,
-                                padding: '0 8px',
-                                borderRadius: 6,
-                                border: `1px solid ${S5_BRAND.borderStrong}`,
-                                background: S5_BRAND.surface,
-                                color: S5_BRAND.ink,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Edit
-                            </button>
-                          )}
-
-                          {canCoachSuggest && (
-                            <>
+                            {canEditPlayer && (
                               <button
                                 type="button"
-                                aria-label={`Suggest change for ${p.name}`}
+                                aria-label={`Edit ${p.name}`}
                                 onClick={() => {
                                   setActionError(null);
-                                  setSuggestPlayerId(p.id);
+                                  setEditingPlayerId(p.id);
                                 }}
                                 style={{
                                   font: 'inherit',
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                  height: 32,
-                                  padding: '0 10px',
-                                  borderRadius: 8,
-                                  border: `1.5px solid ${S5_BRAND.coachBlueBorder}`,
-                                  background: S5_BRAND.coachBlueBg,
-                                  color: S5_BRAND.coachBlue,
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  height: 30,
+                                  padding: '0 8px',
+                                  borderRadius: 6,
+                                  border: `1px solid ${S5_BRAND.borderStrong}`,
+                                  background: S5_BRAND.surface,
+                                  color: S5_BRAND.ink,
                                   cursor: 'pointer',
                                 }}
                               >
-                                Suggest change
+                                Edit
                               </button>
-                              {myOpenSuggestions.map((s) => (
-                                <span
-                                  key={s.id}
+                            )}
+
+                            {canCoachSuggest && (
+                              <>
+                                <button
+                                  type="button"
+                                  aria-label={`Suggest change for ${p.name}`}
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setSuggestPlayerId(p.id);
+                                  }}
                                   style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 4,
-                                    fontSize: 11,
+                                    font: 'inherit',
+                                    fontSize: 12,
                                     fontWeight: 700,
-                                    padding: '2px 6px',
-                                    borderRadius: 6,
-                                    background: S5_BRAND.navySoft,
-                                    color: S5_BRAND.navyDark,
+                                    height: 32,
+                                    padding: '0 10px',
+                                    borderRadius: 8,
+                                    border: `1.5px solid ${S5_BRAND.coachBlueBorder}`,
+                                    background: S5_BRAND.coachBlueBg,
+                                    color: S5_BRAND.coachBlue,
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  R{s.suggestedRound}
-                                  <button
-                                    type="button"
-                                    aria-label={`Remove suggestion for ${p.name}`}
-                                    onClick={() => void commands.deleteRoundSuggestion(s.id)}
+                                  Suggest change
+                                </button>
+                                {myOpenSuggestions.map((s) => (
+                                  <span
+                                    key={s.id}
                                     style={{
-                                      border: 'none',
-                                      background: 'transparent',
-                                      color: S5_BRAND.inkMuted,
-                                      cursor: 'pointer',
-                                      padding: 0,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4,
                                       fontSize: 11,
+                                      fontWeight: 700,
+                                      padding: '2px 6px',
+                                      borderRadius: 6,
+                                      background: S5_BRAND.navySoft,
+                                      color: S5_BRAND.navyDark,
                                     }}
                                   >
-                                    ✕
-                                  </button>
-                                </span>
-                              ))}
-                            </>
-                          )}
+                                    R{s.suggestedRound}
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove suggestion for ${p.name}`}
+                                      onClick={() => void commands.deleteRoundSuggestion(s.id)}
+                                      style={{
+                                        border: 'none',
+                                        background: 'transparent',
+                                        color: S5_BRAND.inkMuted,
+                                        cursor: 'pointer',
+                                        padding: 0,
+                                        fontSize: 11,
+                                      }}
+                                    >
+                                      ✕
+                                    </button>
+                                  </span>
+                                ))}
+                              </>
+                            )}
 
-                          {!isCommish && !canCoachSuggest && (
-                            <span style={{ fontSize: 12, color: S5_BRAND.inkSubtle }}>View only</span>
-                          )}
-                        </div>
-                      </div>
+                            {!isCommish && !canCoachSuggest && (
+                              <span style={{ fontSize: 12, color: S5_BRAND.inkSubtle }}>View only</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
                     );
-                  })}
-                </div>
-              );
-            })}
-          </div>
+                  }),
+                ];
+              })}
+            </tbody>
+          </table>
         </div>
 
         {/* Scoring formula footnote matching PlayerDetails.dc.html L80 */}
@@ -1214,6 +1214,39 @@ export function PlayerDetailsScreen({
       )}
     </div>
   );
+}
+
+const RANK_COL_W = 64;
+const PLAYER_COL_W = 230;
+
+function pinnedStyle(left: number, width: number): React.CSSProperties {
+  return { position: 'sticky', left, zIndex: 1, minWidth: width, maxWidth: width, width };
+}
+
+const thStyle: React.CSSProperties = {
+  padding: '6px 8px',
+  background: S5_BRAND.surfaceMuted,
+  borderBottom: `1px solid ${S5_BRAND.border}`,
+  fontSize: 11,
+  fontWeight: 700,
+  color: S5_BRAND.inkMuted,
+  letterSpacing: '0.03em',
+  textAlign: 'center',
+  whiteSpace: 'nowrap',
+};
+
+const tdStyle: React.CSSProperties = {
+  padding: '6px 8px',
+  borderBottom: `1px solid ${S5_BRAND.rowDivider}`,
+  verticalAlign: 'top',
+};
+
+const num: React.CSSProperties = { textAlign: 'center', minWidth: 44 };
+const groupEdge: React.CSSProperties = { borderLeft: `1px solid ${S5_BRAND.border}` };
+
+/** A 1–5 rating as shown in the eval sheet, or a dash when blank. */
+function rating(v: Rating): string {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? String(v) : '—';
 }
 
 function tagPill(bg: string, fg: string): React.CSSProperties {
