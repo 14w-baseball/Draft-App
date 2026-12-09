@@ -52,6 +52,16 @@ describe('prior-season evals', () => {
     expect(db.find((p) => p.id === 'b')).toMatchObject({ powerH: 2, evalSeasonId: '2026_FALL' });
   });
 
+  it('keeps an enrollment-added kid New when their pre-season scores are imported (M)', () => {
+    const [pre] = evalSheetSlots(2027, 'SPRING');
+    const enrolledOnly = player('k', 'Kai Newkid', null, { enrolled: true, scoreSource: 'enrollment' });
+    const r = mergeSeasonEvals([enrolledOnly], [player('k', 'Kai Newkid', 4)], pre);
+    expect(r.players[0]).toMatchObject({ powerH: 4, evalSeasonId: '2027_SPRING', newToDivision: true });
+    // A returning kid is not marked New by a pre-season sheet.
+    const returning = player('r', 'Rae Back', 3, { evalSeasonId: '2026_FALL', scoreSource: 'Fall 2026 – post-season evals' });
+    expect(mergeSeasonEvals([returning], [player('r', 'Rae Back', 5)], pre).players[0].newToDivision).toBe(false);
+  });
+
   it('newest season wins whatever order the sheets are imported in; older seasons fill gaps', () => {
     // Newest first, then older.
     let db: Player[] = [];

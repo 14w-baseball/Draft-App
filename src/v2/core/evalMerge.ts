@@ -3,6 +3,7 @@
  * each player the most recent season's ratings count, and older seasons only fill in players
  * the newer ones don't have. Import order never matters. Pure.
  */
+import { isNewToDivision } from './enrollment';
 import { seasonId as makeSeasonId, seasonLabel } from './stage';
 import type { Player, SeasonType } from './types';
 
@@ -106,6 +107,8 @@ export function mergeSeasonEvals(
     }
     updated++;
     const next: Player = { ...prev, scoreSource, evalSeasonId: season.id };
+    // A kid added from enrollment (new to the division) stays New once tryout scores land.
+    if (isNewToDivision(prev)) next.newToDivision = true;
     for (const k of EVAL_FIELDS) (next as unknown as Record<string, unknown>)[k] = p[k];
     next.siblingGroupId = prev.siblingGroupId ?? groupFor(p);
     out.push(clean(next));
