@@ -22,6 +22,8 @@ import {
 } from 'firebase/firestore';
 import {
   coachesCanSuggest,
+  coachKidMoves,
+  CoachKidPlacement,
   computeCoachLockAt,
   deriveDraft,
   DerivedDraftState,
@@ -227,6 +229,53 @@ export function createDraftCommands(
 
   const derive = (d: DivisionData): DerivedDraftState => deriveDraft(d.config, d.players, d.preDraft, d.picks);
 
+  /**
+   * Coaches' kids follow the ranking (M). Given the players as they are *after* a change (so
+   * this never waits on the listener), moves each coach's kid to their projected round on
+   * their team, and places `newKids`. Two commits: the access rules don't let one batch
+   * delete and re-create the same `taken/{playerId}` lock.
+   */
+  const syncCoachKids = async (
+    d: DivisionData,
+    players: Player[],
+    newKids: CoachKidPlacement[] = [],
+  ): Promise<string[]> => {
+    if (d.picks.length > 0 || d.config.phase === 'drafting') return [];
+    const pool = deriveDraft(d.config, players, d.preDraft, d.picks).pool;
+    const { remove, add, unplaced } = coachKidMoves(pool, d.preDraft, d.config.rounds, newKids);
+    const warnings = unplaced.map(
+      (k) => `${players.find((p) => p.id === k.playerId)?.name ?? k.playerId} doesn't fit on that team's board: every round is taken.`,
+    );
+    if (remove.length === 0 && add.length === 0) return warnings;
+    if (remove.length > 0) {
+      const batch = writeBatch(db);
+      for (const r of remove) {
+        batch.delete(ref(`preDraft/${r.slotKey}`));
+        batch.delete(ref(`taken/${r.playerId}`));
+        batch.delete(ref(`slots/${r.slotKey}`));
+      }
+      await batch.commit();
+    }
+    if (add.length > 0) {
+      const expireAt = computeExpireAt(d.config, now());
+      const batch = writeBatch(db);
+      for (const a of add) {
+        batch.set(ref(`preDraft/${a.slotKey}`), { slotKey: a.slotKey, round: a.round, teamId: a.teamId, playerId: a.playerId, by: actor.email, at: now(), expireAt });
+        batch.set(ref(`taken/${a.playerId}`), { playerId: a.playerId, source: 'pre_draft', slotKey: a.slotKey, expireAt });
+        batch.set(ref(`slots/${a.slotKey}`), { slotKey: a.slotKey, round: a.round, teamId: a.teamId, source: 'pre_draft', expireAt });
+      }
+      await batch.commit();
+    }
+    return warnings;
+  };
+  const withPlayer = (d: DivisionData, playerId: string, patch: Partial<Player>, cleared: string[] = []): Player[] =>
+    d.players.map((p) => {
+      if (p.id !== playerId) return p;
+      const next = { ...p, ...patch } as Record<string, unknown>;
+      for (const k of cleared) delete next[k];
+      return next as unknown as Player;
+    });
+
   /** Loads data, checks the role, and turns thrown errors into a `CommandResult`. */
   const run = async (
     needManage: boolean,
@@ -376,6 +425,17 @@ export function createDraftCommands(
         return ok();
       }),
 
+    placeCoachKids: (kids) =>
+      beforeDraft(async (d) => {
+        const derived = derive(d);
+        for (const k of kids) {
+          if (!d.config.teams.some((t) => t.id === k.teamId)) return fail('Unknown team.');
+          if (!d.players.some((p) => p.id === k.playerId)) return fail('Unknown player.');
+        }
+        const fresh = kids.filter((k) => !derived.takenPlayerIds.has(k.playerId));
+        return ok(await syncCoachKids(d, d.players, fresh));
+      }),
+
     removePreDraft: (slotKey) =>
       beforeDraft(async (d) => {
         const entry = d.preDraft.find((p) => p.slotKey === slotKey);
@@ -429,7 +489,9 @@ export function createDraftCommands(
           for (const p of players.slice(i, i + BATCH_LIMIT)) batch.set(ref(`players/${p.id}`), playerToDoc(p, expireAt));
           await batch.commit();
         }
-        return ok();
+        const incoming = new Map(players.map((p) => [p.id, p]));
+        const after = [...d.players.map((p) => incoming.get(p.id) ?? p), ...players.filter((p) => !d.players.some((x) => x.id === p.id))];
+        return ok(await syncCoachKids(d, after));
       }),
 
     updatePlayer: (playerId, patch: PlayerPatch) =>
@@ -448,14 +510,15 @@ export function createDraftCommands(
           fields.expireAt = computeExpireAt(d.config, now());
         }
         await updateDoc(ref(`players/${playerId}`), fields as DocumentData);
-        return ok();
+        const patchFields = clean({ ...(patch as Record<string, unknown>) }) as Partial<Player>;
+        return ok(await syncCoachKids(d, withPlayer(d, playerId, patchFields, cleared)));
       }),
 
     deletePlayer: (playerId) =>
       beforeDraft(async (d) => {
         if (derive(d).takenPlayerIds.has(playerId)) return fail('Remove the player from the board first.');
         await deleteDoc(ref(`players/${playerId}`));
-        return ok();
+        return ok(await syncCoachKids(d, d.players.filter((p) => p.id !== playerId)));
       }),
 
     setPlayerAdjustment: (playerId, adjustment, reason) =>
@@ -470,7 +533,10 @@ export function createDraftCommands(
           adjustmentReason: !clear && reason?.trim() ? reason.trim() : deleteField(),
           expireAt,
         });
-        return ok();
+        const after = clear
+          ? withPlayer(d, playerId, {}, ['commishAdjustment', 'adjustmentBy', 'adjustmentReason'])
+          : withPlayer(d, playerId, { commishAdjustment: adjustment, adjustmentBy: actor.email, adjustmentReason: reason?.trim() || undefined });
+        return ok(await syncCoachKids(d, after));
       }),
 
     // ---------------------------- coach review ----------------------------

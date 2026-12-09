@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadRoleChoices, stampSignedIn } from '../../src/v2/data/authRepo';
 import { Actor, createDraftCommands, DivisionData, DivisionSnapshot, subscribeDivision } from '../../src/v2/data/draftRepo';
 import { createLeagueCommands, LeagueSnapshot, subscribeLeague } from '../../src/v2/data/leagueRepo';
+import { computeAdjustmentForTargetRound, deriveDraft } from '../../src/v2/core';
 import { buildAaaFixture, MOCK_AAA_ID, MOCK_COACH, MOCK_COMMISSIONER, MOCK_SUPER_ADMIN } from '../../src/v2/state/mock/fixtures';
 import { as, setupEnv } from '../rules/helpers';
 import { ADMIN, BACKUP, COACH, COMMISH, DAY, NOW, seed } from './seed';
@@ -173,6 +174,22 @@ describe('board set up through the data layer', () => {
     expect((await s.cmd.rerollTieBreakSeed()).ok).toBe(true);
     await s.refresh();
     expect(s.data.config.tieBreakSeed).not.toBe('mock-seed-1');
+  });
+
+  it('coaches’ kids: placed at their projected round, then follow a re-rank (two commits the rules allow)', async () => {
+    await seed(env, 'review');
+    const s = await screen(COMMISH);
+    const derived = () => deriveDraft(s.data.config, s.data.players, s.data.preDraft, s.data.picks);
+    const kid = derived().pool.find((p) => p.fullPoolProjectedRound === 4 && !derived().takenPlayerIds.has(p.id))!;
+    expect((await s.cmd.placeCoachKids([{ playerId: kid.id, teamId: 'team-2' }])).ok).toBe(true);
+    await s.refresh();
+    expect(s.data.preDraft.find((e) => e.playerId === kid.id)).toMatchObject({ teamId: 'team-2', round: 4 });
+
+    const adj = computeAdjustmentForTargetRound(derived().pool, kid.id, 1, s.data.config.teams.length)!;
+    expect((await s.cmd.setPlayerAdjustment(kid.id, adj)).ok).toBe(true);
+    await s.refresh();
+    expect(s.data.preDraft.find((e) => e.playerId === kid.id)).toMatchObject({ teamId: 'team-2', round: 1, slotKey: '1-team-2' });
+    expect(s.data.preDraft.some((e) => e.slotKey === '4-team-2')).toBe(false);
   });
 
   it('saveTeams syncs coach members and keeps the commissioner role', async () => {

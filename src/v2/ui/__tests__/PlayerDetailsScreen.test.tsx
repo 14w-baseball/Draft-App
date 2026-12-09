@@ -11,7 +11,6 @@ import {
   MOCK_COMMISSIONER,
   MOCK_SUPER_ADMIN,
 } from '../../state';
-import { suggestCoachKids } from '../review/coachKidSuggest';
 import { PlayerDetailsScreen } from '../review/PlayerDetailsScreen';
 
 afterEach(() => cleanup());
@@ -168,32 +167,9 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(screen.getAllByRole('button', { name: /^Edit / }).length).toBeGreaterThan(0);
   });
 
-  it('auto-suggests coach’s kids with sibling grouping and confirms pre-draft in 1 click', async () => {
-    const { backend } = renderDetails({ teamCount: 3, rounds: 3 });
-    const div = backend.division(MOCK_AAA_ID)!;
-    // Give two siblings Team 1's unique coach last name ("Subramanian")
-    div.players[2].name = 'Jordan Subramanian';
-    div.players[2].siblingGroupId = 'fam-sub';
-    div.players[7].name = 'Taylor Subramanian';
-    div.players[7].siblingGroupId = 'fam-sub';
-    backend.tick();
-
-    const derived = backend.draftSnapshot(MOCK_AAA_ID).derived!;
-    const matches = suggestCoachKids(derived.pool, div.config.teams, div.config.rounds, derived.board, derived.takenPlayerIds);
-    expect(matches.some((m) => m.teamId === 'team-1' && m.players.length === 2)).toBe(true);
-
-    await waitFor(() => expect(screen.getByRole('button', { name: /Coach’s Kids & Pre-Draft/ })).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: /Coach’s Kids & Pre-Draft/ }));
-    const panel = screen.getByRole('region', { name: "Coach's kids and pre-draft slots" });
-    expect(within(panel).getByText(/Jordan Subramanian/)).toBeTruthy();
-    expect(within(panel).getByText(/Taylor Subramanian/)).toBeTruthy();
-
-    fireEvent.click(within(panel).getByRole('button', { name: 'Confirm pre-draft' }));
-    await waitFor(() => {
-      const placed = backend.division(MOCK_AAA_ID)!.preDraft;
-      expect(placed.some((x) => x.playerId === div.players[2].id && x.teamId === 'team-1')).toBe(true);
-      expect(placed.some((x) => x.playerId === div.players[7].id && x.teamId === 'team-1')).toBe(true);
-    });
+  it('has no Coach’s Kids panel: coaches’ kids are set up on the Draft board', () => {
+    renderDetails();
+    expect(screen.queryByRole('button', { name: /Coach’s Kids/ })).toBeNull();
   });
 
   it('walks 5-stage transitions (Review → Board set up → Open to coaches) and supports ▲/▼ re-ranking', async () => {

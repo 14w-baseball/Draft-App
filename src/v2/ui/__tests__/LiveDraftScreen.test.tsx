@@ -49,6 +49,47 @@ function renderLiveDraft(opts: {
   return { backend, view };
 }
 
+describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
+  it('finds coaches’ kids by last name, lets the commissioner untick, places them at their projected round, and moves one', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    div.preDraft = [];
+    // Two siblings with Team 1's coach last name ("Subramanian"), and one false match to untick.
+    const [a, b, c] = [div.players[2], div.players[7], div.players[20]];
+    a.name = 'Jordan Subramanian';
+    a.siblingGroupId = 'fam-sub';
+    b.name = 'Taylor Subramanian';
+    b.siblingGroupId = 'fam-sub';
+    c.name = 'Casey Subramanian';
+    backend.tick();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Coaches’ kids \(0 placed\)/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Coaches’ kids' });
+    for (const n of [a.name, b.name, c.name]) expect(within(dialog).getByText(n)).toBeTruthy();
+    const ticked = within(dialog).getAllByRole('checkbox').filter((b) => (b as HTMLInputElement).checked).length;
+    expect((within(dialog).getByText(c.name).closest('label')!.querySelector('input') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(dialog).getByText(c.name).closest('label')!.querySelector('input')!);
+    fireEvent.click(within(dialog).getByRole('button', { name: `Assign ${ticked - 1} coaches’ kids` }));
+
+    const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft).toHaveLength(ticked - 1));
+    const placed = backend.division(MOCK_AAA_ID)!.preDraft;
+    expect(placed.filter((e) => [a.id, b.id].includes(e.playerId)).map((e) => e.teamId)).toEqual(['team-1', 'team-1']);
+    expect(placed.some((e) => e.playerId === c.id)).toBe(false);
+    const placedA = backend.division(MOCK_AAA_ID)!.preDraft.find((e) => e.playerId === a.id)!;
+    expect(placedA.round).toBe(pool().find((p) => p.id === a.id)!.fullPoolProjectedRound);
+
+    // Move Jordan to the last round: re-ranks them, and the placement follows.
+    const last = div.config.rounds;
+    fireEvent.change(within(dialog).getByLabelText(`Round for ${a.name}`), { target: { value: String(last) } });
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.find((e) => e.playerId === a.id)?.round).toBe(last));
+    expect(backend.division(MOCK_AAA_ID)!.players.find((p) => p.id === a.id)?.adjustmentReason).toMatch(/board set up/);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: `Remove ${b.name} from the board` }));
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.some((e) => e.playerId === b.id)).toBe(false));
+  });
+});
+
 describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
   it('renders Grid headers (Practice, Team N, coach last names), opens Details Modal on card click (never direct draft), drafts, and undoes twins together', async () => {
     const onOpenDetails = vi.fn();

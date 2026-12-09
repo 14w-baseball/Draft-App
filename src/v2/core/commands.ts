@@ -5,6 +5,7 @@
  * Commands never throw: they resolve to a `CommandResult`, and `ok: false` carries a
  * human-readable `reason` the screen can show as-is. Timestamps are epoch milliseconds.
  */
+import type { CoachKidPlacement } from './coachKids';
 import type {
   DivisionId,
   MemberRole,
@@ -81,6 +82,12 @@ export interface DraftCommands {
   setPhase(phase: 'setup' | 'review'): Promise<CommandResult>;
   saveTeams(input: TeamsInput): Promise<CommandResult>;
   assignPreDraft(round: number, teamId: string, playerId: string): Promise<CommandResult>;
+  /**
+   * Places coaches' kids on their parent's team. Their round is always their projected round
+   * (`planCoachKidRounds`): `importPlayers`, `updatePlayer`, `deletePlayer` and
+   * `setPlayerAdjustment` move placed kids along when the ranking changes (M).
+   */
+  placeCoachKids(kids: CoachKidPlacement[]): Promise<CommandResult>;
   removePreDraft(slotKey: string): Promise<CommandResult>;
   rerollTieBreakSeed(): Promise<CommandResult>;
   /** Sets `draftAt` and `coachLockAt = draftAt - 24h`; `null` clears both (D20). */

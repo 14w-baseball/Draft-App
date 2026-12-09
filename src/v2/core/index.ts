@@ -8,3 +8,4 @@ export * from './evalMerge';
 export * from './leagueSetup';
 export * from './export';
 export * from './importParsers';
+export * from './coachKids';

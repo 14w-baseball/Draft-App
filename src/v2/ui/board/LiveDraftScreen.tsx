@@ -13,6 +13,7 @@ import { buildConflictText, PlayerDetailsModal } from '../pool/PlayerDetailsModa
 import { IntegrityBanner } from '../shared/IntegrityBanner';
 import { StartDraftChecklistModal } from '../review/StageWorkflowBar';
 import { BRAND } from '../shared/theme';
+import { CoachKidsModal } from './CoachKidsModal';
 import { ConflictConfirmModal } from './ConflictConfirmModal';
 import { DraftBoardGrid } from './DraftBoardGrid';
 import { ExportMenuModal } from './ExportMenuModal';
@@ -67,6 +68,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const [exportOpen, setExportOpen] = useState(false);
   const [teamNamesOpen, setTeamNamesOpen] = useState(false);
   const [checklistOpen, setChecklistOpen] = useState(false);
+  const [coachKidsOpen, setCoachKidsOpen] = useState(false);
   const [seedNote, setSeedNote] = useState<string | null>(null);
   const [pickWarnings, setPickWarnings] = useState<string[]>([]);
   const [dismissedError, setDismissedError] = useState<string | null>(null);
@@ -465,6 +467,11 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
               Re-roll tie-break seed
             </button>
           )}
+          {!hasLivePicks && (
+            <button type="button" onClick={() => setCoachKidsOpen(true)} style={smallActionBtnStyle}>
+              Coaches’ kids ({Object.values(derived.board).filter((e) => e.source === 'pre_draft').length} placed)
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setChecklistOpen(true)}
@@ -702,6 +709,19 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             </div>
           </div>
         </div>
+      )}
+
+      {coachKidsOpen && (
+        <CoachKidsModal
+          config={config}
+          derived={derived}
+          teamLabel={(teamId) => columns.find((c) => c.team.id === teamId)?.displayName ?? teamId}
+          pending={status.placeCoachKids.pending || status.removePreDraft.pending || status.setPlayerAdjustment.pending}
+          placeCoachKids={commands.placeCoachKids}
+          removePreDraft={commands.removePreDraft}
+          setPlayerAdjustment={commands.setPlayerAdjustment}
+          onClose={() => setCoachKidsOpen(false)}
+        />
       )}
 
       {checklistOpen && (
