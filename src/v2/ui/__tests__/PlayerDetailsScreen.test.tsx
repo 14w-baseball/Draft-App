@@ -86,38 +86,9 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(screen.getByText('0 players adjusted')).toBeTruthy();
   });
 
-  it('blocks Start draft in checklist when players need pitching/eval scores (D18) and unblocks after resolving', async () => {
-    const { backend } = renderDetails({ withOpenItems: false, teamCount: 3, rounds: 3 });
-    // Leave one player missing pitching score
-    const p = backend.division(MOCK_AAA_ID)!.players[5];
-    p.pitcherStatus = '';
-    p.speedP = null;
-    p.strikesP = null;
-    backend.tick();
-
-    // Open "Get ready to draft" checklist
-    fireEvent.click(screen.getByRole('button', { name: 'Start draft ›' }));
-    const dialog = screen.getByRole('dialog', { name: 'Get ready to draft' });
-    expect(within(dialog).getByText('1 player needs a pitching score')).toBeTruthy();
-    const startBtn = within(dialog).getByRole('button', { name: 'Start draft now' }) as HTMLButtonElement;
-    expect(startBtn.disabled).toBe(true);
-
-    // Filter to players needing scores, edit player, mark "Cannot Pitch"
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Show players needing scores ›' }));
-    fireEvent.click(screen.getByRole('button', { name: `Edit ${p.name}` }));
-    const editDialog = screen.getByRole('dialog', { name: `Edit ${p.name}` });
-    fireEvent.change(within(editDialog).getByLabelText('Pitching status'), { target: { value: 'Cannot Pitch' } });
-    fireEvent.click(within(editDialog).getByRole('button', { name: 'Save player' }));
-
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Edit ${p.name}` })).toBeNull());
-
-    // Now Start draft succeeds
-    fireEvent.click(screen.getByRole('button', { name: 'Start draft ›' }));
-    const readyDialog = screen.getByRole('dialog', { name: 'Get ready to draft' });
-    expect(within(readyDialog).getByText('All players have a pitching score or "Cannot Pitch"')).toBeTruthy();
-    fireEvent.click(within(readyDialog).getByRole('button', { name: 'Start draft now' }));
-
-    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.phase).toBe('drafting'));
+  it('has no Export CSV, Teams & coaches or Start draft buttons (they live on the tabs / Draft board)', () => {
+    renderDetails();
+    for (const name of ['Export CSV', 'Teams & coaches', 'Start draft ›']) expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
   it('lets a coach submit & remove a 2-tap round suggestion before lock, and becomes view-only after lock (D20)', async () => {

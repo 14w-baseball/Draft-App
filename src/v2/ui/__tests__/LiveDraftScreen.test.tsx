@@ -23,12 +23,13 @@ function renderLiveDraft(opts: {
   mode?: 'commissioner' | 'coach';
   withOpenItems?: boolean;
   onOpenPlayerDetails?: () => void;
+  phase?: 'review' | 'drafting';
 }) {
   const backend = createMockBackend({
     signedInAs: opts.signedInAs,
     divisions: [
       buildAaaFixture({
-        phase: 'drafting',
+        phase: opts.phase ?? 'drafting',
         teamCount: 4,
         rounds: opts.withOpenItems ? 30 : 17,
         withOpenItems: opts.withOpenItems,
@@ -328,5 +329,43 @@ describe('LiveDraftScreen — Coach Live View (D19, D22)', () => {
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeTruthy();
     // Coach MUST NEVER see a Draft button (D22)
     expect(within(dialog).queryByRole('button', { name: /^Draft to / })).toBeNull();
+  });
+});
+
+describe('LiveDraftScreen — before the draft (M: Start draft and tie-break seed live here)', () => {
+  it('re-rolls the seed, blocks Start draft while a player needs a pitching score, and starts once resolved', async () => {
+    const onOpenDetails = vi.fn();
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review', onOpenPlayerDetails: onOpenDetails });
+    const bar = screen.getByRole('region', { name: 'Before the draft' });
+
+    const oldSeed = backend.division(MOCK_AAA_ID)!.config.tieBreakSeed;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Re-roll tie-break seed' }));
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.tieBreakSeed).not.toBe(oldSeed));
+
+    const p = backend.division(MOCK_AAA_ID)!.players[5];
+    p.pitcherStatus = '';
+    p.speedP = null;
+    p.strikesP = null;
+    act(() => backend.tick());
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Start draft ›' }));
+    let dialog = screen.getByRole('dialog', { name: 'Get ready to draft' });
+    expect(within(dialog).getByText('1 player needs a pitching score')).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Start draft now' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Show players needing scores ›' }));
+    expect(onOpenDetails).toHaveBeenCalled();
+
+    p.pitcherStatus = 'Cannot Pitch';
+    act(() => backend.tick());
+    fireEvent.click(within(screen.getByRole('region', { name: 'Before the draft' })).getByRole('button', { name: 'Start draft ›' }));
+    dialog = screen.getByRole('dialog', { name: 'Get ready to draft' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start draft now' }));
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.phase).toBe('drafting'));
+    expect(screen.queryByRole('region', { name: 'Before the draft' })).toBeNull();
+  });
+
+  it('coaches never see the pre-draft controls', () => {
+    renderLiveDraft({ signedInAs: MOCK_COACH, mode: 'coach', phase: 'review' });
+    expect(screen.queryByRole('region', { name: 'Before the draft' })).toBeNull();
   });
 });
