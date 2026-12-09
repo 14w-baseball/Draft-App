@@ -1,5 +1,6 @@
 # Deploys the v2 Firestore rules, indexes and TTL policies to the `draft-dev` database
-# (S7, D5). Manual only: Actions tab > "Deploy (dev)" > Run workflow, on main.
+# (S7, D5), then publishes v2 (on draft-dev) to a private Firebase Hosting preview link,
+# channel `dev`, for testing. The link is printed in the run summary. Manual only: Actions tab > "Deploy (dev)" > Run workflow, on main.
 #
 # Keyless: GitHub OIDC -> Google Workload Identity Federation -> `draft-deployer` service
 # account (set up once by scripts/gcp-dev-setup.sh). Repository variables, not secrets:
@@ -94,3 +95,32 @@ jobs:
           for g in divisions players preDraft picks taken slots members roundSuggestions; do
             grep -q "/collectionGroups/$g/fields/expireAt" ttl.txt || { echo "::error::No TTL policy on $g.expireAt"; exit 1; }
           done
+
+      # The preview serves v2 at its root (v1 is left out), on draft-dev. Until the app shell is
+      # on main (v2.html), there is nothing to preview yet.
+      - name: Build v2 for the preview link
+        id: build
+        env:
+          VITE_FIRESTORE_DATABASE_ID: draft-dev
+        run: |
+          if [ ! -f v2.html ]; then
+            echo "::notice::No v2.html on main yet; skipping the preview link."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          npm run build
+          mv dist/v2.html dist/index.html
+
+      - name: Publish the preview link (Hosting channel 'dev', 30 days)
+        if: steps.build.outputs.skip != 'true'
+        run: |
+          npx firebase hosting:channel:deploy dev --expires 30d --project "${{ vars.GCP_PROJECT_ID }}" --non-interactive --json > channel.json
+          URL="$(node -e "const r=require('./channel.json').result; const s=Object.values(r)[0]; process.stdout.write(s.url)")"
+          echo "Preview link: $URL"
+          {
+            echo "### v2 preview (draft-dev)"
+            echo ""
+            echo "$URL"
+            echo ""
+            echo "First time only: add its host to Firebase console → Authentication → Settings → Authorized domains, or sign-in fails there."
+          } >> "$GITHUB_STEP_SUMMARY"

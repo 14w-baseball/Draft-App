@@ -86,6 +86,17 @@ VITE_FIRESTORE_DATABASE_ID=draft-dev VITE_USE_EMULATORS=true npm run dev
 
 Keep the database ID: `firebase.json` attaches `firestore.v2.rules` to `draft-dev` only, so without it the emulator serves the v1 database with no v2 rules.
 
+### 1.6 The dev preview link (test in a browser, no laptop set-up)
+
+Every **Deploy (dev)** run also builds v2 against `draft-dev` and publishes it to a Firebase Hosting preview channel named `dev`. The link is shown in the run's **Summary** and stays the same between runs. Each deploy extends it for 30 days.
+
+One-time, before the first run that publishes it:
+1. Firebase console → **Hosting** → **Get started**. Click through the wizard; skip the CLI steps.
+2. In Cloud Shell, `git pull`, then run `bash scripts/gcp-dev-setup.sh` again. It is safe to re-run and adds the Hosting permission to the deploy account.
+3. After the first run, open the link. If Google sign-in says the domain isn't authorized, add the link's host (`…--dev-….web.app`) under Firebase console → **Authentication** → **Settings** → **Authorized domains**. The host never changes, so this is needed once.
+
+The preview link uses dev data only and isn't the production site (§9). The run skips this step until the v2 app shell (`v2.html`) is on `main`.
+
 ---
 
 ## 2. Changing the rules
