@@ -1263,6 +1263,94 @@ function parseTeamSlotNumber(raw: string): number | null {
   return Number.isInteger(n) && n >= 1 ? n : null;
 }
 
+/**
+ * The league's own sheet: one row per team, in team order (row 1 = Team 1), with each coach
+ * as a block of First Name / Last Name / Email columns side by side (Head Coach, Co-Coach…)
+ * and a Practice Day column. Any group header row above it (e.g. "Head Coach") is skipped.
+ * Phone columns are never read. Returns `null` when the sheet isn't in this layout.
+ */
+function parseTeamPerRowSheet(grid: string[][], options: ParseTeamsCoachesOptions): TeamsImportResult | null {
+  let headerIdx = -1;
+  for (let i = 0; i < Math.min(grid.length, 10); i++) {
+    const h = grid[i].map(normalizeHeader);
+    if (h.filter((x) => x === 'first name' || x === 'first').length >= 1 && h.some((x) => x.includes('email'))) {
+      headerIdx = i;
+      break;
+    }
+  }
+  if (headerIdx === -1) return null;
+  const headers = grid[headerIdx].map(normalizeHeader);
+  const colDay = headers.findIndex((x) => x.includes('practice') || x === 'day');
+
+  // Coach blocks: each First Name column starts one; its Last Name and Email follow before the next.
+  interface Block { first: number; last: number; email: number }
+  const blocks: Block[] = [];
+  headers.forEach((x, i) => {
+    if (x === 'first name' || x === 'first') blocks.push({ first: i, last: -1, email: -1 });
+    const b = blocks[blocks.length - 1];
+    if (!b) return;
+    if ((x === 'last name' || x === 'last') && b.last === -1) b.last = i;
+    if ((x.includes('email') || x === 'e-mail') && b.email === -1) b.email = i;
+  });
+  if (blocks.length === 0 || blocks.every((b) => b.email === -1)) return null;
+
+  const warnings: string[] = [];
+  const generateId = options.generateId ?? defaultGenerateId;
+  const existingBySlot = new Map((options.existingTeams ?? []).map((t) => [t.slotIndex, t.id]));
+  const seenEmailToTeam = new Map<string, number>();
+  const teams: Team[] = [];
+  let coachCount = 0;
+  let practiceDayCount = 0;
+  let skippedRowCount = 0;
+
+  for (let r = headerIdx + 1; r < grid.length; r++) {
+    const row = grid[r];
+    const rowNumber = r + 1;
+    const cell = (idx: number) => (idx >= 0 && idx < row.length ? row[idx].trim() : '');
+    const coachCells = blocks.map((b) => ({ firstName: cell(b.first), lastName: cell(b.last), email: cell(b.email).toLowerCase() }));
+    const rawDay = cell(colDay);
+    if (!rawDay && coachCells.every((c) => !c.firstName && !c.lastName && !c.email)) {
+      skippedRowCount++;
+      continue;
+    }
+    const slotIndex = teams.length + 1;
+    const coaches: Coach[] = [];
+    for (const c of coachCells) {
+      if (!c.firstName && !c.lastName && !c.email) continue; // e.g. no co-coach
+      const name = [c.firstName, c.lastName].filter(Boolean).join(' ');
+      if (!c.email) {
+        warnings.push(`Row ${rowNumber}: coach "${name}" on Team ${slotIndex} is missing an email; skipping coach.`);
+      } else if (!BASIC_EMAIL_RE.test(c.email)) {
+        warnings.push(`Row ${rowNumber}: invalid coach email "${c.email}" on Team ${slotIndex}; skipping coach.`);
+      } else if (seenEmailToTeam.has(c.email)) {
+        warnings.push(
+          `Row ${rowNumber}: coach email "${c.email}" is already on Team ${seenEmailToTeam.get(c.email)}; keeping it there only.`,
+        );
+      } else {
+        seenEmailToTeam.set(c.email, slotIndex);
+        coaches.push({ firstName: c.firstName, lastName: c.lastName, email: c.email });
+      }
+    }
+    let practiceDay: DayOfWeek = 'MON';
+    const days = rawDay ? parseDays(rawDay) : [];
+    if (days.length > 0) {
+      practiceDay = days[0];
+      practiceDayCount++;
+      if (days.length > 1) warnings.push(`Row ${rowNumber}: Team ${slotIndex} listed multiple practice days ("${rawDay}"); using ${days[0]}.`);
+    } else {
+      warnings.push(
+        rawDay
+          ? `Row ${rowNumber}: unrecognized practice day "${rawDay}" for Team ${slotIndex}; defaulting to MON (review before saving).`
+          : `Team ${slotIndex} had no practice day in the sheet; defaulting to MON (review before saving).`,
+      );
+    }
+    coachCount += coaches.length;
+    teams.push({ id: existingBySlot.get(slotIndex) ?? generateId(), slotIndex, practiceDay, coaches });
+  }
+  if (teams.length === 0) return null;
+  return { teams, coachCount, practiceDayCount, warnings, skippedRowCount };
+}
+
 function splitFullName(full: string): { firstName: string; lastName: string } {
   const parts = full.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return { firstName: '', lastName: '' };
@@ -1302,6 +1390,9 @@ export function parseTeamsCoachesSheet(
   }
 
   if (headerIdx === -1) {
+    // One row per team, coaches side by side (Head Coach | Co-Coach | Practice Day), no Team #.
+    const paired = parseTeamPerRowSheet(grid, options);
+    if (paired) return paired;
     warnings.push('Could not locate a Teams & coaches header row (expected Team #, Practice day, Coach first name, Coach last name, Coach email).');
     return { teams: [], coachCount: 0, practiceDayCount: 0, warnings, skippedRowCount: grid.length };
   }

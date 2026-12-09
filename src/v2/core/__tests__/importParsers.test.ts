@@ -819,6 +819,41 @@ describe('parseEnrollmentCsv (in-browser PII stripping)', () => {
   });
 });
 
+describe('parseTeamsCoachesSheet: one row per team, coaches side by side (league sheet)', () => {
+  // Synthetic coaches only; the layout matches the league's sheet (two header rows, phones).
+  const grid = [
+    ['Head Coach', '', '', '', 'Co-Coach', '', '', '', 'PRACTICE DAY'],
+    ['First Name', 'Last Name', 'Email Address', 'Cellphone', 'First Name', 'Last Name', 'Email Address', 'Cellphone', 'Practice Day'],
+    ['Avery', 'Testcoach', 'Avery.Testcoach@Example.com', '555-0100', 'Blake ', 'Sample', 'blake.sample@example.com', '555-0101', 'Thursday'],
+    ['Casey', 'Example', 'casey@example.com', '555-0102', '', '', '', '', 'Tuesday'],
+    ['', '', '', '', '', '', '', '', ''],
+    ['Drew', 'Placeholder', 'drew@example.com', '555-0103', 'Emery', 'Nomail', '', '555-0104', 'Funday'],
+  ];
+
+  it('numbers teams by row, keeps head and co-coach, and never reads phone numbers', () => {
+    const result = parseTeamsCoachesSheet(grid, { generateId: makeSequentialIdGen('team'), existingTeams: [{ id: 'kept-1', slotIndex: 1 }] });
+    expect(result.teams.map((t) => [t.id, t.slotIndex, t.practiceDay])).toEqual([
+      ['kept-1', 1, 'THU'],
+      ['team-1', 2, 'TUE'],
+      ['team-2', 3, 'MON'],
+    ]);
+    expect(result.teams[0].coaches).toEqual([
+      { firstName: 'Avery', lastName: 'Testcoach', email: 'avery.testcoach@example.com' },
+      { firstName: 'Blake', lastName: 'Sample', email: 'blake.sample@example.com' },
+    ]);
+    expect(result.teams[1].coaches).toHaveLength(1); // no co-coach is fine
+    expect(result.coachCount).toBe(4);
+    expect(result.practiceDayCount).toBe(2);
+    expect(JSON.stringify(result.teams)).not.toContain('555-');
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('"Emery Nomail" on Team 3 is missing an email'),
+        expect.stringContaining('unrecognized practice day "Funday" for Team 3'),
+      ]),
+    );
+  });
+});
+
 describe('parseTeamsCoachesSheet (D17)', () => {
   it('groups one-row-per-coach into Team[] with normalized practice days, lowercase emails, and summary counts', () => {
     const csv = [
