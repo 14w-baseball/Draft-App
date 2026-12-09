@@ -1,0 +1,1365 @@
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  classifyPitcherStatus,
+  computeAdjustmentBetweenNeighbors,
+  computeAdjustmentForTargetRound,
+  DIVISION_LABELS,
+  exportFileName,
+  formatDays,
+  pitchingAverage,
+  playerDetailsCsv,
+  profileFor,
+  scorePool,
+  type BoardEntry,
+  type Player,
+  type Rating,
+  type RoundSuggestion,
+  type ScoredPlayer,
+} from '../../core';
+import { useAppHooks } from '../../state';
+import { S5_BRAND, triggerTextDownload } from '../s5Tokens';
+import { suggestCoachKids } from './coachKidSuggest';
+import { PlayerEditModal } from './PlayerEditModal';
+import {
+  DraftTimeModal,
+  StageWorkflowBar,
+  StartDraftChecklistModal,
+} from './StageWorkflowBar';
+import { MostFlaggedInbox, SuggestRoundModal } from './SuggestionsDrawer';
+
+export interface PlayersImportPreview {
+  players: Player[];
+  warnings: string[];
+  fileName?: string;
+}
+
+export interface PlayerDetailsScreenProps {
+  divisionId: string;
+  /** Forces Coach mode even when a dual-role `['commissioner', 'coach']` user chose their Coach role. */
+  mode?: 'commissioner' | 'coach';
+  onBackToBoard?: () => void;
+  onOpenTeamsSetup?: () => void;
+  /** Optional spreadsheet parser wired at the app shell (`spreadsheetReader` + `parsePriorEvalSheet`). */
+  onParsePlayersFile?: (file: File) => Promise<PlayersImportPreview>;
+  /** Optional clock override for deterministic countdowns in tests. */
+  now?: () => number;
+}
+
+type FilterKey = 'all' | 'pitchers' | 'catchers' | 'new' | 'siblings' | 'needs_scores' | 'flagged';
+
+function avgSkill(a: Rating, b: Rating): string {
+  const vals = [a, b].filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+  if (vals.length === 0) return '—';
+  return (vals.reduce((s, v) => s + v, 0) / vals.length).toFixed(1);
+}
+
+/**
+ * Player Details, Drag-to-Rerank & 5-Stage Workflow screen
+ * (`docs/mocks/PlayerDetails.png`, `PlayerDetailsCoach.png`, `PlayerDetailsLocked.png`).
+ *
+ * Covers D10, D11, D13, D17 (Coach's Kid auto-suggest), D18 (unrated pitching gate), and D20 (coach lock + suggestions).
+ */
+export function PlayerDetailsScreen({
+  divisionId,
+  mode,
+  onBackToBoard,
+  onOpenTeamsSetup,
+  onParsePlayersFile,
+  now = () => Date.now(),
+}: PlayerDetailsScreenProps) {
+  const { useDraft } = useAppHooks();
+  const draft = useDraft(divisionId);
+
+  const [filter, setFilter] = useState<FilterKey>('all');
+  const [search, setSearch] = useState('');
+  const [dragPlayerId, setDragPlayerId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+
+  const [showInbox, setShowInbox] = useState(false);
+  const [showCoachKids, setShowCoachKids] = useState(false);
+  const [draftTimeOpen, setDraftTimeOpen] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
+  const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
+  const [suggestPlayerId, setSuggestPlayerId] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<PlayersImportPreview | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Compute unadjusted projected rounds once per pool so crossing badges (`R1 ← R2`) stay accurate (D13).
+  const rawRoundById = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!draft.config || !draft.derived) return map;
+    const profile = profileFor(draft.config);
+    const unadjusted = draft.derived.pool.map((p) => {
+      const { commishAdjustment: _a, ...rest } = p;
+      void _a;
+      return rest;
+    });
+    const rawPool = scorePool(unadjusted, profile, draft.config.teams.length).players;
+    for (const p of rawPool) map.set(p.id, p.fullPoolProjectedRound);
+    return map;
+  }, [draft.config, draft.derived]);
+
+  const poolById = useMemo(
+    () => new Map((draft.derived?.pool ?? []).map((p) => [p.id, p])),
+    [draft.derived?.pool],
+  );
+
+  const placementByPlayerId = useMemo(() => {
+    const map = new Map<string, BoardEntry>();
+    if (!draft.derived) return map;
+    for (const entry of Object.values(draft.derived.board)) {
+      map.set(entry.playerId, entry);
+    }
+    return map;
+  }, [draft.derived]);
+
+  const siblingNamesByPlayerId = useMemo(() => {
+    const byGroup = new Map<string, ScoredPlayer[]>();
+    for (const p of draft.derived?.pool ?? []) {
+      const g = p.siblingGroupId?.trim();
+      if (!g) continue;
+      const arr = byGroup.get(g) ?? [];
+      arr.push(p);
+      byGroup.set(g, arr);
+    }
+    const map = new Map<string, string[]>();
+    for (const members of byGroup.values()) {
+      if (members.length < 2) continue;
+      for (const m of members) {
+        map.set(
+          m.id,
+          members.filter((x) => x.id !== m.id).map((x) => x.name),
+        );
+      }
+    }
+    return map;
+  }, [draft.derived?.pool]);
+
+  const openSuggestionsByPlayerId = useMemo(() => {
+    const map = new Map<string, RoundSuggestion[]>();
+    for (const s of draft.roundSuggestions) {
+      if (s.status !== 'open') continue;
+      const arr = map.get(s.playerId) ?? [];
+      arr.push(s);
+      map.set(s.playerId, arr);
+    }
+    return map;
+  }, [draft.roundSuggestions]);
+
+  const coachKidSuggestions = useMemo(() => {
+    if (!draft.config || !draft.derived) return [];
+    return suggestCoachKids(
+      draft.derived.pool,
+      draft.config.teams,
+      draft.config.rounds,
+      draft.derived.board,
+      draft.derived.takenPlayerIds,
+    );
+  }, [draft.config, draft.derived]);
+
+  if (draft.loading) {
+    return (
+      <div style={pageStyle}>
+        <p style={{ color: S5_BRAND.inkMuted }}>Loading Player Details…</p>
+      </div>
+    );
+  }
+
+  if (draft.error || !draft.config || !draft.derived || !draft.stage) {
+    return (
+      <div style={pageStyle}>
+        <div role="alert" style={errorCardStyle}>
+          <strong style={{ display: 'block', marginBottom: 4 }}>Unable to open Player Details</strong>
+          <span>{draft.error ?? 'Division not found.'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const { config, derived, stage, columns, viewer, roundSuggestions, canSuggest, commands, status } = draft;
+  const profile = profileFor(config);
+  const isCommish = mode !== 'coach' && viewer.canManage;
+  const hasLivePicks = (draft.backup?.picks.length ?? 0) > 0 || derived.canUndo;
+  const isDrafting = config.phase === 'drafting';
+  const canRerank = isCommish && !isDrafting && !hasLivePicks;
+  const canEditPlayer = isCommish && !isDrafting;
+  const emergencyStopOnly = isCommish && !isDrafting && hasLivePicks;
+  const canCoachSuggest = !isCommish && canSuggest;
+
+  const teamNameById = new Map(columns.map((c) => [c.team.id, c.displayName]));
+  const currentNow = now();
+
+  // Filter counts
+  const pool = derived.pool;
+  const pitchersCount = pool.filter((p) => classifyPitcherStatus(p.pitcherStatus) === 'rated').length;
+  const catchersCount = pool.filter((p) => p.isCatcher).length;
+  const newCount = pool.filter((p) => p.newToDivision).length;
+  const siblingsCount = pool.filter((p) => siblingNamesByPlayerId.has(p.id)).length;
+  const needsScoresCount = pool.filter((p) => p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval)).length;
+  const openFlagsCount = roundSuggestions.filter((s) => s.status === 'open').length;
+  const adjustedCount = pool.filter((p) => typeof p.commishAdjustment === 'number' && p.commishAdjustment !== 0).length;
+
+  const q = search.trim().toLowerCase();
+  const visiblePool = pool.filter((p) => {
+    if (filter === 'pitchers' && classifyPitcherStatus(p.pitcherStatus) !== 'rated') return false;
+    if (filter === 'catchers' && !p.isCatcher) return false;
+    if (filter === 'new' && !p.newToDivision) return false;
+    if (filter === 'siblings' && !siblingNamesByPlayerId.has(p.id)) return false;
+    if (filter === 'needs_scores' && !(p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval))) return false;
+    if (filter === 'flagged' && !openSuggestionsByPlayerId.has(p.id)) return false;
+    if (q && !p.name.toLowerCase().includes(q) && !(p.scoreSource ?? '').toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  // Group visible rows by projected round
+  const groupedRounds: Array<{ round: number; players: ScoredPlayer[] }> = [];
+  for (const p of visiblePool) {
+    const last = groupedRounds[groupedRounds.length - 1];
+    if (!last || last.round !== p.fullPoolProjectedRound) {
+      groupedRounds.push({ round: p.fullPoolProjectedRound, players: [p] });
+    } else {
+      last.players.push(p);
+    }
+  }
+
+  // Re-rank helpers (D13)
+  const ratedPool = pool.filter((p) => p.rawOverall !== null && p.effectiveRating !== null);
+
+  async function movePlayerToIndex(playerId: string, targetRatedIndex: number, direction: -1 | 1 = -1) {
+    setActionError(null);
+    const player = poolById.get(playerId);
+    if (!player || player.rawOverall === null) return;
+    const others = ratedPool.filter((p) => p.id !== playerId);
+    const clamped = Math.max(0, Math.min(targetRatedIndex, others.length));
+    const prevEff = clamped > 0 ? others[clamped - 1].effectiveRating : null;
+    const nextEff = clamped < others.length ? others[clamped].effectiveRating : null;
+    let adj = computeAdjustmentBetweenNeighbors(prevEff, nextEff, player.rawOverall);
+    if (prevEff !== null && nextEff !== null && prevEff === nextEff) {
+      adj = Math.round((adj + (direction < 0 ? 0.0001 : -0.0001)) * 10000) / 10000;
+    }
+    const res = await commands.setPlayerAdjustment(playerId, adj === 0 ? null : adj);
+    if (!res.ok) setActionError(res.reason ?? 'Could not adjust player rank.');
+  }
+
+  async function movePlayerByDelta(playerId: string, delta: -1 | 1) {
+    const idx = ratedPool.findIndex((p) => p.id === playerId);
+    if (idx < 0) return;
+    const nextIdx = Math.max(0, Math.min(ratedPool.length - 1, idx + delta));
+    if (nextIdx === idx) return;
+    await movePlayerToIndex(playerId, nextIdx, delta);
+  }
+
+  async function movePlayerToRound(playerId: string, targetRound: number, reason?: string) {
+    setActionError(null);
+    const adj = computeAdjustmentForTargetRound(pool, playerId, targetRound, config.teams.length);
+    if (adj === null) {
+      setActionError(`Cannot move player to Round ${targetRound}.`);
+      return;
+    }
+    const res = await commands.setPlayerAdjustment(playerId, adj === 0 ? null : adj, reason ?? `Moved to Round ${targetRound}`);
+    if (!res.ok) setActionError(res.reason ?? 'Could not move player.');
+  }
+
+  async function undoAdjustment(playerId: string) {
+    setActionError(null);
+    const res = await commands.setPlayerAdjustment(playerId, null);
+    if (!res.ok) setActionError(res.reason ?? 'Could not clear adjustment.');
+  }
+
+  function handleDropOn(targetId: string) {
+    const draggedId = dragPlayerId;
+    setDragPlayerId(null);
+    setDragOverId(null);
+    if (!draggedId || draggedId === targetId || !canRerank) return;
+    const others = ratedPool.filter((p) => p.id !== draggedId);
+    const targetIdx = others.findIndex((p) => p.id === targetId);
+    if (targetIdx < 0) return;
+    void movePlayerToIndex(draggedId, targetIdx);
+  }
+
+  function handleExportCsv() {
+    const csv = playerDetailsCsv(config, derived);
+    const name = exportFileName(config, 'players', currentNow);
+    triggerTextDownload(name, csv);
+  }
+
+  async function handlePlayersFileChange(ev: ChangeEvent<HTMLInputElement>) {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file || !onParsePlayersFile) return;
+    setActionError(null);
+    try {
+      const preview = await onParsePlayersFile(file);
+      if (preview.players.length === 0) {
+        setActionError(preview.warnings[0] ?? 'No players found in that file.');
+        return;
+      }
+      setImportPreview({ ...preview, fileName: preview.fileName ?? file.name });
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Could not read players file.');
+    }
+  }
+
+  async function confirmPlayersImport() {
+    if (!importPreview) return;
+    setActionError(null);
+    const res = await commands.importPlayers(importPreview.players);
+    if (!res.ok) {
+      setActionError(res.reason ?? 'Could not import players.');
+      return;
+    }
+    setImportPreview(null);
+  }
+
+  const editingPlayer = editingPlayerId ? poolById.get(editingPlayerId) ?? null : null;
+  const suggestPlayer = suggestPlayerId ? poolById.get(suggestPlayerId) ?? null : null;
+
+  const chips: Array<{ key: FilterKey; label: string }> = [
+    { key: 'all', label: `All ${pool.length}` },
+    ...(profile.hasPitching ? [{ key: 'pitchers' as const, label: `Pitchers ${pitchersCount}` }] : []),
+    ...(profile.hasCatching ? [{ key: 'catchers' as const, label: `Catchers ${catchersCount}` }] : []),
+    { key: 'new', label: `New to ${DIVISION_LABELS[config.division]} ${newCount}` },
+    { key: 'siblings', label: `Siblings ${siblingsCount}` },
+    ...(needsScoresCount > 0 ? [{ key: 'needs_scores' as const, label: `Needs scores ${needsScoresCount}` }] : []),
+    ...(isCommish ? [{ key: 'flagged' as const, label: `Coach flags ${openFlagsCount}` }] : []),
+  ];
+
+  const preDraftEntries = Object.values(derived.board)
+    .filter((e) => e.source === 'pre_draft')
+    .sort((a, b) => a.round - b.round || a.slotKey.localeCompare(b.slotKey));
+
+  const gridCols = profile.hasPitching
+    ? '20px 34px minmax(180px, 1.4fr) 72px 104px 56px 38px 38px 38px 38px 38px 64px 104px 200px'
+    : '20px 34px minmax(180px, 1.4fr) 72px 104px 56px 38px 38px 38px 38px 64px 104px 200px';
+
+  return (
+    <div style={pageStyle}>
+      <div style={{ maxWidth: 1360, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {/* Header (PlayerDetails.dc.html L19-31) */}
+        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {onBackToBoard && (
+              <button type="button" onClick={onBackToBoard} style={backLinkStyle}>
+                ‹ Back to draft board
+              </button>
+            )}
+            <span style={{ fontSize: 13, fontWeight: 700, color: S5_BRAND.navy, letterSpacing: '0.04em' }}>
+              {DIVISION_LABELS[config.division]} · {config.seasonType} · {isCommish ? 'COMMISSIONER' : 'COACH'}
+            </span>
+            <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700 }}>Player Details</h1>
+            <span style={{ fontSize: 14, color: S5_BRAND.inkMuted }}>
+              {pool.length} players · {config.teams.length} teams · {config.rounds} rounds ·{' '}
+              {canRerank
+                ? 'drag a player up or down to change their projected round — raw scores never change'
+                : 'sorted by Overall, grouped by projected round'}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" onClick={handleExportCsv} style={secondaryButtonStyle}>
+              Export CSV
+            </button>
+
+            {isCommish && onOpenTeamsSetup && (
+              <button type="button" onClick={onOpenTeamsSetup} style={secondaryButtonStyle}>
+                Teams &amp; coaches
+              </button>
+            )}
+
+            {canRerank && onParsePlayersFile && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  aria-label="Import players spreadsheet"
+                  onChange={(ev) => void handlePlayersFileChange(ev)}
+                  style={{ display: 'none' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  style={secondaryButtonStyle}
+                >
+                  Import players
+                </button>
+              </>
+            )}
+
+            {canRerank && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActionError(null);
+                  setDraftTimeOpen(true);
+                }}
+                style={secondaryButtonStyle}
+              >
+                Change draft time
+              </button>
+            )}
+
+            {canRerank && config.coachesCanView && !config.coachLockedEarly && (
+              <button
+                type="button"
+                disabled={status.setCoachLockedEarly.pending}
+                onClick={async () => {
+                  setActionError(null);
+                  const res = await commands.setCoachLockedEarly(true);
+                  if (!res.ok) setActionError(res.reason ?? 'Could not lock coaches.');
+                }}
+                style={secondaryButtonStyle}
+              >
+                Lock now
+              </button>
+            )}
+
+            {isCommish && !isDrafting && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActionError(null);
+                  setChecklistOpen(true);
+                }}
+                style={primaryButtonStyle}
+              >
+                Start draft ›
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* 5-stage progress bar + countdown / lock banner */}
+        <StageWorkflowBar
+          config={config}
+          derived={derived}
+          stage={stage}
+          isCommissioner={isCommish}
+          isSuperAdmin={viewer.isSuperAdmin}
+          canSuggest={canSuggest}
+          hasLivePicks={hasLivePicks}
+          now={currentNow}
+          pending={
+            status.setPhase.pending ||
+            status.setCoachesCanView.pending ||
+            status.setCoachLockedEarly.pending ||
+            status.stopDraft.pending
+          }
+          onSetPhase={async (p) => {
+            setActionError(null);
+            const res = await commands.setPhase(p);
+            if (!res.ok) setActionError(res.reason ?? 'Could not change stage.');
+          }}
+          onSetCoachesCanView={async (canView) => {
+            setActionError(null);
+            const res = await commands.setCoachesCanView(canView);
+            if (!res.ok) setActionError(res.reason ?? 'Could not update coach access.');
+          }}
+          onSetCoachLockedEarly={async (locked) => {
+            setActionError(null);
+            const res = await commands.setCoachLockedEarly(locked);
+            if (!res.ok) setActionError(res.reason ?? 'Could not update coach lock.');
+          }}
+          onStopDraft={async () => {
+            setActionError(null);
+            const res = await commands.stopDraft();
+            if (!res.ok) setActionError(res.reason ?? 'Could not stop draft.');
+          }}
+          onOpenDraftTime={() => setDraftTimeOpen(true)}
+        />
+
+        {/* Error banner */}
+        {actionError && (
+          <div role="alert" style={errorBannerStyle}>
+            <span>{actionError}</span>
+            <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" style={dismissBtnStyle}>
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* Players import preview */}
+        {importPreview && (
+          <div
+            role="region"
+            aria-label="Players import preview"
+            style={{
+              background: S5_BRAND.navySoft,
+              border: `1px solid ${S5_BRAND.navyBorder}`,
+              borderRadius: 12,
+              padding: '12px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 13,
+              color: S5_BRAND.navyDark,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span>
+                <strong>Import preview ({importPreview.fileName}):</strong> {importPreview.players.length} players ready to upsert.
+              </span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  disabled={status.importPlayers.pending}
+                  onClick={() => void confirmPlayersImport()}
+                  style={smallPrimaryBtnStyle}
+                >
+                  Apply import
+                </button>
+                <button type="button" onClick={() => setImportPreview(null)} style={smallSecondaryBtnStyle}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+            {importPreview.warnings.length > 0 && (
+              <ul style={{ margin: 0, paddingLeft: 18, color: S5_BRAND.warnOrangeDark }}>
+                {importPreview.warnings.map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* Commissioner utility toggles: Most-Flagged Inbox + Coach's Kid Auto-Suggest / Pre-Draft */}
+        {isCommish && (
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              aria-expanded={showInbox}
+              onClick={() => setShowInbox((v) => !v)}
+              style={{
+                ...secondaryButtonStyle,
+                borderColor: openFlagsCount > 0 ? S5_BRAND.warnOrangeBorder : S5_BRAND.borderStrong,
+                background: showInbox ? S5_BRAND.navySoft : S5_BRAND.surface,
+              }}
+            >
+              Most-Flagged Inbox ({openFlagsCount})
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={showCoachKids}
+              onClick={() => setShowCoachKids((v) => !v)}
+              style={{
+                ...secondaryButtonStyle,
+                background: showCoachKids ? S5_BRAND.navySoft : S5_BRAND.surface,
+              }}
+            >
+              Coach’s Kids &amp; Pre-Draft ({preDraftEntries.length} placed
+              {coachKidSuggestions.length > 0 ? ` · ${coachKidSuggestions.length} suggested` : ''})
+            </button>
+          </div>
+        )}
+
+        {isCommish && showInbox && (
+          <MostFlaggedInbox
+            suggestions={roundSuggestions}
+            poolById={poolById}
+            canEdit={canRerank}
+            pending={status.resolveRoundSuggestion.pending || status.setPlayerAdjustment.pending}
+            onMovePlayerToRound={async (playerId, targetRound, reason) => {
+              await movePlayerToRound(playerId, targetRound, reason);
+            }}
+            onResolve={async (id, nextStatus) => {
+              setActionError(null);
+              const res = await commands.resolveRoundSuggestion(id, nextStatus);
+              if (!res.ok) setActionError(res.reason ?? 'Could not update suggestion.');
+            }}
+          />
+        )}
+
+        {isCommish && showCoachKids && (
+          <section
+            aria-label="Coach's kids and pre-draft slots"
+            style={{
+              background: S5_BRAND.surface,
+              border: `1px solid ${S5_BRAND.navyBorder}`,
+              borderRadius: 12,
+              padding: '14px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15 }}>Coach’s Kid Auto-Suggest &amp; Pre-Draft Slots</strong>
+              <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
+                Matched by coach last name &amp; email; siblings grouped automatically
+              </span>
+            </div>
+
+            {coachKidSuggestions.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {coachKidSuggestions.map((s) => (
+                  <div
+                    key={s.teamId}
+                    style={{
+                      background: S5_BRAND.navySoft,
+                      border: `1px solid ${S5_BRAND.navyBorder}`,
+                      borderRadius: 10,
+                      padding: '10px 12px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                      fontSize: 13,
+                    }}
+                  >
+                    <div>
+                      <strong>
+                        {teamNameById.get(s.teamId) ?? `Team ${s.teamSlotIndex}`} ({s.coachLabel})
+                      </strong>{' '}
+                      <span style={{ color: S5_BRAND.inkMuted }}>— matched by {s.matchedBy}: </span>
+                      {s.players.map((item, idx) => (
+                        <span key={item.player.id}>
+                          {idx > 0 ? ', ' : ''}
+                          <strong>{item.player.name}</strong> (R{item.suggestedRound}
+                          {item.isSiblingOfMatch ? ' · sibling' : ''})
+                        </span>
+                      ))}
+                    </div>
+                    {canRerank && (
+                      <button
+                        type="button"
+                        disabled={status.assignPreDraft.pending}
+                        onClick={async () => {
+                          setActionError(null);
+                          for (const item of s.players) {
+                            const res = await commands.assignPreDraft(item.suggestedRound, s.teamId, item.player.id);
+                            if (!res.ok) {
+                              setActionError(res.reason ?? `Could not pre-draft ${item.player.name}.`);
+                              break;
+                            }
+                          }
+                        }}
+                        style={smallPrimaryBtnStyle}
+                      >
+                        Confirm pre-draft
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>No unplaced coach’s kid matches found.</span>
+            )}
+
+            {preDraftEntries.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: S5_BRAND.inkMuted, letterSpacing: '0.04em' }}>
+                  PLACED PRE-DRAFT PICKS ({preDraftEntries.length})
+                </span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {preDraftEntries.map((e) => (
+                    <span
+                      key={e.slotKey}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        background: S5_BRAND.surfaceMuted,
+                        border: `1px solid ${S5_BRAND.border}`,
+                        borderRadius: 8,
+                        padding: '5px 10px',
+                        fontSize: 13,
+                      }}
+                    >
+                      <span>
+                        <strong>{poolById.get(e.playerId)?.name ?? e.playerId}</strong> ·{' '}
+                        {teamNameById.get(e.teamId) ?? e.teamId} (R{e.round})
+                      </span>
+                      {canRerank && (
+                        <button
+                          type="button"
+                          aria-label={`Remove pre-draft ${poolById.get(e.playerId)?.name ?? e.playerId}`}
+                          disabled={status.removePreDraft.pending}
+                          onClick={async () => {
+                            setActionError(null);
+                            const res = await commands.removePreDraft(e.slotKey);
+                            if (!res.ok) setActionError(res.reason ?? 'Could not remove pre-draft pick.');
+                          }}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: S5_BRAND.inkMuted,
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            padding: 0,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Filter chips + search + adjusted count (PlayerDetails.dc.html L33-38) */}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {chips.map((c) => {
+            const active = filter === c.key;
+            return (
+              <button
+                key={c.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilter(c.key)}
+                style={{
+                  font: 'inherit',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  minHeight: 36,
+                  padding: '0 12px',
+                  borderRadius: 999,
+                  border: `1.5px solid ${active ? S5_BRAND.navy : S5_BRAND.borderStrong}`,
+                  background: active ? S5_BRAND.navy : S5_BRAND.surface,
+                  color: active ? '#FFFFFF' : S5_BRAND.ink,
+                  cursor: 'pointer',
+                }}
+              >
+                {c.label}
+              </button>
+            );
+          })}
+
+          <input
+            type="search"
+            aria-label="Filter players by name"
+            placeholder="Filter by player name…"
+            value={search}
+            onChange={(ev) => setSearch(ev.target.value)}
+            style={{
+              font: 'inherit',
+              fontSize: 13,
+              height: 36,
+              padding: '0 12px',
+              border: `1.5px solid ${S5_BRAND.borderStrong}`,
+              borderRadius: 999,
+              background: S5_BRAND.surface,
+              minWidth: 180,
+            }}
+          />
+
+          <span
+            style={{
+              marginLeft: 'auto',
+              fontSize: 13,
+              fontWeight: 600,
+              color: S5_BRAND.warnOrangeDark,
+              background: S5_BRAND.warnAmberPillBg,
+              padding: '6px 12px',
+              borderRadius: 999,
+            }}
+          >
+            {adjustedCount} {adjustedCount === 1 ? 'player adjusted' : 'players adjusted'}
+          </span>
+        </div>
+
+        {/* Player Details Table (PlayerDetails.dc.html L39-80) */}
+        <div
+          style={{
+            background: S5_BRAND.surface,
+            border: `1px solid ${S5_BRAND.border}`,
+            borderRadius: 14,
+            overflowX: 'auto',
+          }}
+        >
+          <div style={{ minWidth: 1080 }}>
+            {/* Column headers */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: gridCols,
+                gap: 8,
+                padding: '10px 14px',
+                background: S5_BRAND.surfaceMuted,
+                borderBottom: `1px solid ${S5_BRAND.border}`,
+                fontSize: 11,
+                fontWeight: 700,
+                color: S5_BRAND.inkMuted,
+                letterSpacing: '0.03em',
+              }}
+            >
+              <span />
+              <span>#</span>
+              <span>PLAYER</span>
+              <span>PROJ. RD</span>
+              <span>OVERALL</span>
+              <span>MIN-MAX</span>
+              <span>HIT</span>
+              <span>FIELD</span>
+              <span>THROW</span>
+              <span>BASE</span>
+              {profile.hasPitching && <span>PITCH</span>}
+              <span>CAN’T PLAY</span>
+              <span>SCORES FROM</span>
+              <span>{canRerank ? 'ADJUST' : canCoachSuggest ? 'SUGGEST' : 'STATUS'}</span>
+            </div>
+
+            {groupedRounds.length === 0 && (
+              <div style={{ padding: '24px 16px', fontSize: 14, color: S5_BRAND.inkMuted }}>
+                No players match this filter.
+              </div>
+            )}
+
+            {groupedRounds.map((group) => {
+              const firstRank = group.players[0].fullPoolRank + 1;
+              const lastRank = group.players[group.players.length - 1].fullPoolRank + 1;
+              return (
+                <div key={group.round}>
+                  <div
+                    style={{
+                      padding: '8px 14px',
+                      background: S5_BRAND.navySoft,
+                      borderBottom: `1px solid ${S5_BRAND.border}`,
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: S5_BRAND.navyDark,
+                    }}
+                  >
+                    Round {group.round} · ranks {firstRank}–{lastRank}
+                  </div>
+
+                  {group.players.map((p) => {
+                    const adj = p.commishAdjustment ?? 0;
+                    const hasAdj = adj !== 0;
+                    const rawRound = rawRoundById.get(p.id) ?? p.fullPoolProjectedRound;
+                    const crossedRound = rawRound !== p.fullPoolProjectedRound;
+                    const placement = placementByPlayerId.get(p.id);
+                    const siblings = siblingNamesByPlayerId.get(p.id);
+                    const myOpenSuggestions = openSuggestionsByPlayerId.get(p.id) ?? [];
+                    const pitchVal = profile.hasPitching ? pitchingAverage(p) : null;
+                    const isDraggable = canRerank && filter === 'all' && !q && p.rawOverall !== null;
+
+                    return (
+                      <div
+                        key={p.id}
+                        draggable={isDraggable}
+                        onDragStart={
+                          isDraggable
+                            ? (ev) => {
+                                ev.dataTransfer.effectAllowed = 'move';
+                                ev.dataTransfer.setData('text/plain', p.id);
+                                setDragPlayerId(p.id);
+                              }
+                            : undefined
+                        }
+                        onDragOver={
+                          isDraggable
+                            ? (ev) => {
+                                ev.preventDefault();
+                                if (dragOverId !== p.id) setDragOverId(p.id);
+                              }
+                            : undefined
+                        }
+                        onDrop={
+                          isDraggable
+                            ? (ev) => {
+                                ev.preventDefault();
+                                handleDropOn(p.id);
+                              }
+                            : undefined
+                        }
+                        onDragEnd={
+                          isDraggable
+                            ? () => {
+                                setDragPlayerId(null);
+                                setDragOverId(null);
+                              }
+                            : undefined
+                        }
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: gridCols,
+                          gap: 8,
+                          padding: '8px 14px',
+                          borderBottom: `1px solid ${S5_BRAND.rowDivider}`,
+                          borderTop:
+                            dragOverId === p.id && dragPlayerId && dragPlayerId !== p.id
+                              ? `3px solid ${S5_BRAND.navy}`
+                              : '3px solid transparent',
+                          background:
+                            dragPlayerId === p.id
+                              ? '#F1F5FB'
+                              : hasAdj
+                                ? '#FFFBF5'
+                                : S5_BRAND.surface,
+                          fontSize: 13,
+                          alignItems: 'center',
+                          cursor: isDraggable ? 'grab' : 'default',
+                        }}
+                      >
+                        {/* Grip */}
+                        <span aria-hidden="true" style={{ color: '#9CA3AF', fontSize: 15, letterSpacing: -2 }}>
+                          {isDraggable ? '⋮⋮' : ''}
+                        </span>
+
+                        {/* Rank */}
+                        <span style={{ color: S5_BRAND.inkMuted }}>{p.fullPoolRank + 1}</span>
+
+                        {/* Player + tags */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                          <span style={{ fontSize: 14, fontWeight: 700 }}>{p.name}</span>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                            {placement?.source === 'pre_draft' && (
+                              <span style={tagPill('#E0EAFF', '#1E3A8A')}>
+                                Coach’s kid · {teamNameById.get(placement.teamId) ?? placement.teamId} (pre-draft R{placement.round})
+                              </span>
+                            )}
+                            {siblings && (
+                              <span style={tagPill(S5_BRAND.siblingBg, S5_BRAND.siblingFg)}>
+                                * Sibling of {siblings.join(', ')}
+                              </span>
+                            )}
+                            {p.newToDivision && <span style={tagPill('#E0EAFF', '#1E3A8A')}>New</span>}
+                            {p.rawOverall === null && (
+                              <span style={tagPill(S5_BRAND.warnRedBg, S5_BRAND.warnRed)}>Missing scores</span>
+                            )}
+                            {p.rawOverall !== null && profile.hasPitching && p.needsPitchingEval && (
+                              <span style={tagPill(S5_BRAND.warnOrangeBg, S5_BRAND.warnOrangeDark)}>Needs pitching score</span>
+                            )}
+                            {p.specialNeeds && (
+                              <span style={tagPill(S5_BRAND.warnRedBg, S5_BRAND.warnRed)} title={p.specialNeeds}>
+                                Special note
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Projected round + crossing badge (D13) */}
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            color: crossedRound ? S5_BRAND.warnOrangeDark : S5_BRAND.ink,
+                          }}
+                        >
+                          R{p.fullPoolProjectedRound}
+                          {crossedRound ? ` ←R${rawRound}` : ''}
+                        </span>
+
+                        {/* Overall + raw/adjustment attribution */}
+                        <div style={{ display: 'flex', flexDirection: 'column' }}>
+                          <span style={{ fontWeight: 700 }}>
+                            {p.effectiveRating !== null ? p.effectiveRating.toFixed(2) : '—'}
+                          </span>
+                          {hasAdj && p.rawOverall !== null && (
+                            <span
+                              title={
+                                [p.adjustmentBy ? `by ${p.adjustmentBy}` : '', p.adjustmentReason ?? '']
+                                  .filter(Boolean)
+                                  .join(' · ') || undefined
+                              }
+                              style={{ fontSize: 11, fontWeight: 600, color: S5_BRAND.warnOrangeDark }}
+                            >
+                              raw {p.rawOverall.toFixed(2)} · {adj > 0 ? '+' : ''}
+                              {adj.toFixed(2)}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Min-Max */}
+                        <span style={{ fontWeight: 600 }}>
+                          {p.normalizedScore !== null ? p.normalizedScore.toFixed(2) : '—'}
+                        </span>
+
+                        {/* Skill averages */}
+                        <span>{avgSkill(p.powerH, p.contactH)}</span>
+                        <span>{avgSkill(p.infieldF, p.outfieldF)}</span>
+                        <span>{avgSkill(p.accuracyT, p.powerT)}</span>
+                        <span>{avgSkill(p.speedB, p.aggrB)}</span>
+                        {profile.hasPitching && (
+                          <span style={{ color: p.needsPitchingEval ? S5_BRAND.warnOrangeDark : S5_BRAND.ink }}>
+                            {pitchVal !== null ? pitchVal.toFixed(1) : '—'}
+                          </span>
+                        )}
+
+                        {/* Can't play */}
+                        <span>{p.unavailableDays.length > 0 ? formatDays(p.unavailableDays) : '—'}</span>
+
+                        {/* Score source */}
+                        <span style={{ fontSize: 12, color: '#374151', overflowWrap: 'anywhere' }}>
+                          {p.scoreSource || '—'}
+                        </span>
+
+                        {/* Actions column */}
+                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                          {canRerank && p.rawOverall !== null && (
+                            <>
+                              <button
+                                type="button"
+                                aria-label={`Move ${p.name} up`}
+                                disabled={status.setPlayerAdjustment.pending}
+                                onClick={() => void movePlayerByDelta(p.id, -1)}
+                                style={nudgeBtnStyle}
+                              >
+                                ▲
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Move ${p.name} down`}
+                                disabled={status.setPlayerAdjustment.pending}
+                                onClick={() => void movePlayerByDelta(p.id, 1)}
+                                style={nudgeBtnStyle}
+                              >
+                                ▼
+                              </button>
+                              <select
+                                aria-label={`Move ${p.name} to round`}
+                                value={String(p.fullPoolProjectedRound)}
+                                disabled={status.setPlayerAdjustment.pending}
+                                onChange={(ev) => void movePlayerToRound(p.id, Number(ev.target.value))}
+                                style={{
+                                  font: 'inherit',
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  height: 30,
+                                  borderRadius: 6,
+                                  border: `1px solid ${S5_BRAND.borderStrong}`,
+                                  background: S5_BRAND.surface,
+                                  padding: '0 4px',
+                                }}
+                              >
+                                {Array.from({ length: config.rounds }, (_, i) => i + 1).map((r) => (
+                                  <option key={r} value={r}>
+                                    R{r}
+                                  </option>
+                                ))}
+                              </select>
+                              {hasAdj && (
+                                <button
+                                  type="button"
+                                  aria-label={`Undo adjustment for ${p.name}`}
+                                  disabled={status.setPlayerAdjustment.pending}
+                                  onClick={() => void undoAdjustment(p.id)}
+                                  style={{
+                                    font: 'inherit',
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    height: 30,
+                                    padding: '0 8px',
+                                    borderRadius: 6,
+                                    border: 'none',
+                                    background: S5_BRAND.warnAmberPillBg,
+                                    color: S5_BRAND.warnOrangeDark,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Undo
+                                </button>
+                              )}
+                            </>
+                          )}
+
+                          {canEditPlayer && (
+                            <button
+                              type="button"
+                              aria-label={`Edit ${p.name}`}
+                              onClick={() => {
+                                setActionError(null);
+                                setEditingPlayerId(p.id);
+                              }}
+                              style={{
+                                font: 'inherit',
+                                fontSize: 11,
+                                fontWeight: 600,
+                                height: 30,
+                                padding: '0 8px',
+                                borderRadius: 6,
+                                border: `1px solid ${S5_BRAND.borderStrong}`,
+                                background: S5_BRAND.surface,
+                                color: S5_BRAND.ink,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Edit
+                            </button>
+                          )}
+
+                          {canCoachSuggest && (
+                            <>
+                              <button
+                                type="button"
+                                aria-label={`Suggest change for ${p.name}`}
+                                onClick={() => {
+                                  setActionError(null);
+                                  setSuggestPlayerId(p.id);
+                                }}
+                                style={{
+                                  font: 'inherit',
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  height: 32,
+                                  padding: '0 10px',
+                                  borderRadius: 8,
+                                  border: `1.5px solid ${S5_BRAND.coachBlueBorder}`,
+                                  background: S5_BRAND.coachBlueBg,
+                                  color: S5_BRAND.coachBlue,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Suggest change
+                              </button>
+                              {myOpenSuggestions.map((s) => (
+                                <span
+                                  key={s.id}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    padding: '2px 6px',
+                                    borderRadius: 6,
+                                    background: S5_BRAND.navySoft,
+                                    color: S5_BRAND.navyDark,
+                                  }}
+                                >
+                                  R{s.suggestedRound}
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove suggestion for ${p.name}`}
+                                    onClick={() => void commands.deleteRoundSuggestion(s.id)}
+                                    style={{
+                                      border: 'none',
+                                      background: 'transparent',
+                                      color: S5_BRAND.inkMuted,
+                                      cursor: 'pointer',
+                                      padding: 0,
+                                      fontSize: 11,
+                                    }}
+                                  >
+                                    ✕
+                                  </button>
+                                </span>
+                              ))}
+                            </>
+                          )}
+
+                          {!isCommish && !canCoachSuggest && (
+                            <span style={{ fontSize: 12, color: S5_BRAND.inkSubtle }}>View only</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Scoring formula footnote matching PlayerDetails.dc.html L80 */}
+        <p style={{ margin: 0, fontSize: 12, color: S5_BRAND.inkMuted, lineHeight: 1.5 }}>
+          {profile.hasPitching
+            ? 'Raw Overall = 30% hitting + 20% fielding + 10% throwing + 10% base running + 30% pitching, −1 if new to division — it never changes when you move a player.'
+            : 'Raw Overall = 40% hitting + 30% fielding + 20% throwing + 10% base running, −1 if new to division — it never changes when you move a player.'}{' '}
+          Moving saves an adjustment (with your name) so the player lands between their new neighbours; the adjusted score sets rank, projected round, Min-Max and draft order. Min-Max uses the raw high and low of the whole pool, so moving one player never shifts anyone else’s score. Adjustments lock when the draft starts.
+        </p>
+      </div>
+
+      {/* Modals */}
+      {draftTimeOpen && (
+        <DraftTimeModal
+          draftAt={config.draftAt}
+          pending={status.setDraftAt.pending}
+          error={status.setDraftAt.error}
+          onSave={async (ms) => {
+            const res = await commands.setDraftAt(ms);
+            return res.ok;
+          }}
+          onClose={() => setDraftTimeOpen(false)}
+        />
+      )}
+
+      {checklistOpen && (
+        <StartDraftChecklistModal
+          config={config}
+          derived={derived}
+          pending={status.startDraft.pending}
+          error={status.startDraft.error}
+          onFilterNeedsScores={() => setFilter('needs_scores')}
+          onStartDraft={async () => {
+            const res = await commands.startDraft();
+            return res.ok;
+          }}
+          onClose={() => setChecklistOpen(false)}
+        />
+      )}
+
+      {editingPlayer && (
+        <PlayerEditModal
+          player={editingPlayer}
+          hasPitching={profile.hasPitching}
+          hasCatching={profile.hasCatching}
+          emergencyStopOnly={emergencyStopOnly}
+          pending={status.updatePlayer.pending || status.deletePlayer.pending}
+          error={status.updatePlayer.error ?? status.deletePlayer.error}
+          onSave={async (patch) => {
+            const res = await commands.updatePlayer(editingPlayer.id, patch);
+            return res.ok;
+          }}
+          onDelete={
+            !emergencyStopOnly && !derived.takenPlayerIds.has(editingPlayer.id)
+              ? async () => {
+                  const res = await commands.deletePlayer(editingPlayer.id);
+                  return res.ok;
+                }
+              : undefined
+          }
+          onClose={() => setEditingPlayerId(null)}
+        />
+      )}
+
+      {suggestPlayer && (
+        <SuggestRoundModal
+          player={suggestPlayer}
+          rounds={config.rounds}
+          pending={status.submitRoundSuggestion.pending}
+          error={status.submitRoundSuggestion.error}
+          onSubmit={async (round, note) => {
+            const res = await commands.submitRoundSuggestion(suggestPlayer.id, round, note);
+            return res.ok;
+          }}
+          onClose={() => setSuggestPlayerId(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function tagPill(bg: string, fg: string): React.CSSProperties {
+  return {
+    fontSize: 11,
+    fontWeight: 600,
+    background: bg,
+    color: fg,
+    padding: '2px 6px',
+    borderRadius: 5,
+  };
+}
+
+const pageStyle: React.CSSProperties = {
+  minHeight: '100vh',
+  background: S5_BRAND.pageBg,
+  color: S5_BRAND.ink,
+  fontFamily: 'Inter, system-ui, sans-serif',
+  padding: '28px 32px',
+  boxSizing: 'border-box',
+};
+
+const errorCardStyle: React.CSSProperties = {
+  maxWidth: 480,
+  margin: '60px auto',
+  background: S5_BRAND.surface,
+  border: `1px solid ${S5_BRAND.warnRedBorder}`,
+  borderRadius: 14,
+  padding: '20px 24px',
+  color: S5_BRAND.warnRed,
+  fontSize: 14,
+};
+
+const errorBannerStyle: React.CSSProperties = {
+  background: S5_BRAND.warnRedBg,
+  border: `1px solid ${S5_BRAND.warnRedBorder}`,
+  color: S5_BRAND.warnRed,
+  borderRadius: 10,
+  padding: '10px 14px',
+  fontSize: 13,
+  fontWeight: 600,
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+};
+
+const backLinkStyle: React.CSSProperties = {
+  border: 'none',
+  background: 'transparent',
+  color: S5_BRAND.navy,
+  fontSize: 13,
+  fontWeight: 700,
+  padding: 0,
+  cursor: 'pointer',
+  alignSelf: 'flex-start',
+};
+
+const primaryButtonStyle: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 14,
+  fontWeight: 700,
+  minHeight: 40,
+  padding: '0 16px',
+  borderRadius: 10,
+  border: 'none',
+  background: S5_BRAND.navy,
+  color: '#FFFFFF',
+  cursor: 'pointer',
+};
+
+const secondaryButtonStyle: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 13,
+  fontWeight: 600,
+  minHeight: 40,
+  padding: '0 14px',
+  borderRadius: 10,
+  border: `1.5px solid ${S5_BRAND.borderStrong}`,
+  background: S5_BRAND.surface,
+  color: S5_BRAND.ink,
+  cursor: 'pointer',
+};
+
+const smallPrimaryBtnStyle: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 12,
+  fontWeight: 700,
+  height: 32,
+  padding: '0 12px',
+  borderRadius: 8,
+  border: 'none',
+  background: S5_BRAND.navy,
+  color: '#FFFFFF',
+  cursor: 'pointer',
+};
+
+const smallSecondaryBtnStyle: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 12,
+  fontWeight: 600,
+  height: 32,
+  padding: '0 10px',
+  borderRadius: 8,
+  border: `1.5px solid ${S5_BRAND.borderStrong}`,
+  background: S5_BRAND.surface,
+  color: S5_BRAND.ink,
+  cursor: 'pointer',
+};
+
+const nudgeBtnStyle: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 12,
+  width: 30,
+  height: 30,
+  borderRadius: 6,
+  border: `1px solid ${S5_BRAND.borderStrong}`,
+  background: S5_BRAND.surface,
+  color: S5_BRAND.ink,
+  cursor: 'pointer',
+};
+
+const dismissBtnStyle: React.CSSProperties = {
+  border: 'none',
+  background: 'transparent',
+  color: S5_BRAND.warnRed,
+  fontWeight: 700,
+  cursor: 'pointer',
+};
