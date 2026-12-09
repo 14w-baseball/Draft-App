@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeSeasonEvals, priorSeasons, seasonOrder } from '../evalMerge';
+import { evalSheetSlots, evalSourceShort, mergeSeasonEvals, priorSeasons, seasonOrder } from '../evalMerge';
 import type { Player } from '../types';
 
 function player(id: string, name: string, rating: number | null, extra: Partial<Player> = {}): Player {
@@ -21,6 +21,35 @@ describe('prior-season evals', () => {
     expect(seasonOrder('2025_FALL')).toBeGreaterThan(seasonOrder('2025_SPRING'));
     expect(seasonOrder('2026_SPRING')).toBeGreaterThan(seasonOrder('2025_FALL'));
     expect(priorSeasons(2027, 'SPRING').map((s) => s.label)).toEqual(['Fall 2026', 'Spring 2026', 'Fall 2025', 'Spring 2025']);
+  });
+
+  it("offers three sheets: this season's pre-season evals, then the two seasons before, post-season (M)", () => {
+    const slots = evalSheetSlots(2027, 'SPRING');
+    expect(slots.map((s) => [s.id, s.label])).toEqual([
+      ['2027_SPRING', 'Spring 2027 – pre-season'],
+      ['2026_FALL', 'Fall 2026 – post-season'],
+      ['2026_SPRING', 'Spring 2026 – post-season'],
+    ]);
+    // Pre-season is newest, so its ratings win over both post-season sheets.
+    expect(seasonOrder(slots[0].id)).toBeGreaterThan(seasonOrder(slots[1].id));
+    expect(evalSourceShort('2027_SPRING', '2027_SPRING')).toBe("Pre '27");
+    expect(evalSourceShort('2026_FALL', '2027_SPRING')).toBe("Fall '26");
+    expect(evalSourceShort('2026_SPRING', '2027_SPRING')).toBe("Spr '26");
+  });
+
+  it('pre-season evals override post-season ones; kids without pre-season evals keep post-season scores', () => {
+    const [pre, fall] = evalSheetSlots(2027, 'SPRING');
+    let db: Player[] = [];
+    const apply = (incoming: Player[], season: typeof pre) => {
+      const r = mergeSeasonEvals(db, incoming, season);
+      const byId = new Map(db.map((p) => [p.id, p]));
+      for (const p of r.players) byId.set(p.id, p);
+      db = [...byId.values()];
+    };
+    apply([player('a', 'Avery Test', 3), player('b', 'Blake Test', 2)], fall);
+    apply([player('a', 'Avery Test', 5)], pre);
+    expect(db.find((p) => p.id === 'a')).toMatchObject({ powerH: 5, evalSeasonId: '2027_SPRING', scoreSource: 'Spring 2027 – pre-season evals' });
+    expect(db.find((p) => p.id === 'b')).toMatchObject({ powerH: 2, evalSeasonId: '2026_FALL' });
   });
 
   it('newest season wins whatever order the sheets are imported in; older seasons fill gaps', () => {

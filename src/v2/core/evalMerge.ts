@@ -50,6 +50,26 @@ export interface SeasonEvalMerge {
  * Applies one season's parsed sheet to the division's players. `incoming` comes from
  * `parsePriorEvalSheet` with `existingPlayers` set, so a returning player keeps their ID.
  */
+/**
+ * The three eval sheets a season's player list is built from (M): this season's pre-season
+ * evals (newest, so they win), then the two seasons before it, post-season.
+ */
+export function evalSheetSlots(currentYear: number, currentType: SeasonType): EvalSeasonOption[] {
+  return [
+    { id: makeSeasonId(currentYear, currentType), label: `${seasonLabel(currentYear, currentType)} – pre-season` },
+    ...priorSeasons(currentYear, currentType, 2).map((s) => ({ ...s, label: `${s.label} – post-season` })),
+  ];
+}
+
+/** Short source tag for a player's evals: "Pre '27" for this season, else "Fall '26" / "Spr '26". */
+export function evalSourceShort(evalSeasonId: string, currentSeasonId: string): string {
+  const m = /^(\d{4})_(SPRING|FALL)$/.exec(evalSeasonId);
+  if (!m) return evalSeasonId;
+  const yy = `'${m[1].slice(2)}`;
+  if (evalSeasonId === currentSeasonId) return `Pre ${yy}`;
+  return `${m[2] === 'FALL' ? 'Fall' : 'Spr'} ${yy}`;
+}
+
 export function mergeSeasonEvals(
   existing: readonly Player[],
   incoming: readonly Player[],

@@ -14,7 +14,9 @@ import {
   parseEnrollmentCsv,
   parsePriorEvalSheet,
   planEnrollment,
-  priorSeasons,
+  evalSheetSlots,
+  evalSourceShort,
+  seasonId as makeSeasonId,
   profileFor,
   scorePool,
   type BoardEntry,
@@ -42,6 +44,7 @@ interface EvalImportPreview {
   players: Player[];
   warnings: string[];
   fileName: string;
+  /** Which eval sheet this is; '' until the commissioner picks one (no default, so it can't be mislabeled). */
   seasonId: string;
 }
 
@@ -53,8 +56,6 @@ interface EnrollmentPreview {
   fileName: string;
 }
 
-/** How many past seasons the "which season is this sheet?" picker offers (a player can stay 4+ seasons). */
-const EVAL_SEASON_CHOICES = 6;
 
 export interface PlayerDetailsScreenProps {
   divisionId: string;
@@ -288,10 +289,11 @@ export function PlayerDetailsScreen({
   }
 
   const storedPlayers: readonly Player[] = draft.backup?.players ?? [];
-  const seasonChoices = priorSeasons(config.seasonYear, config.seasonType, EVAL_SEASON_CHOICES);
-  const importMerge = importPreview
-    ? mergeSeasonEvals(storedPlayers, importPreview.players, seasonChoices.find((c) => c.id === importPreview.seasonId) ?? seasonChoices[0])
-    : null;
+  // Three sheets per season (M): this season's pre-season evals, then the two seasons before, post-season.
+  const seasonChoices = evalSheetSlots(config.seasonYear, config.seasonType);
+  const currentSeasonId = makeSeasonId(config.seasonYear, config.seasonType);
+  const importSlot = importPreview ? seasonChoices.find((c) => c.id === importPreview.seasonId) : undefined;
+  const importMerge = importPreview && importSlot ? mergeSeasonEvals(storedPlayers, importPreview.players, importSlot) : null;
 
   async function handlePlayersFileChange(ev: ChangeEvent<HTMLInputElement>) {
     const file = ev.target.files?.[0];
@@ -313,7 +315,7 @@ export function PlayerDetailsScreen({
         );
         return;
       }
-      setImportPreview({ players: parsed.players, warnings: parsed.warnings, fileName: file.name, seasonId: seasonChoices[0].id });
+      setImportPreview({ players: parsed.players, warnings: parsed.warnings, fileName: file.name, seasonId: '' });
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Could not read players file.');
     }
@@ -434,11 +436,12 @@ export function PlayerDetailsScreen({
   const showActionCol = !isCommish;
   const actionLabel = canCoachSuggest ? 'SUGGEST' : '';
   const actionColW = showActionCol ? (canCoachSuggest ? 132 : 72) : 0;
-  // "Spring 2025 evals" tag only when a player's evals are older than the newest season loaded.
-  const newestEvalSeason = pool.reduce<string | undefined>(
-    (best, p) => (p.evalSeasonId && (!best || seasonOrder(p.evalSeasonId) > seasonOrder(best)) ? p.evalSeasonId : best),
-    undefined,
-  );
+  // Where each player's scores come from (M): "Pre '27 · 18 · Fall '26 · 52 · …", newest first.
+  const scoresFrom = new Map<string, number>();
+  for (const p of pool) if (p.evalSeasonId) scoresFrom.set(p.evalSeasonId, (scoresFrom.get(p.evalSeasonId) ?? 0) + 1);
+  const scoresFromList = [...scoresFrom.entries()].sort((a, b) => seasonOrder(b[0]) - seasonOrder(a[0]));
+  // A per-player source tag only helps once players' scores come from more than one sheet.
+  const showSourceTag = scoresFromList.length > 1;
 
   return (
     <div style={pageStyle}>
@@ -593,13 +596,16 @@ export function PlayerDetailsScreen({
                   {importPreview.players.filter(hasAnyRating).length} with scores.
                 </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  Evals from
+                  This sheet is
                   <select
                     aria-label="Eval season"
                     value={importPreview.seasonId}
                     onChange={(ev) => setImportPreview({ ...importPreview, seasonId: ev.target.value })}
                     style={{ font: 'inherit', fontSize: 13, padding: '4px 8px', borderRadius: 6, border: `1px solid ${S5_BRAND.navyBorder}` }}
                   >
+                    <option value="" disabled>
+                      Pick which sheet…
+                    </option>
                     {seasonChoices.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.label}
@@ -614,15 +620,16 @@ export function PlayerDetailsScreen({
                   </span>
                 )}
                 <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
-                  The newest season's ratings count for each player; older seasons only fill in players the newer ones don't have.
+                  For each player the newest sheet counts: {seasonChoices.map((c) => c.label).join(', then ')}.
                 </span>
               </span>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
-                  disabled={status.importPlayers.pending}
+                  disabled={status.importPlayers.pending || !importMerge}
+                  title={importMerge ? undefined : 'Pick which sheet this is first'}
                   onClick={() => void confirmPlayersImport()}
-                  style={smallPrimaryBtnStyle}
+                  style={{ ...smallPrimaryBtnStyle, opacity: importMerge ? 1 : 0.45, cursor: importMerge ? 'pointer' : 'not-allowed' }}
                 >
                   Apply import
                 </button>
@@ -736,6 +743,13 @@ export function PlayerDetailsScreen({
               >
                 Check names ({openNameChecks.length})
               </button>
+            )}
+            {scoresFromList.length > 0 && (
+              <span aria-label="Scores from" style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
+                Scores from:{' '}
+                {scoresFromList.map(([id, n]) => `${evalSourceShort(id, currentSeasonId)} · ${n}`).join('  ·  ')}
+                {hasEnrollment && ` — ${pool.length} enrolled`}
+              </span>
             )}
             {notEnrolledCount > 0 && (
               <span style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
@@ -1054,9 +1068,9 @@ export function PlayerDetailsScreen({
                                 <span style={tagPill(S5_BRAND.siblingBg, S5_BRAND.siblingFg)}>* Sibling of {siblings.join(', ')}</span>
                               )}
                               {isNewToDivision(p) && <span style={tagPill('#E0EAFF', '#1E3A8A')}>New</span>}
-                              {newestEvalSeason && p.evalSeasonId && p.evalSeasonId !== newestEvalSeason && p.scoreSource && (
-                                <span style={tagPill('#F3F4F6', '#374151')} title="Evals from an older season">
-                                  {p.scoreSource}
+                              {showSourceTag && p.evalSeasonId && (
+                                <span style={tagPill('#F3F4F6', '#374151')} title={p.scoreSource ?? 'Evals'}>
+                                  {evalSourceShort(p.evalSeasonId, currentSeasonId)}
                                 </span>
                               )}
                               {nameCheckById.has(p.id) && (
