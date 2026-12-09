@@ -76,6 +76,11 @@ function normalizeHeader(raw: string): string {
     .toLowerCase()
     .replace(/[\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')
+    // Scale / answer hints like "(1-5)", "(yes/no)", "(Yes, No)", "(high, medium, low)" are
+    // instructions for evaluators, not part of the column name. Keep one-letter tags: "Power (H)".
+    .replace(/\s*\((?![a-z]\))[^)]*\)/g, '')
+    .replace(/\s*\/\s*/g, '/')
+    .trim()
     .replace(/\bunavai(?:a|i)ble\b/g, 'unavailable')
     .replace(/\bagg?res+iv(?:e|i)ness\b/g, 'aggressiveness')
     .replace(/\bbase\s+running\b/g, 'baserunning');
@@ -263,6 +268,8 @@ function isSubHeaderCell(normalizedCell: string): boolean {
   if (/^\d+(\.\d+)?$/.test(normalizedCell)) return false;
   return (
     EXACT_SUBHEADER_LABELS.has(normalizedCell) ||
+    // "Awareness/Coachability": any slash-separated part that is a known label.
+    (normalizedCell.includes('/') && normalizedCell.split('/').some((part) => EXACT_SUBHEADER_LABELS.has(part.trim()))) ||
     looksLikeColumnHeaderLabel(normalizedCell) ||
     EVAL_CATEGORIES.some((cat) => normalizedCell === cat)
   );

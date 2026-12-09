@@ -300,6 +300,14 @@ export function PlayerDetailsScreen({
         setActionError(parsed.warnings[0] ?? 'No players found in that file.');
         return;
       }
+      // Never stamp a season on players without a single rating: that hides scores they had.
+      if (!parsed.players.some(hasAnyRating)) {
+        setActionError(
+          `${file.name}: ${parsed.players.length} players found, but no scores could be read, so nothing was imported. ` +
+            (parsed.warnings.find((w) => w.startsWith('No skill ratings')) ?? 'Check the header rows.'),
+        );
+        return;
+      }
       setImportPreview({ players: parsed.players, warnings: parsed.warnings, fileName: file.name, seasonId: seasonChoices[0].id });
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Could not read players file.');
@@ -472,7 +480,8 @@ export function PlayerDetailsScreen({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <span>
-                  <strong>{importPreview.fileName}</strong> · {importPreview.players.length} players found.
+                  <strong>{importPreview.fileName}</strong> · {importPreview.players.length} players found ·{' '}
+                  {importPreview.players.filter(hasAnyRating).length} with scores.
                 </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   Evals from
@@ -1320,3 +1329,10 @@ const dismissBtnStyle: React.CSSProperties = {
   fontWeight: 700,
   cursor: 'pointer',
 };
+
+const RATING_FIELDS = ['powerH', 'contactH', 'infieldF', 'outfieldF', 'accuracyT', 'powerT', 'speedB', 'aggrB', 'speedP', 'strikesP'] as const;
+
+/** True when the sheet gave this player at least one 1–5 skill rating. */
+function hasAnyRating(p: Player): boolean {
+  return RATING_FIELDS.some((k) => typeof p[k] === 'number' && (p[k] as number) > 0);
+}
