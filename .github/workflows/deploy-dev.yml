@@ -5,9 +5,8 @@
 # account (set up once by scripts/gcp-dev-setup.sh). Repository variables, not secrets:
 #   GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT
 #
-# Never touches the v1 database: firebase.json lists only `draft-dev`. Production deploys
-# are added at S6 (cutover) as a separate job behind the `production` environment, which
-# needs M's approval.
+# Deploys `draft-dev` only (`--only firestore:draft-dev`): never `draft-prod`, Hosting, or the
+# v1 database (which firebase.json does not list). Production is deploy-prod.yml.
 name: Deploy (dev)
 
 on:
@@ -85,7 +84,7 @@ jobs:
             || { echo "::error::Database $DATABASE not found. Run scripts/gcp-dev-setup.sh first (docs/RUNBOOK.md §1)."; exit 1; }
 
       - name: Deploy rules, indexes and TTL policies
-        run: npx firebase deploy --only firestore --project "${{ vars.GCP_PROJECT_ID }}" --non-interactive
+        run: npx firebase deploy --only firestore:draft-dev --project "${{ vars.GCP_PROJECT_ID }}" --non-interactive
 
       - name: Show TTL policies now in effect
         run: |

@@ -182,7 +182,8 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
 * **Branch:** `claude/s6-cutover`
 * **Depends on:** S4, S5 (incl. Playwright E2E green) *(Phase 2 steps S4b, S5-league, S5b are decoupled)*
 * **Scope:**
-  * Archive v1 Firestore export (D4) before swapping rules.
+  * Step-by-step plan and checklist: [`docs/CUTOVER.md`](CUTOVER.md). Prepared ahead (S6 prep): `draft-prod` database + Firebase Hosting in `firebase.json`, `Deploy (prod)` workflow (refuses while `src/v2/` exists; waits for M's approval), `scripts/gcp-prod-setup.sh`, `scripts/archive-v1.sh`.
+  * Archive v1 Firestore export (D4) before anyone uses v2 in production; v1's database is never modified.
   * Promote `src/v2/{core,data,state,ui}` → `src/{core,data,state,ui}` and `firestore.v2.rules` → `firestore.rules`.
   * Delete legacy v1 components, hooks, services, `firebase-applet-config.json` (if replaced), and unused deps (`@google/genai`, `express`, `dotenv`, unused animation/sheet libs).
   * Update `AGENTS.md` (remove invariant 7 transition note) and `docs/SPEC.md` paths.

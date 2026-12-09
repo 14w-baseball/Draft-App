@@ -1,0 +1,116 @@
+# Deploys v2 to production: the web app to Firebase Hosting, and the rules, indexes and TTL
+# policies to the `draft-prod` database (S6, D5). Manual only: Actions tab > "Deploy (prod)"
+# > Run workflow, on main. Each run waits for M's approval (GitHub environment `production`,
+# required reviewer M; see docs/CUTOVER.md).
+#
+# Refuses to run before cutover: while `src/v2/` exists, `npm run build` still builds v1.
+# Same keyless sign-in and repository variables as deploy-dev.yml (set up once by
+# scripts/gcp-dev-setup.sh; scripts/gcp-prod-setup.sh adds what production needs).
+name: Deploy (prod)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy-prod:
+    name: Deploy app + rules + TTL to production
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      DATABASE: draft-prod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Refuse before cutover
+        run: |
+          if [ -d src/v2 ]; then
+            echo "::error::Cutover (S6) is not done: src/v2/ still exists, so the build would ship v1. See docs/CUTOVER.md."
+            exit 1
+          fi
+
+      - name: Check repository variables
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          missing=0
+          for v in PROJECT PROVIDER SA; do
+            if [ -z "${!v}" ]; then echo "::error::Repository variable for $v is not set. See docs/RUNBOOK.md §1."; missing=1; fi
+          done
+          exit $missing
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Same gates as CI, all of them: never ship code or rules that fail their own tests.
+      - name: Type-check
+        run: npm run lint
+
+      - name: Layer check
+        run: npm run check:layers
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Setup Java (Firestore emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Firestore rules + data tests (emulator)
+        run: npm run test:rules
+
+      - name: Build
+        env:
+          VITE_FIRESTORE_DATABASE_ID: draft-prod
+        run: npm run build
+
+      - name: Authenticate to Google Cloud (OIDC, no keys)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      # Without this, `firebase deploy` would create a missing database in the default
+      # location instead of failing. scripts/gcp-prod-setup.sh creates it next to v1's.
+      - name: Check the prod database exists
+        run: |
+          gcloud firestore databases describe --database="$DATABASE" --project="${{ vars.GCP_PROJECT_ID }}" \
+            --format='table(name,locationId,type,deleteProtectionState,pointInTimeRecoveryEnablement)' \
+            || { echo "::error::Database $DATABASE not found. Run scripts/gcp-prod-setup.sh first (docs/CUTOVER.md)."; exit 1; }
+
+      # Rules go first: the new app must never run against the old rules.
+      - name: Deploy rules, indexes and TTL policies
+        run: npx firebase deploy --only "firestore:$DATABASE" --project "${{ vars.GCP_PROJECT_ID }}" --non-interactive
+
+      - name: Deploy the app (Firebase Hosting)
+        run: npx firebase deploy --only hosting --project "${{ vars.GCP_PROJECT_ID }}" --non-interactive
+
+      - name: Show TTL policies now in effect
+        run: |
+          gcloud firestore fields ttls list --database="$DATABASE" --project="${{ vars.GCP_PROJECT_ID }}" \
+            --format='value(name,ttlConfig.state)' | tee ttl.txt
+          for g in divisions players preDraft picks taken slots members roundSuggestions; do
+            grep -q "/collectionGroups/$g/fields/expireAt" ttl.txt || { echo "::error::No TTL policy on $g.expireAt"; exit 1; }
+          done

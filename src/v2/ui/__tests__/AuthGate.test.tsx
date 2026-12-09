@@ -95,4 +95,18 @@ describe('AuthGate (D24)', () => {
     fireEvent.click(screen.getByText('AAA · Commissioner'));
     await waitFor(() => expect(screen.getByTestId('app-ready')).toBeTruthy());
   });
+
+  it('falls back to plain "Draft" when seasonLabel is empty before sign-in', () => {
+    const backend = createMockBackend({ seasons: [] });
+    const hooks = createMockHooks(backend);
+    render(
+      <AppHooksProvider hooks={hooks}>
+        <AuthGate>
+          <div data-testid="app-ready">App Ready</div>
+        </AuthGate>
+      </AppHooksProvider>,
+    );
+    expect(screen.getByText('Draft')).toBeTruthy();
+    expect(screen.queryByText(/Spring 2027/)).toBeNull();
+  });
 });

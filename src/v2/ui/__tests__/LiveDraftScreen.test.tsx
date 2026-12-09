@@ -11,8 +11,12 @@ import {
   MOCK_COMMISSIONER,
 } from '../../state';
 import { LiveDraftScreen } from '../board/LiveDraftScreen';
+import * as downloadFile from '../shared/downloadFile';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanup();
+});
 
 function renderLiveDraft(opts: {
   signedInAs: string;
@@ -97,8 +101,12 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
     expect(within(board).getByText(twin.name)).toBeTruthy();
     expect(within(board).getByText(sibling.name)).toBeTruthy();
 
-    // Undo last pick removes BOTH twins atomically
+    // Undo last pick asks confirmation naming BOTH twins and removes them atomically
     fireEvent.click(screen.getByRole('button', { name: /Undo last pick/ }));
+    const undoDialog = screen.getByRole('dialog', { name: 'Undo last pick' });
+    expect(undoDialog.textContent).toContain(twin.name);
+    expect(undoDialog.textContent).toContain(sibling.name);
+    fireEvent.click(within(undoDialog).getByRole('button', { name: 'Confirm undo' }));
     await waitFor(() => {
       const latest = backend.draftSnapshot(MOCK_AAA_ID).derived!;
       expect(latest.takenPlayerIds.has(twin.id)).toBe(false);
@@ -142,6 +150,93 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
       expect(latest.takenPlayerIds.has(conflicted.id)).toBe(true);
       expect(latest.lastLivePick?.conflictOverride).toBe(true);
     });
+  });
+
+  it('rejects a stale conflict confirmation if the turn moved on and lets the commissioner dismiss the error', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER });
+    const snap = backend.draftSnapshot(MOCK_AAA_ID);
+    const onClockTeam = snap.config!.teams.find((t) => t.id === snap.derived!.nextTurn!.teamId)!;
+    const conflicted = snap.derived!.availablePlayers.find((p) =>
+      p.unavailableDays.includes(onClockTeam.practiceDay),
+    )!;
+    const otherPlayer = snap.derived!.availablePlayers.find(
+      (p) => p.id !== conflicted.id && !p.siblingGroupId,
+    )!;
+
+    // Open conflict modal on pick #1
+    fireEvent.click(
+      screen.getByRole('button', { name: `Open details for ${conflicted.name} (practice day conflict)` }),
+    );
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Draft to / }));
+    const conflictDialog = screen.getByRole('dialog', { name: 'Practice day conflict' });
+
+    // Meanwhile, pick #1 happens elsewhere so the turn advances
+    await act(async () => {
+      await backend.draftCommands(MOCK_AAA_ID).makePick(otherPlayer.id);
+    });
+
+    // Confirming the stale conflict modal must NOT draft conflicted onto the next team
+    fireEvent.click(within(conflictDialog).getByRole('button', { name: 'Draft anyway (logged)' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toMatch(/moved on/i);
+    });
+    expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.takenPlayerIds.has(conflicted.id)).toBe(false);
+
+    // Command error banner can be dismissed
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('exports faithful Full Division Backup JSON straight from stored draft.backup records', () => {
+    const downloadSpy = vi.spyOn(downloadFile, 'downloadTextFile').mockImplementation(() => {});
+    const fixture = buildAaaFixture({ phase: 'drafting', teamCount: 4, rounds: 17 });
+    const seedBackend = createMockBackend({ signedInAs: MOCK_COMMISSIONER, divisions: [fixture] });
+    const seedSnap = seedBackend.draftSnapshot(MOCK_AAA_ID).derived!;
+    const pickedPlayer = seedSnap.availablePlayers.find((p) => !p.siblingGroupId)!;
+    const secondPlayer = seedSnap.availablePlayers.find(
+      (p) => p.id !== pickedPlayer.id && !p.siblingGroupId,
+    )!;
+    const firstTurn = seedSnap.nextTurn!;
+    fixture.picks.push(
+      {
+        n: firstTurn.nextPickNumber,
+        round: firstTurn.round,
+        teamId: firstTurn.teamId,
+        playerId: pickedPlayer.id,
+        by: 'other.commish@example.com',
+        at: 1700000123456,
+      },
+      {
+        n: firstTurn.nextPickNumber + 1,
+        round: firstTurn.round,
+        teamId: firstTurn.teamId, // wrong team — triggers integrity issue; backup must still include it
+        playerId: secondPlayer.id,
+        by: 'other.commish@example.com',
+        at: 1700000999999,
+      },
+    );
+
+    const backend = createMockBackend({ signedInAs: MOCK_COMMISSIONER, divisions: [fixture] });
+    const hooks = createMockHooks(backend);
+    render(
+      <AppHooksProvider hooks={hooks}>
+        <LiveDraftScreen divisionId={MOCK_AAA_ID} />
+      </AppHooksProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    const modal = screen.getByRole('dialog', { name: 'Export draft data' });
+    fireEvent.click(within(modal).getByRole('button', { name: /Full Division Backup \(JSON\)/ }));
+
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const [, content] = downloadSpy.mock.calls[0];
+    const parsed = JSON.parse(content);
+    expect(parsed.picks).toHaveLength(2);
+    expect(parsed.picks[0].by).toBe('other.commish@example.com');
+    expect(parsed.picks[0].at).toBe(1700000123456);
+    expect(parsed.picks[1].playerId).toBe(secondPlayer.id);
+    expect(parsed.picks[1].at).toBe(1700000999999);
+    expect(parsed.preDraft).toEqual(fixture.preDraft);
   });
 
   it('supports Available Players search (name, pitcher, catcher, new, free-day) and Card/List toggle with zero filter chips', () => {

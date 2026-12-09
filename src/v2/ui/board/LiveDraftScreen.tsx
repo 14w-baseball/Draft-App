@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   DIVISION_LABELS,
   getPracticeConflicts,
   profileFor,
   resolveSiblingAutoSlots,
+  type DayOfWeek,
   type ScoredPlayer,
 } from '../../core';
 import { type TeamColumn, useAppHooks } from '../../state';
@@ -24,6 +25,13 @@ export interface LiveDraftScreenProps {
    */
   mode?: 'commissioner' | 'coach';
   onOpenPlayerDetails?: () => void;
+}
+
+interface PendingConflict {
+  player: ScoredPlayer;
+  expectedPickNumber: number;
+  conflictDay: DayOfWeek;
+  teamLabel: string;
 }
 
 function teamBannerName(col: TeamColumn | undefined): string {
@@ -51,11 +59,23 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const draft = useDraft(divisionId);
 
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
-  const [pendingConflictPlayer, setPendingConflictPlayer] = useState<ScoredPlayer | null>(null);
+  const [selectedPickNumber, setSelectedPickNumber] = useState<number | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<PendingConflict | null>(null);
+  const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
   const [projectorMode, setProjectorMode] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [teamNamesOpen, setTeamNamesOpen] = useState(false);
   const [pickWarnings, setPickWarnings] = useState<string[]>([]);
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!undoConfirmOpen) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setUndoConfirmOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undoConfirmOpen]);
 
   const isCommissionerMode = mode !== 'coach' && draft.viewer.canManage;
 
@@ -155,31 +175,54 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     !hasIntegrityIssues &&
     nextTurn !== null;
 
-  const executePick = async (player: ScoredPlayer, conflictOverride: boolean) => {
+  const executePick = async (
+    player: ScoredPlayer,
+    conflictOverride: boolean,
+    expectedPickNumber: number | null,
+  ) => {
     setPickWarnings([]);
-    const res = await commands.makePick(player.id, conflictOverride ? { conflictOverride: true } : undefined);
+    setDismissedError(null);
+    const options: { conflictOverride?: boolean; expectedPickNumber?: number } = {};
+    if (conflictOverride) options.conflictOverride = true;
+    if (expectedPickNumber !== null) options.expectedPickNumber = expectedPickNumber;
+    const res = await commands.makePick(
+      player.id,
+      Object.keys(options).length > 0 ? options : undefined,
+    );
     if (res.ok) {
       setSelectedPlayerId(null);
-      setPendingConflictPlayer(null);
+      setSelectedPickNumber(null);
+      setPendingConflict(null);
       if (res.warnings.length > 0) setPickWarnings(res.warnings);
     } else {
-      setPendingConflictPlayer(null);
+      setSelectedPlayerId(null);
+      setSelectedPickNumber(null);
+      setPendingConflict(null);
     }
   };
 
   const handleDraftFromModal = () => {
-    if (!selectedPlayer || !canDraftSelected) return;
-    if (selectedConflictDay) {
+    if (!selectedPlayer || !canDraftSelected || !nextTurn) return;
+    const expectedPick = selectedPickNumber ?? nextTurn.nextPickNumber;
+    if (selectedConflictDay && onClockCol) {
       setSelectedPlayerId(null);
-      setPendingConflictPlayer(selectedPlayer);
+      setSelectedPickNumber(null);
+      setPendingConflict({
+        player: selectedPlayer,
+        expectedPickNumber: expectedPick,
+        conflictDay: selectedConflictDay,
+        teamLabel: teamBannerName(onClockCol),
+      });
     } else {
-      void executePick(selectedPlayer, false);
+      void executePick(selectedPlayer, false, expectedPick);
     }
   };
 
-  const handleUndo = async () => {
+  const handleConfirmUndo = async () => {
     setPickWarnings([]);
+    setDismissedError(null);
     await commands.undoLastPick();
+    setUndoConfirmOpen(false);
   };
 
   const connectionLabel = draft.offline
@@ -192,7 +235,9 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const connectionColor =
     draft.offline || draft.hasPendingWrites ? BRAND.warnOrange : BRAND.navyDark;
 
-  const commandError = status.makePick.error ?? status.undoLastPick.error;
+  const rawCommandError = status.makePick.error ?? status.undoLastPick.error;
+  const commandError = rawCommandError && rawCommandError !== dismissedError ? rawCommandError : null;
+  const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
   return (
     <div
@@ -292,7 +337,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             <button
               type="button"
               disabled={!derived.canUndo || status.undoLastPick.pending}
-              onClick={() => void handleUndo()}
+              onClick={() => setUndoConfirmOpen(true)}
               style={{
                 font: 'inherit',
                 fontSize: 14,
@@ -389,9 +434,28 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             padding: '10px 14px',
             fontSize: 13,
             color: BRAND.warnRed,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
           }}
         >
-          {commandError}
+          <span>{commandError}</span>
+          <button
+            type="button"
+            onClick={() => setDismissedError(commandError)}
+            style={{
+              font: 'inherit',
+              fontSize: 12,
+              fontWeight: 700,
+              border: 'none',
+              background: 'transparent',
+              color: BRAND.warnRed,
+              cursor: 'pointer',
+            }}
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -451,7 +515,11 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             profile={profile}
             conflictPracticeDay={conflictPracticeDay}
             readOnly={!isCommissionerMode}
-            onSelectPlayer={(p) => setSelectedPlayerId(p.id)}
+            onSelectPlayer={(p) => {
+              setSelectedPlayerId(p.id);
+              setSelectedPickNumber(nextTurn?.nextPickNumber ?? null);
+              setDismissedError(null);
+            }}
             onOpenPlayerDetails={onOpenPlayerDetails}
           />
         )}
@@ -469,20 +537,116 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           draftLabel={onClockCol ? `Draft to ${teamBannerName(onClockCol)}` : undefined}
           draftPending={status.makePick.pending}
           onDraft={handleDraftFromModal}
-          onClose={() => setSelectedPlayerId(null)}
+          onClose={() => {
+            setSelectedPlayerId(null);
+            setSelectedPickNumber(null);
+          }}
         />
       )}
 
       {/* Practice-Day Conflict Confirmation Modal (Commissioner only) */}
-      {isCommissionerMode && pendingConflictPlayer && onClockCol && (
+      {isCommissionerMode && pendingConflict && (
         <ConflictConfirmModal
-          playerName={pendingConflictPlayer.name}
-          conflictDay={onClockCol.practiceDay}
-          teamLabel={teamBannerName(onClockCol)}
+          playerName={pendingConflict.player.name}
+          conflictDay={pendingConflict.conflictDay}
+          teamLabel={pendingConflict.teamLabel}
           pending={status.makePick.pending}
-          onCancel={() => setPendingConflictPlayer(null)}
-          onConfirm={() => void executePick(pendingConflictPlayer, true)}
+          onCancel={() => setPendingConflict(null)}
+          onConfirm={() =>
+            void executePick(pendingConflict.player, true, pendingConflict.expectedPickNumber)
+          }
         />
+      )}
+
+      {/* Undo Confirmation Modal (Commissioner only — highlights linked siblings) */}
+      {isCommissionerMode && undoConfirmOpen && derived.canUndo && (
+        <div
+          onClick={() => !status.undoLastPick.pending && setUndoConfirmOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 60,
+            background: 'rgba(18, 22, 28, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Undo last pick"
+            onClick={(ev) => ev.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 440,
+              background: BRAND.surface,
+              borderRadius: 16,
+              padding: '22px 24px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
+            }}
+          >
+            <span style={{ fontSize: 18, fontWeight: 700, color: BRAND.ink }}>Undo last pick?</span>
+            <span style={{ fontSize: 14, color: '#374151', lineHeight: 1.5 }}>
+              {undoPlayerNames.length > 1 ? (
+                <>
+                  This will remove <strong>{undoPlayerNames.join(' & ')}</strong> together (linked
+                  siblings) and return them to the available pool.
+                </>
+              ) : (
+                <>
+                  This will remove <strong>{undoPlayerNames[0] ?? 'the last pick'}</strong> and
+                  return them to the available pool.
+                </>
+              )}
+            </span>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 4 }}>
+              <button
+                type="button"
+                disabled={status.undoLastPick.pending}
+                onClick={() => setUndoConfirmOpen(false)}
+                style={{
+                  font: 'inherit',
+                  fontSize: 14,
+                  fontWeight: 600,
+                  minHeight: 44,
+                  padding: '0 16px',
+                  borderRadius: 10,
+                  border: `1.5px solid ${BRAND.borderStrong}`,
+                  background: BRAND.surface,
+                  color: BRAND.ink,
+                  cursor: status.undoLastPick.pending ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={status.undoLastPick.pending}
+                onClick={() => void handleConfirmUndo()}
+                style={{
+                  font: 'inherit',
+                  fontSize: 14,
+                  fontWeight: 700,
+                  minHeight: 44,
+                  padding: '0 16px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: BRAND.navy,
+                  color: '#FFFFFF',
+                  cursor: status.undoLastPick.pending ? 'not-allowed' : 'pointer',
+                  opacity: status.undoLastPick.pending ? 0.65 : 1,
+                }}
+              >
+                {status.undoLastPick.pending ? 'Undoing…' : 'Confirm undo'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Export Modal */}
@@ -490,8 +654,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         <ExportMenuModal
           config={config}
           derived={derived}
-          members={draft.members}
-          roundSuggestions={draft.roundSuggestions}
+          backup={draft.backup}
           exportedBy={viewer.email}
           onClose={() => setExportOpen(false)}
         />
