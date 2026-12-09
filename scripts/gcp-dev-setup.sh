@@ -30,7 +30,7 @@ say "Enabling APIs (no-op if already on)"
 # and the deployer can't enable APIs itself.
 gc services enable firestore.googleapis.com firebaserules.googleapis.com \
   iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com serviceusage.googleapis.com \
-  cloudresourcemanager.googleapis.com
+  cloudresourcemanager.googleapis.com firebase.googleapis.com firebasehosting.googleapis.com
 
 say "Project $PROJECT"
 PROJECT_NUMBER="$(gc projects describe "$PROJECT" --format='value(projectNumber)')"
@@ -73,9 +73,10 @@ if ! gc iam service-accounts describe "$SA" >/dev/null 2>&1; then
   gc iam service-accounts create "$SA_NAME" --display-name="Draft-App Firestore deployer"
 fi
 # Deploy rules (firebaserules.admin); indexes, TTL and the database-exists check
-# (datastore.indexAdmin, which has databases.getMetadata but no document reads); call the
-# APIs (serviceUsageConsumer). Deliberately NOT datastore.viewer: that reads every document.
-for ROLE in roles/firebaserules.admin roles/datastore.indexAdmin roles/serviceusage.serviceUsageConsumer; do
+# (datastore.indexAdmin, which has databases.getMetadata but no document reads); publish the
+# v2 preview link (firebasehosting.admin); call the APIs (serviceUsageConsumer).
+# Deliberately NOT datastore.viewer: that reads every document.
+for ROLE in roles/firebaserules.admin roles/datastore.indexAdmin roles/firebasehosting.admin roles/serviceusage.serviceUsageConsumer; do
   gc projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role="$ROLE" --condition=None >/dev/null
   echo "granted $ROLE"
 done
