@@ -653,6 +653,7 @@ export function parsePriorEvalSheet(
   interface ParsedRowDraft {
     rawInput: RawPlayerInput;
     hasStarMarker: boolean;
+    rawSiblingCell: string;
     explicitSiblingKey: string;
     priorTeam?: string;
     sourceRowIndex: number;
@@ -746,37 +747,65 @@ export function parsePriorEvalSheet(
       scoreSource: options.scoreSource ?? 'prior_eval_sheet',
     };
 
+    const rawSiblingCell = colSiblingGroup !== -1 ? cell(colSiblingGroup) : '';
     drafts.push({
       rawInput,
       hasStarMarker,
-      explicitSiblingKey: colSiblingGroup !== -1 ? cell(colSiblingGroup).toLowerCase() : '',
+      rawSiblingCell,
+      explicitSiblingKey: rawSiblingCell.toLowerCase(),
       priorTeam,
       sourceRowIndex: rowNumber,
     });
   }
 
-  // Resolve sibling groups (explicit column first, then trailing `*` grouped by last name)
+  // Resolve sibling groups:
+  // - Negative values in a Sibling column ("No", "N", "False", "0", "None", "N/A", "-") mean no sibling.
+  // - Boolean-like flags ("Yes", "Y", "True", "x", "*", "✓", or "1" when the sheet does not use numeric
+  //   group IDs >= 2) fall back to last-name grouping with a preview confirmation warning, just like `*`.
+  // - Explicit family keys group matching rows together and warn if players have different last names.
+  const SIBLING_NEGATIVE_RE = /^(?:no|n|false|0|none|n\/a|na|-|—|–)$/;
+  const SIBLING_BOOLEAN_FLAG_RE = /^(?:yes|y|true|x|\*|✓|✔|sibling|siblings)$/;
+  const hasMultiNumericSiblingKeys = drafts.some(
+    (d) => /^\d+$/.test(d.explicitSiblingKey) && Number(d.explicitSiblingKey) >= 2,
+  );
+
   const generateId = options.generateId ?? defaultGenerateId;
   const explicitBuckets = new Map<string, number[]>();
-  const starBuckets = new Map<string, number[]>();
+  const flagBuckets = new Map<string, number[]>();
+  const columnFlaggedIndices = new Set<number>();
 
   drafts.forEach((draft, idx) => {
-    if (draft.explicitSiblingKey) {
-      const list = explicitBuckets.get(draft.explicitSiblingKey) ?? [];
+    const key = draft.explicitSiblingKey;
+    const isNegative = !key || SIBLING_NEGATIVE_RE.test(key);
+    const isBooleanFlag =
+      !isNegative && (SIBLING_BOOLEAN_FLAG_RE.test(key) || (key === '1' && !hasMultiNumericSiblingKeys));
+
+    if (!isNegative && !isBooleanFlag) {
+      const list = explicitBuckets.get(key) ?? [];
       list.push(idx);
-      explicitBuckets.set(draft.explicitSiblingKey, list);
-    } else if (draft.hasStarMarker) {
+      explicitBuckets.set(key, list);
+    } else if (isBooleanFlag || draft.hasStarMarker) {
+      if (isBooleanFlag) columnFlaggedIndices.add(idx);
       const lastKey = extractLastNameKey(draft.rawInput.name);
-      const list = starBuckets.get(lastKey) ?? [];
+      const list = flagBuckets.get(lastKey) ?? [];
       list.push(idx);
-      starBuckets.set(lastKey, list);
+      flagBuckets.set(lastKey, list);
     }
   });
 
-  for (const [, indices] of explicitBuckets) {
+  for (const [key, indices] of explicitBuckets) {
     if (indices.length >= 2) {
       const groupId = generateId();
       for (const idx of indices) drafts[idx].rawInput.siblingGroupId = groupId;
+      const lastNames = new Set(
+        indices.map((i) => extractLastNameKey(drafts[i].rawInput.name)).filter(Boolean),
+      );
+      if (lastNames.size > 1) {
+        const names = indices.map((i) => drafts[i].rawInput.name).join(', ');
+        warnings.push(
+          `Sibling group "${key}" grouped ${indices.length} players with different last names (${names}); verify they are one family in preview.`,
+        );
+      }
     } else if (indices.length === 1) {
       const d = drafts[indices[0]];
       warnings.push(
@@ -785,20 +814,28 @@ export function parsePriorEvalSheet(
     }
   }
 
-  for (const [lastKey, indices] of starBuckets) {
+  for (const [lastKey, indices] of flagBuckets) {
     if (lastKey && indices.length >= 2) {
       const groupId = generateId();
       for (const idx of indices) drafts[idx].rawInput.siblingGroupId = groupId;
       const names = indices.map((i) => drafts[i].rawInput.name).join(', ');
+      const allStarOnly = indices.every((i) => drafts[i].hasStarMarker && !columnFlaggedIndices.has(i));
+      const label = allStarOnly ? "Sibling marker '*'" : 'Sibling flag';
       warnings.push(
-        `Sibling marker '*' grouped ${indices.length} players with last name "${lastKey}" (${names}); verify they are one family in preview.`,
+        `${label} grouped ${indices.length} players with last name "${lastKey}" (${names}); verify they are one family in preview.`,
       );
     } else {
       for (const idx of indices) {
         const d = drafts[idx];
-        warnings.push(
-          `Row ${d.sourceRowIndex}: sibling marker '*' on "${d.rawInput.name}" has no matching sibling with the same last name in this sheet.`,
-        );
+        if (columnFlaggedIndices.has(idx)) {
+          warnings.push(
+            `Row ${d.sourceRowIndex}: sibling flag "${d.rawSiblingCell}" on "${d.rawInput.name}" has no matching sibling with the same last name in this sheet.`,
+          );
+        } else {
+          warnings.push(
+            `Row ${d.sourceRowIndex}: sibling marker '*' on "${d.rawInput.name}" has no matching sibling with the same last name in this sheet.`,
+          );
+        }
       }
     }
   }
@@ -1211,7 +1248,7 @@ export interface TeamsImportResult {
   skippedRowCount: number;
 }
 
-const BASIC_EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const BASIC_EMAIL_RE = /^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/;
 
 function parseTeamSlotNumber(raw: string): number | null {
   const match = raw.trim().match(/^(?:team\s*)?#?\s*(\d+)$/i);
@@ -1384,23 +1421,24 @@ export function parseTeamsCoachesSheet(
     if (hasCoachData) {
       if (!rawEmail) {
         warnings.push(
-          `Row ${rowNumber}: coach "${[firstName, lastName].filter(Boolean).join(' ')}" on Team ${slotIndex} is missing an email.`,
+          `Row ${rowNumber}: coach "${[firstName, lastName].filter(Boolean).join(' ')}" on Team ${slotIndex} is missing an email; skipping coach.`,
         );
       } else if (!BASIC_EMAIL_RE.test(rawEmail)) {
-        warnings.push(`Row ${rowNumber}: invalid coach email "${rawEmail}" on Team ${slotIndex}.`);
-      }
-
-      const coachKey = rawEmail || `${firstName.toLowerCase()}|${lastName.toLowerCase()}`;
-      if (bucket.seenCoachKeys.has(coachKey)) {
-        warnings.push(`Row ${rowNumber}: duplicate coach "${rawEmail || `${firstName} ${lastName}`.trim()}" on Team ${slotIndex}; skipping duplicate.`);
-      } else if (rawEmail && seenEmailToTeam.has(rawEmail) && seenEmailToTeam.get(rawEmail) !== slotIndex) {
+        warnings.push(
+          `Row ${rowNumber}: invalid coach email "${rawEmail}" on Team ${slotIndex}; skipping coach.`,
+        );
+      } else if (bucket.seenCoachKeys.has(rawEmail)) {
+        warnings.push(
+          `Row ${rowNumber}: duplicate coach "${rawEmail}" on Team ${slotIndex}; skipping duplicate.`,
+        );
+      } else if (seenEmailToTeam.has(rawEmail) && seenEmailToTeam.get(rawEmail) !== slotIndex) {
         const prevTeam = seenEmailToTeam.get(rawEmail)!;
         warnings.push(
           `Row ${rowNumber}: coach email "${rawEmail}" is listed on both Team ${prevTeam} and Team ${slotIndex}; keeping on Team ${prevTeam} only.`,
         );
       } else {
-        if (rawEmail) seenEmailToTeam.set(rawEmail, slotIndex);
-        bucket.seenCoachKeys.add(coachKey);
+        seenEmailToTeam.set(rawEmail, slotIndex);
+        bucket.seenCoachKeys.add(rawEmail);
         bucket.coaches.push({ firstName, lastName, email: rawEmail });
       }
     }

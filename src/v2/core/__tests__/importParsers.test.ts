@@ -328,6 +328,93 @@ describe('parsePriorEvalSheet', () => {
     expect(result.warnings.some((w) => w.includes('3 players with last name "lee"'))).toBe(true);
   });
 
+  it('handles explicit Sibling column boolean flags (Yes/Y/No) without merging unrelated families', () => {
+    // Repro: unrelated families flagged with Yes / Y must never be merged into one group
+    const unrelatedCsv = [
+      'Player Name,Sibling,Hitting Power,Fielding Infield',
+      'Ann Alpha,Yes,3,3',
+      'Bob Beta,Yes,4,4',
+      'Dan Delta,Y,5,5',
+    ].join('\n');
+
+    const unrelated = parsePriorEvalSheet(unrelatedCsv, { generateId: makeSequentialIdGen('id') });
+    expect(unrelated.siblingGroups).toEqual({});
+    expect(unrelated.players.every((p) => p.siblingGroupId === undefined)).toBe(true);
+    expect(unrelated.warnings).toHaveLength(3);
+    expect(unrelated.warnings.some((w) => w.includes('Ann Alpha'))).toBe(true);
+    expect(unrelated.warnings.some((w) => w.includes('Bob Beta'))).toBe(true);
+    expect(unrelated.warnings.some((w) => w.includes('Dan Delta'))).toBe(true);
+
+    // Yes/Y flags with actual same-last-name siblings group by last name with a verification warning,
+    // while negative values ("No", "0") are ignored and never grouped together.
+    const mixedCsv = [
+      'Player Name,Sibling,Hitting Power,Fielding Infield',
+      'Ann Alpha,Yes,3,3',
+      'Sam Alpha,Y,4,4',
+      'Bob Beta,No,4,4',
+      'Cara Gamma,No,3,3',
+      'Eve Delta,0,4,3',
+    ].join('\n');
+
+    const mixed = parsePriorEvalSheet(mixedCsv, { generateId: makeSequentialIdGen('id') });
+    const byName = new Map(mixed.players.map((p) => [p.name, p]));
+    const alphaGroup = byName.get('Ann Alpha')!.siblingGroupId;
+    expect(alphaGroup).toBeTruthy();
+    expect(byName.get('Sam Alpha')!.siblingGroupId).toBe(alphaGroup);
+    expect(byName.get('Bob Beta')!.siblingGroupId).toBeUndefined();
+    expect(byName.get('Cara Gamma')!.siblingGroupId).toBeUndefined();
+    expect(byName.get('Eve Delta')!.siblingGroupId).toBeUndefined();
+    expect(Object.keys(mixed.siblingGroups)).toEqual([alphaGroup!]);
+    expect(mixed.warnings).toHaveLength(1);
+    expect(mixed.warnings[0]).toContain('2 players with last name "alpha"');
+    expect(mixed.warnings[0]).toContain('verify they are one family');
+  });
+
+  it('groups explicit Sibling Group family keys, warns on mismatched last names and singletons, and supports numeric group IDs', () => {
+    const csv = [
+      'Player Name,Sibling Group,Hitting Power,Fielding Infield',
+      'Alex Rivera,Fam1,4,4',
+      'Sam Rivera,Fam1,3,3',
+      'Pat Morgan,Fam2,4,3',
+      'Casey Diaz,Fam2,3,4',
+      'Solo Kid,Fam3,5,4',
+    ].join('\n');
+
+    const result = parsePriorEvalSheet(csv, { generateId: makeSequentialIdGen('id') });
+    const byName = new Map(result.players.map((p) => [p.name, p]));
+
+    const fam1 = byName.get('Alex Rivera')!.siblingGroupId;
+    expect(fam1).toBeTruthy();
+    expect(byName.get('Sam Rivera')!.siblingGroupId).toBe(fam1);
+
+    const fam2 = byName.get('Pat Morgan')!.siblingGroupId;
+    expect(fam2).toBeTruthy();
+    expect(fam2).not.toBe(fam1);
+    expect(byName.get('Casey Diaz')!.siblingGroupId).toBe(fam2);
+
+    expect(byName.get('Solo Kid')!.siblingGroupId).toBeUndefined();
+    // Same-last-name explicit group needs no mismatch warning; mismatched-last-name group & singleton do
+    expect(result.warnings).toHaveLength(2);
+    expect(
+      result.warnings.some((w) => w.includes('different last names') && w.includes('Pat Morgan') && w.includes('Casey Diaz')),
+    ).toBe(true);
+    expect(result.warnings.some((w) => w.includes('Solo Kid') && w.includes('only 1 player'))).toBe(true);
+
+    // Numeric group IDs (1 and 2) stay distinct explicit groups rather than boolean flags
+    const numericCsv = [
+      'Player Name,Sibling Group,Hitting Power',
+      'Kid One,1,4',
+      'Kid Two,1,3',
+      'Kid Three,2,5',
+      'Kid Four,2,4',
+    ].join('\n');
+    const numeric = parsePriorEvalSheet(numericCsv, { generateId: makeSequentialIdGen('n') });
+    expect(Object.keys(numeric.siblingGroups)).toHaveLength(2);
+    expect(numeric.players[0].siblingGroupId).toBe(numeric.players[1].siblingGroupId);
+    expect(numeric.players[2].siblingGroupId).toBe(numeric.players[3].siblingGroupId);
+    expect(numeric.players[0].siblingGroupId).not.toBe(numeric.players[2].siblingGroupId);
+  });
+
   it('does not mistake an unrated first data row whose notes/catcher contain header words for a sub-header row', () => {
     const csv = [
       'Team,Player Name,Hitting Power,Hitting Contact,Fielding Infield,Baserunning Speed,Pitcher,Catcher,Notes',
@@ -753,7 +840,7 @@ describe('parseTeamsCoachesSheet (D17)', () => {
     expect(result.teams[2].coaches).toHaveLength(2);
   });
 
-  it('warns on conflicting practice days, missing practice day, invalid emails, same-team duplicates, and cross-team coach emails', () => {
+  it('warns on conflicting practice days, missing practice day, missing/invalid emails, same-team duplicates, and cross-team coach emails', () => {
     const csv = [
       'Team #,Practice day,Coach first name,Coach last name,Coach email',
       '2,Mon,Luis,Rivera,luis@example.com',
@@ -761,6 +848,7 @@ describe('parseTeamsCoachesSheet (D17)', () => {
       '2,Mon,Luis,Rivera,LUIS@EXAMPLE.COM',
       '1,,Raj,Patel,not-an-email',
       '3,Thu,Mei,Chen,mei@example.com',
+      '4,Tue,Pat,Smith,',
     ].join('\n');
 
     const result = parseTeamsCoachesSheet(csv, {
@@ -768,17 +856,20 @@ describe('parseTeamsCoachesSheet (D17)', () => {
       generateId: makeSequentialIdGen('t'),
     });
 
-    // Sorted by slotIndex (1, 2, 3) and preserves existing UUID for slot 2
-    expect(result.teams.map((t) => t.slotIndex)).toEqual([1, 2, 3]);
+    // Sorted by slotIndex (1, 2, 3, 4) and preserves existing UUID for slot 2
+    expect(result.teams.map((t) => t.slotIndex)).toEqual([1, 2, 3, 4]);
+    expect(result.teams[0].coaches).toEqual([]); // invalid email skipped
     expect(result.teams[1].id).toBe('keep-team-2');
     expect(result.teams[1].practiceDay).toBe('MON');
     expect(result.teams[1].coaches).toHaveLength(2); // duplicate skipped
     expect(result.teams[2].coaches).toHaveLength(0); // cross-team duplicate kept on Team 2 only
-    expect(result.coachCount).toBe(3);
-    expect(result.practiceDayCount).toBe(2); // teams 2 & 3 have practice days; team 1 had none
+    expect(result.teams[3].coaches).toEqual([]); // missing email skipped
+    expect(result.coachCount).toBe(2);
+    expect(result.practiceDayCount).toBe(3); // teams 2, 3, 4 have practice days; team 1 had none
     expect(result.warnings.some((w) => w.includes('conflicting practice day'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('duplicate coach'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('invalid coach email'))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('missing an email'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('no practice day'))).toBe(true);
     expect(result.warnings.some((w) => w.includes('both Team 2 and Team 3'))).toBe(true);
   });
