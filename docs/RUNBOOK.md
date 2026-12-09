@@ -75,16 +75,19 @@ Everything after this happens in **League HQ** (§3). Don't put real families' d
 
 ### 1.5 Run the v2 app against dev
 
-```bash
-VITE_FIRESTORE_DATABASE_ID=draft-dev npm run dev
-```
-`VITE_FIRESTORE_DATABASE_ID` chooses the database; without it the app uses the v1 database from `firebase-applet-config.json`. For fully offline work, use the emulators instead: run `firebase emulators:start`, then
+Until cutover, v2 lives at **`/v2.html`** next to v1 (which stays at `/`).
 
 ```bash
-VITE_FIRESTORE_DATABASE_ID=draft-dev VITE_USE_EMULATORS=true npm run dev
+npm run dev
 ```
+Then open `http://localhost:5173/v2.html`, or whatever address Vite prints. v2 uses `draft-dev` unless `VITE_FIRESTORE_DATABASE_ID` says otherwise. It **never** falls back to v1's database.
 
-Keep the database ID: `firebase.json` attaches `firestore.v2.rules` to `draft-dev` only, so without it the emulator serves the v1 database with no v2 rules.
+- **Test roster:** in an empty division, **Load test roster** fills it with 12 teams and 120 made-up players, and makes you Team 1's coach. Use **Switch role → Coach** to see the coach view. The button never appears on `draft-prod`.
+- **No Firebase at all:** `/v2.html?mock=admin` (or `commissioner`, `coach`) runs on the in-memory practice backend with the same synthetic division.
+- **Emulators, fully offline:** run `firebase emulators:start`, then
+  ```bash
+  VITE_USE_EMULATORS=true npm run dev
+  ```
 
 ---
 

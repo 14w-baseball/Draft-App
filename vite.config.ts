@@ -10,6 +10,10 @@ export default defineConfig(({mode}) => {
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
     },
+    build: {
+      // v1 at /, v2 at /v2.html until cutover (S6).
+      rollupOptions: { input: { main: path.resolve(__dirname, 'index.html'), v2: path.resolve(__dirname, 'v2.html') } },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
