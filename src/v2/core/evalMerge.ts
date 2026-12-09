@@ -15,6 +15,8 @@ const EVAL_FIELDS = [
 export interface EvalSeasonOption {
   id: string;
   label: string;
+  /** This season's pre-season evals. Kids scored only here are new to the division (D3). */
+  preSeason?: boolean;
 }
 
 /** Chronological order of a season id like "2026_SPRING" (Spring before Fall); NaN if malformed. */
@@ -56,8 +58,8 @@ export interface SeasonEvalMerge {
  */
 export function evalSheetSlots(currentYear: number, currentType: SeasonType): EvalSeasonOption[] {
   return [
-    { id: makeSeasonId(currentYear, currentType), label: `${seasonLabel(currentYear, currentType)} – pre-season` },
-    ...priorSeasons(currentYear, currentType, 2).map((s) => ({ ...s, label: `${s.label} – post-season` })),
+    { id: makeSeasonId(currentYear, currentType), label: `${seasonLabel(currentYear, currentType)} – pre-season`, preSeason: true },
+    ...priorSeasons(currentYear, currentType, 2).map((s) => ({ ...s, label: `${s.label} – post-season`, preSeason: false })),
   ];
 }
 
@@ -96,16 +98,23 @@ export function mergeSeasonEvals(
     const prev = byId.get(p.id);
     if (!prev) {
       added++;
-      out.push(clean({ ...p, siblingGroupId: groupFor(p), scoreSource, evalSeasonId: season.id }));
+      const newToDivision = season.preSeason === undefined ? p.newToDivision : season.preSeason;
+      out.push(clean({ ...p, newToDivision, siblingGroupId: groupFor(p), scoreSource, evalSeasonId: season.id }));
       continue;
     }
     const prevOrder = prev.evalSeasonId ? seasonOrder(prev.evalSeasonId) : Number.NEGATIVE_INFINITY;
     if (prevOrder > order) {
       keptNewer++;
+      // On a post-season sheet means returning, even when newer pre-season scores are already loaded.
+      if (season.preSeason === false && prev.newToDivision) out.push(clean({ ...prev, newToDivision: false }));
       continue;
     }
     updated++;
     const next: Player = { ...prev, scoreSource, evalSeasonId: season.id };
+    // New to the division (D3), whatever order the sheets and enrollment are uploaded in:
+    // scored only on this season's pre-season sheet → new; on any post-season sheet → returning.
+    if (season.preSeason === false) next.newToDivision = false;
+    else if (season.preSeason === true && !prev.evalSeasonId) next.newToDivision = true;
     for (const k of EVAL_FIELDS) (next as unknown as Record<string, unknown>)[k] = p[k];
     next.siblingGroupId = prev.siblingGroupId ?? groupFor(p);
     out.push(clean(next));
