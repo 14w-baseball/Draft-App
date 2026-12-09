@@ -268,6 +268,14 @@ describe('sign-in roles and League HQ', () => {
     expect((await cmd.createSeason(2027, 'FALL')).ok).toBe(true);
     unsub();
 
+    // "Create season" activates the new season at once, before any snapshot shows it.
+    const stale = createLeagueCommands(db, MOCK_SUPER_ADMIN, () => null);
+    expect((await stale.createSeason(2028, 'SPRING')).ok).toBe(true);
+    expect(await stale.setActiveSeason('2028_SPRING')).toMatchObject({ ok: true });
+    expect((await getDoc(doc(db, 'config/app'))).data()?.activeSeasonId).toBe('2028_SPRING');
+    expect((await stale.setSeasonDraftAt('2028_SPRING', Date.UTC(2028, 2, 4, 23))).ok).toBe(true);
+    expect((await stale.setActiveSeason('1999_FALL')).ok).toBe(false);
+
     const notAdmin = createLeagueCommands(as(env, MOCK_COMMISSIONER), MOCK_COMMISSIONER, () => latest);
     expect((await notAdmin.createDivision('pony')).ok).toBe(false);
   });
