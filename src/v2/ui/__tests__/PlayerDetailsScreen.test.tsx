@@ -35,6 +35,7 @@ function renderDetails(opts: {
   teamCount?: number;
   rounds?: number;
   readSpreadsheet?: (file: File) => Promise<string[][]>;
+  mutate?: (fixture: ReturnType<typeof buildAaaFixture>) => void;
 } = {}) {
   const now = opts.now ?? NOW;
   const fixture = buildAaaFixture({
@@ -50,6 +51,7 @@ function renderDetails(opts: {
   fixture.players = fixture.players.slice(0, teamCount * rounds);
   fixture.preDraft = [];
   fixture.suggestions = [];
+  opts.mutate?.(fixture);
   const backend = createMockBackend({
     now: () => now,
     divisions: [fixture],
@@ -100,6 +102,37 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     });
     await waitFor(() => expect(screen.queryByText(/moved by the commissioner/)).toBeNull());
     expect(screen.queryByText(/^Moved [↑↓]/)).toBeNull();
+  });
+
+  it('dragging down lands below the target, so #1 → #2 swaps and the last rank is reachable (D13)', async () => {
+    const { backend } = renderDetails();
+    const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    const [first, second] = pool();
+    dragRow(first.id, second.id);
+    await waitFor(() => expect(pool().find((p) => p.id === first.id)!.fullPoolRank).toBe(1));
+
+    const top = pool()[0];
+    const last = pool()[pool().length - 1];
+    dragRow(top.id, last.id);
+    await waitFor(() => expect(pool().find((p) => p.id === top.id)!.fullPoolRank).toBe(pool().length - 1));
+  });
+
+  it('keeps an adjustment that nets to no move undoable, as an Adjusted tag (D13)', async () => {
+    let adjustedId = '';
+    const { backend } = renderDetails({
+      mutate: (f) => {
+        const top = f.players[0];
+        adjustedId = top.id;
+        top.commishAdjustment = 0.0001;
+      },
+    });
+    const player = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === adjustedId)!;
+    const undo = screen.getByRole('button', { name: `Undo adjustment for ${player.name}` });
+    expect(undo.textContent).toBe('Adjusted ✕');
+    fireEvent.click(undo);
+    await waitFor(() =>
+      expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === adjustedId)!.commishAdjustment).toBeUndefined(),
+    );
   });
 
   it('shows the eval sheet columns in sheet order, with only All / New / Siblings / Needs scores filters', () => {

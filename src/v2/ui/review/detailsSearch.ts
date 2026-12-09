@@ -125,7 +125,7 @@ export function parseDetailsSearch(raw: string): Test[] {
 
     // Single words.
     if (w === 'pitched') {
-      tests.push((p) => /pitched/i.test(p.pitcherStatus) && !/didnot|did not/i.test(p.pitcherStatus));
+      tests.push((p) => /pitched/i.test(p.pitcherStatus) && !/didnot|did not|didn['’]?t/i.test(p.pitcherStatus));
     } else if (w === 'pitcher' || w === 'pitchers' || w === 'pitch') {
       tests.push((p) => {
         const kind = classifyPitcherStatus(p.pitcherStatus);
@@ -159,4 +159,10 @@ export function parseDetailsSearch(raw: string): Test[] {
 
 export function matchesDetailsSearch(player: ScoredPlayer, query: string, ctx: DetailsSearchContext): boolean {
   return parseDetailsSearch(query).every((t) => t(player, ctx));
+}
+
+/** Parse once, then test many rows. */
+export function detailsSearchMatcher(query: string): (player: ScoredPlayer, ctx: DetailsSearchContext) => boolean {
+  const tests = parseDetailsSearch(query);
+  return (player, ctx) => tests.every((t) => t(player, ctx));
 }

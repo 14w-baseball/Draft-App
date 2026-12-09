@@ -31,7 +31,7 @@ import { PlayerEditModal } from './PlayerEditModal';
 import {
   StageWorkflowBar,
 } from './StageWorkflowBar';
-import { matchesDetailsSearch } from './detailsSearch';
+import { detailsSearchMatcher } from './detailsSearch';
 import { MostFlaggedInbox, SuggestRoundModal } from './SuggestionsDrawer';
 
 /** Reads an uploaded .csv/.xlsx into rows (the entry point supplies the `data` layer's reader). */
@@ -204,13 +204,14 @@ export function PlayerDetailsScreen({
   const adjustedCount = pool.filter((p) => typeof p.commishAdjustment === 'number' && p.commishAdjustment !== 0).length;
 
   const q = search.trim().toLowerCase();
+  const matchesSearch = useMemo(() => detailsSearchMatcher(q), [q]);
   const visiblePool = pool.filter((p) => {
     if (filter === 'new' && !isNewToDivision(p)) return false;
     if (filter === 'siblings' && !siblingNamesByPlayerId.has(p.id)) return false;
     if (filter === 'needs_scores' && !(p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval))) return false;
     if (
       q &&
-      !matchesDetailsSearch(p, q, {
+      !matchesSearch(p, {
         hasSiblings: siblingNamesByPlayerId.has(p.id),
         moved: typeof p.commishAdjustment === 'number' && p.commishAdjustment !== 0,
         needsScores: p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval),
@@ -275,7 +276,15 @@ export function PlayerDetailsScreen({
     const others = ratedPool.filter((p) => p.id !== draggedId);
     const targetIdx = others.findIndex((p) => p.id === targetId);
     if (targetIdx < 0) return;
-    void movePlayerToIndex(draggedId, targetIdx);
+    // Dragging down lands below the target (so the last rank is reachable); dragging up lands above it.
+    const down = isDraggingDown(draggedId, targetId);
+    void movePlayerToIndex(draggedId, down ? targetIdx + 1 : targetIdx, down ? 1 : -1);
+  }
+
+  function isDraggingDown(draggedId: string, targetId: string): boolean {
+    const from = ratedPool.findIndex((p) => p.id === draggedId);
+    const to = ratedPool.findIndex((p) => p.id === targetId);
+    return from >= 0 && to >= 0 && from < to;
   }
 
   const storedPlayers: readonly Player[] = draft.backup?.players ?? [];
@@ -965,7 +974,8 @@ export function PlayerDetailsScreen({
                     const rowBg = dragPlayerId === p.id ? '#F1F5FB' : hasAdj ? '#FFFBF5' : S5_BRAND.surface;
                     const dropLine =
                       dragOverId === p.id && dragPlayerId && dragPlayerId !== p.id ? `3px solid ${S5_BRAND.navy}` : undefined;
-                    const cell: React.CSSProperties = { ...tdStyle, background: rowBg, ...(dropLine ? { borderTop: dropLine } : {}) };
+                    const dropEdge = dropLine && dragPlayerId && isDraggingDown(dragPlayerId, p.id) ? 'borderBottom' : 'borderTop';
+                    const cell: React.CSSProperties = { ...tdStyle, background: rowBg, ...(dropLine ? { [dropEdge]: dropLine } : {}) };
 
                     return (
                       <tr
@@ -1063,15 +1073,16 @@ export function PlayerDetailsScreen({
                               {p.rawOverall !== null && profile.hasPitching && p.needsPitchingEval && (
                                 <span style={tagPill(S5_BRAND.warnOrangeBg, S5_BRAND.warnOrangeDark)}>Needs pitching score</span>
                               )}
-                              {hasAdj && moved !== 0 && evalRank !== undefined && (() => {
+                              {hasAdj && (() => {
                                 const movedTitle = [
-                                  `Eval rank ${evalRank + 1} → now ${p.fullPoolRank + 1}`,
+                                  evalRank !== undefined ? `Eval rank ${evalRank + 1} → now ${p.fullPoolRank + 1}` : 'Adjusted',
                                   p.adjustmentBy ? `by ${p.adjustmentBy}` : '',
                                   p.adjustmentReason ?? '',
                                 ]
                                   .filter(Boolean)
                                   .join(' · ');
-                                const label = `Moved ${moved > 0 ? '↑' : '↓'}${Math.abs(moved)}`;
+                                // A stored adjustment that nets to no move still shifts the rating: keep it visible and undoable.
+                                const label = moved === 0 ? 'Adjusted' : `Moved ${moved > 0 ? '↑' : '↓'}${Math.abs(moved)}`;
                                 return canRerank ? (
                                   <button
                                     type="button"
