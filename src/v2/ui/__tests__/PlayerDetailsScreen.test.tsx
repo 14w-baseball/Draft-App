@@ -27,6 +27,7 @@ function renderDetails(opts: {
   now?: number;
   teamCount?: number;
   rounds?: number;
+  readSpreadsheet?: (file: File) => Promise<string[][]>;
 } = {}) {
   const now = opts.now ?? NOW;
   const fixture = buildAaaFixture({
@@ -50,7 +51,7 @@ function renderDetails(opts: {
   const hooks = createMockHooks(backend);
   const view = render(
     <AppHooksProvider hooks={hooks}>
-      <PlayerDetailsScreen divisionId={MOCK_AAA_ID} mode={opts.mode} now={() => now} />
+      <PlayerDetailsScreen divisionId={MOCK_AAA_ID} mode={opts.mode} now={() => now} readSpreadsheet={opts.readSpreadsheet} />
     </AppHooksProvider>,
   );
   return { backend, view };
@@ -237,5 +238,36 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     await waitFor(() =>
       expect(backend.division(MOCK_AAA_ID)!.players.find((x) => x.id === p.id)?.notes).toBe('Emergency note'),
     );
+  });
+
+  it('imports prior-season evals by season: newest season wins, older fills gaps (S5)', async () => {
+    const HEADER = 'Player Name,Unavailable,Power,Contact,Infield,Outfield,Accuracy,Power,Speed,Aggresiveness,Pitcher,Speed,Strikes,Catcher';
+    let sheet: string[][] = [];
+    const { backend } = renderDetails({ phase: 'setup', coachesCanView: false, readSpreadsheet: async () => sheet });
+    const existing = backend.draftSnapshot(MOCK_AAA_ID).backup!.players[0];
+    const fileInput = screen.getByLabelText('Import prior-season evals spreadsheet');
+    const upload = async (rows: string[], season: string) => {
+      sheet = [HEADER, ...rows].map((r) => r.split(','));
+      fireEvent.change(fileInput, { target: { files: [new File(['x'], 'evals.csv')] } });
+      const preview = await screen.findByRole('region', { name: 'Players import preview' });
+      fireEvent.change(within(preview).getByLabelText('Eval season'), { target: { value: season } });
+      return preview;
+    };
+
+    // Spring 2026 first: updates the existing player and adds a new one.
+    let preview = await upload([`${existing.name},,5,5,5,5,5,5,5,5,No,,,No`, 'New Kid,,3,3,3,3,3,3,3,3,No,,,No'], '2026_SPRING');
+    expect(within(preview).getByLabelText('Import summary').textContent).toContain('1 new · 1 updated');
+    fireEvent.click(within(preview).getByRole('button', { name: 'Apply import' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Players import preview' })).toBeNull());
+
+    // Then the older Spring 2025: the existing player keeps 2026 ratings; a 2025-only player fills the gap.
+    preview = await upload([`${existing.name},,1,1,1,1,1,1,1,1,No,,,No`, 'Gap Year,,4,4,4,4,4,4,4,4,No,,,No'], '2025_SPRING');
+    expect(within(preview).getByLabelText('Import summary').textContent).toContain('1 new · 0 updated with these ratings · 1 kept (a newer season is already loaded)');
+    fireEvent.click(within(preview).getByRole('button', { name: 'Apply import' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Players import preview' })).toBeNull());
+
+    const players = backend.draftSnapshot(MOCK_AAA_ID).backup!.players;
+    expect(players.find((p) => p.id === existing.id)).toMatchObject({ powerH: 5, evalSeasonId: '2026_SPRING', scoreSource: 'Spring 2026 evals' });
+    expect(players.find((p) => p.name === 'Gap Year')).toMatchObject({ powerH: 4, evalSeasonId: '2025_SPRING' });
   });
 });

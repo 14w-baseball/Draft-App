@@ -4,5 +4,6 @@ export * from './scoring';
 export * from './deriveDraft';
 export * from './stage';
 export * from './commands';
+export * from './evalMerge';
 export * from './export';
 export * from './importParsers';

@@ -7,6 +7,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { isProductionDatabase } from './data/firebase';
+import { readSpreadsheetFile } from './data/spreadsheetReader';
 import {
   AppHooksProvider,
   buildAaaFixture,
@@ -40,7 +41,7 @@ const { hooks, testTools } = pickHooks();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppHooksProvider hooks={hooks}>
-      <AppShell testTools={testTools} />
+      <AppShell testTools={testTools} readSpreadsheet={async (file) => (await readSpreadsheetFile(file)).rows} />
     </AppHooksProvider>
   </StrictMode>,
 );

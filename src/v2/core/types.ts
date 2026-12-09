@@ -87,6 +87,8 @@ export interface Player {
   notes: string;
   specialNeeds: string;
   scoreSource?: string;
+  /** Season whose eval ratings are in effect, e.g. "2026_SPRING"; the newest imported season wins. */
+  evalSeasonId?: string;
 }
 
 /** A player with every derived score. Computed fresh from the full pool; never stored. */
