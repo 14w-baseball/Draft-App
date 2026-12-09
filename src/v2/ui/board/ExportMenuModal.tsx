@@ -6,11 +6,8 @@ import {
   playerDetailsCsv,
   teamRostersCsv,
   type DerivedDraftState,
+  type DivisionBackupInput,
   type DivisionConfig,
-  type DivisionMember,
-  type LivePick,
-  type PreDraftPick,
-  type RoundSuggestion,
 } from '../../core';
 import { downloadTextFile } from '../shared/downloadFile';
 import { BRAND } from '../shared/theme';
@@ -18,8 +15,7 @@ import { BRAND } from '../shared/theme';
 export interface ExportMenuModalProps {
   config: DivisionConfig;
   derived: DerivedDraftState;
-  members: readonly DivisionMember[];
-  roundSuggestions: readonly RoundSuggestion[];
+  backup: DivisionBackupInput | null;
   exportedBy: string;
   onClose: () => void;
 }
@@ -30,100 +26,60 @@ export interface ExportMenuModalProps {
 export function ExportMenuModal({
   config,
   derived,
-  members,
-  roundSuggestions,
+  backup,
   exportedBy,
   onClose,
 }: ExportMenuModalProps) {
-  const now = Date.now();
-
-  // Reconstruct preDraft & live picks from derived.board for the backup JSON
-  const preDraft: PreDraftPick[] = [];
-  const picks: LivePick[] = [];
-  for (const entry of Object.values(derived.board)) {
-    if (entry.source === 'pre_draft') {
-      preDraft.push({
-        slotKey: entry.slotKey,
-        round: entry.round,
-        teamId: entry.teamId,
-        playerId: entry.playerId,
-        by: exportedBy,
-        at: now,
-      });
-    } else if (typeof entry.pickNumber === 'number') {
-      picks.push({
-        n: entry.pickNumber,
-        round: entry.round,
-        teamId: entry.teamId,
-        playerId: entry.playerId,
-        ...(entry.linkedToPick !== undefined ? { linkedToPick: entry.linkedToPick } : {}),
-        ...(entry.conflictOverride ? { conflictOverride: true } : {}),
-        by: exportedBy,
-        at: now,
-      });
-    }
-  }
-
   const options = [
     {
       label: 'Draft Board CSV',
       desc: 'Teams × rounds grid plus Total Min-Max, Player Count, and Avg Min-Max.',
-      run: () =>
+      disabled: false,
+      run: () => {
+        const now = Date.now();
         downloadTextFile(
           exportFileName(config, 'board', now),
           draftBoardCsv(config, derived),
           'text/csv;charset=utf-8',
-        ),
+        );
+      },
     },
     {
       label: 'Team Rosters CSV',
       desc: 'One row per drafted player by team and round, showing how each player was placed.',
-      run: () =>
+      disabled: false,
+      run: () => {
+        const now = Date.now();
         downloadTextFile(
           exportFileName(config, 'rosters', now),
           teamRostersCsv(config, derived),
           'text/csv;charset=utf-8',
-        ),
+        );
+      },
     },
     {
       label: 'Collated Player Details CSV',
       desc: 'Full ranked pool with raw ratings, adjustments, Min-Max, notes, and team placement.',
-      run: () =>
+      disabled: false,
+      run: () => {
+        const now = Date.now();
         downloadTextFile(
           exportFileName(config, 'players', now),
           playerDetailsCsv(config, derived),
           'text/csv;charset=utf-8',
-        ),
+        );
+      },
     },
     {
       label: 'Full Division Backup (JSON)',
       desc: 'Complete snapshot of division config, players, picks, members, and suggestions.',
+      disabled: !backup,
       run: () => {
-        const storedPlayers = derived.pool.map(
-          ({
-            rawOverall: _ro,
-            effectiveRating: _er,
-            normalizedScore: _ns,
-            fullPoolRank: _r,
-            fullPoolProjectedRound: _pr,
-            needsPitchingEval: _np,
-            ...player
-          }) => player,
-        );
+        if (!backup) return;
+        const now = Date.now();
         downloadTextFile(
           exportFileName(config, 'backup', now),
-          divisionBackupJson(
-            {
-              config,
-              players: storedPlayers,
-              preDraft,
-              picks,
-              members,
-              suggestions: roundSuggestions,
-            },
-            exportedBy,
-            now,
-          ),
+          divisionBackupJson(backup, exportedBy, now),
           'application/json;charset=utf-8',
         );
       },
@@ -185,6 +141,7 @@ export function ExportMenuModal({
             <button
               key={opt.label}
               type="button"
+              disabled={opt.disabled}
               onClick={() => {
                 opt.run();
                 onClose();
@@ -196,7 +153,8 @@ export function ExportMenuModal({
                 borderRadius: 10,
                 border: `1px solid ${BRAND.border}`,
                 background: BRAND.surface,
-                cursor: 'pointer',
+                cursor: opt.disabled ? 'not-allowed' : 'pointer',
+                opacity: opt.disabled ? 0.5 : 1,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',

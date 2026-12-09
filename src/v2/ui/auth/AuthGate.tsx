@@ -47,7 +47,7 @@ function firstNameOf(displayName: string, email: string): string {
  * - `choose_role`: multi-role chooser (always shown when >1 role; auto-skipped for 1 role by `useAuth`)
  * - `ready`: renders `children`
  */
-export function AuthGate({ defaultSeasonLabel = 'Spring 2027', children }: AuthGateProps) {
+export function AuthGate({ defaultSeasonLabel = '', children }: AuthGateProps) {
   const { useAuth } = useAppHooks();
   const auth = useAuth();
   const [emailInput, setEmailInput] = useState('');
