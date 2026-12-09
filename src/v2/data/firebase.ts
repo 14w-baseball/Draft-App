@@ -31,11 +31,17 @@ function useEmulators(): boolean {
 }
 
 /**
- * The Firestore database: `VITE_FIRESTORE_DATABASE_ID` (e.g. `draft-dev` for the v2 dev
- * database, see docs/RUNBOOK.md), else the AI Studio database in firebase-applet-config.json.
+ * The Firestore database: `VITE_FIRESTORE_DATABASE_ID`, else `draft-dev`. v2 never falls back
+ * to v1's AI Studio database (in firebase-applet-config.json): v2 code must not write there.
+ * The production build sets `draft-prod` (deploy-prod.yml).
  */
 export function firestoreDatabaseId(): string {
-  return viteEnv().VITE_FIRESTORE_DATABASE_ID || firebaseConfig.firestoreDatabaseId;
+  return viteEnv().VITE_FIRESTORE_DATABASE_ID || 'draft-dev';
+}
+
+/** True on the production database: test-only tools (e.g. "Load test roster") are hidden. */
+export function isProductionDatabase(): boolean {
+  return firestoreDatabaseId() === 'draft-prod';
 }
 
 /** Lazily creates the app with an offline-capable Firestore cache (IndexedDB, multi-tab). */
