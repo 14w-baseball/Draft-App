@@ -259,7 +259,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     );
   });
 
-  it('imports prior-season evals by season: newest season wins, older fills gaps (S5)', async () => {
+  it('builds players from three sheets: pre-season, then the two seasons before, post-season (M)', async () => {
     const HEADER = 'Player Name,Unavailable,Power,Contact,Infield,Outfield,Accuracy,Power,Speed,Aggresiveness,Pitcher,Speed,Strikes,Catcher';
     let sheet: string[][] = [];
     const { backend } = renderDetails({ phase: 'setup', coachesCanView: false, readSpreadsheet: async () => sheet });
@@ -269,25 +269,51 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
       sheet = [HEADER, ...rows].map((r) => r.split(','));
       fireEvent.change(fileInput, { target: { files: [new File(['x'], 'evals.csv')] } });
       const preview = await screen.findByRole('region', { name: 'Players import preview' });
-      fireEvent.change(within(preview).getByLabelText('Eval season'), { target: { value: season } });
+      const apply = within(preview).getByRole('button', { name: 'Apply import' }) as HTMLButtonElement;
+      // No default sheet: Apply waits until the commissioner says which sheet this is.
+      expect(apply.disabled).toBe(true);
+      const select = within(preview).getByLabelText('Eval season') as HTMLSelectElement;
+      expect([...select.options].filter((o) => o.value).map((o) => o.textContent)).toEqual([
+        'Spring 2027 – pre-season',
+        'Fall 2026 – post-season',
+        'Spring 2026 – post-season',
+      ]);
+      fireEvent.change(select, { target: { value: season } });
+      expect(apply.disabled).toBe(false);
       return preview;
     };
+    const applyAndClose = async (preview: HTMLElement) => {
+      fireEvent.click(within(preview).getByRole('button', { name: 'Apply import' }));
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Players import preview' })).toBeNull());
+    };
 
-    // Spring 2026 first: updates the existing player and adds a new one.
-    let preview = await upload([`${existing.name},,5,5,5,5,5,5,5,5,No,,,No`, 'New Kid,,3,3,3,3,3,3,3,3,No,,,No'], '2026_SPRING');
+    // Fall 2026 post-season: updates the existing player and adds a new one.
+    let preview = await upload([`${existing.name},,4,4,4,4,4,4,4,4,No,,,No`, 'New Kid,,3,3,3,3,3,3,3,3,No,,,No'], '2026_FALL');
     expect(within(preview).getByLabelText('Import summary').textContent).toContain('1 new · 1 updated');
-    fireEvent.click(within(preview).getByRole('button', { name: 'Apply import' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Players import preview' })).toBeNull());
+    await applyAndClose(preview);
 
-    // Then the older Spring 2025: the existing player keeps 2026 ratings; a 2025-only player fills the gap.
-    preview = await upload([`${existing.name},,1,1,1,1,1,1,1,1,No,,,No`, 'Gap Year,,4,4,4,4,4,4,4,4,No,,,No'], '2025_SPRING');
+    // Spring 2026 post-season (older): only fills in a player Fall 2026 doesn't have.
+    preview = await upload([`${existing.name},,1,1,1,1,1,1,1,1,No,,,No`, 'Gap Year,,2,2,2,2,2,2,2,2,No,,,No'], '2026_SPRING');
     expect(within(preview).getByLabelText('Import summary').textContent).toContain('1 new · 0 updated with these ratings · 1 kept (a newer season is already loaded)');
-    fireEvent.click(within(preview).getByRole('button', { name: 'Apply import' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Players import preview' })).toBeNull());
+    await applyAndClose(preview);
+
+    // Spring 2027 pre-season (newest): wins for the kids it has.
+    preview = await upload([`${existing.name},,5,5,5,5,5,5,5,5,No,,,No`], '2027_SPRING');
+    await applyAndClose(preview);
 
     const players = backend.draftSnapshot(MOCK_AAA_ID).backup!.players;
-    expect(players.find((p) => p.id === existing.id)).toMatchObject({ powerH: 5, evalSeasonId: '2026_SPRING', scoreSource: 'Spring 2026 evals' });
-    expect(players.find((p) => p.name === 'Gap Year')).toMatchObject({ powerH: 4, evalSeasonId: '2025_SPRING' });
+    expect(players.find((p) => p.id === existing.id)).toMatchObject({
+      powerH: 5,
+      evalSeasonId: '2027_SPRING',
+      scoreSource: 'Spring 2027 – pre-season evals',
+    });
+    expect(players.find((p) => p.name === 'New Kid')).toMatchObject({ powerH: 3, evalSeasonId: '2026_FALL' });
+    expect(players.find((p) => p.name === 'Gap Year')).toMatchObject({ powerH: 2, evalSeasonId: '2026_SPRING' });
+
+    // Where scores come from, newest first, plus a short source tag on each row.
+    await waitFor(() => expect(screen.getByLabelText('Scores from').textContent).toMatch(/^Scores from: Pre '27 · 1 {2}· {2}Fall '26 · \d+/));
+    const row = screen.getByTestId(`player-row-${existing.id}`);
+    expect(within(row).getByText("Pre '27").getAttribute('title')).toBe('Spring 2027 – pre-season evals');
   });
 
   it('refuses an eval sheet whose scores could not be read, instead of blanking players', async () => {
