@@ -545,6 +545,15 @@ describe('parseEnrollmentCsv (in-browser PII stripping)', () => {
     expect(mapDivisionName('T-Ball 6U')).toBeNull();
   });
 
+  it("maps the league's spelled-out division names", () => {
+    expect(mapDivisionName('Double A (Ages 7-8 by May 1, 2027)')).toBe('aa');
+    expect(mapDivisionName('Double A( Double A (Ages 7-8 by May 1, 2027)')).toBe('aa');
+    expect(mapDivisionName('Triple A (Ages 9-10 by May 1, 2027)')).toBe('aaa');
+    expect(mapDivisionName('Triple-A')).toBe('aaa');
+    expect(mapDivisionName('Majors (Ages 11-12 by May 1, 2027)')).toBe('majors');
+    expect(mapDivisionName('Pony (Ages 13-14 by May 1, 2027)')).toBe('pony');
+  });
+
   it('strips all family PII (address, phone, parent email/name, payment, waivers, full DOB) and keeps only safe fields', () => {
     const syntheticEnrollmentCsv = [
       [
