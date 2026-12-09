@@ -116,9 +116,10 @@ Production deploys are added at **S6**, as a separate job behind a GitHub **`pro
 
 In **League HQ**:
 1. **New season**, e.g. Spring 2027. Make it the **active season**; the sign-in panel and role cards follow it.
-2. **Create division** for each division that's running (AAA first). It starts in **Review** with 10 rounds and a random tie-break seed.
-3. **Add commissioner** to each division: name + email. The card shows **Invite sent** until they first sign in, then **✓ Signed in**.
-4. **League admins**: add a backup admin. You can't remove the last admin, or yourself.
+2. **Set draft time** under *Draft night · all divisions*. Every division drafts at this time, and coach suggestions lock 24 h before it. Changing it later updates every division that hasn't started drafting.
+3. **+ Create division** for each division that's running: number of **teams**, **rounds**, and optionally its first **commissioner** (name + email). It starts in **Review** with Team 1 … Team N ready to fill in and a random tie-break seed. **Open {division} ›** lands on **Teams & coaches**.
+4. **+ Add commissioner** for any more. The card shows **Invite sent** until they first sign in, then **✓ Signed in**.
+5. **League admins**: add a backup admin. You can't remove the last admin, or yourself.
 
 Each person signs in with Google or an emailed link. With one role they go straight in; with several (say, commissioner + coach) they choose every time (D24).
 
@@ -129,7 +130,7 @@ Each person signs in with Google or an emailed link. With one role they go strai
 | Stage | What to do | What locks |
 | :--- | :--- | :--- |
 | **1. Review** | **Import evals** on Player details, once per past season (pick the season in the preview, in any order). For each player the newest season's ratings count; older seasons only fill in players the newer ones don't have. Re-importing updates players by name and keeps adjustments and notes. Then score everyone not yet rated, and resolve pitching for pitching divisions: a pitching score or *Cannot Pitch* (D18). Re-rank with drag or **Move to Round** (D13). | — |
-| **2. Board set up** | **Teams & coaches**: teams, practice days, coaches. Coaches' sign-in access follows this list automatically (D17). Place coaches' kids as **pre-draft picks**. Set the **draft date & time**; the coach lock becomes 24 h before it. | — |
+| **2. Board set up** | **Teams & coaches**: teams, practice days, coaches. Coaches' sign-in access follows this list automatically (D17). Place coaches' kids as **pre-draft picks**. The draft date & time comes from League HQ (§3); the coach lock is 24 h before it. | — |
 | **3. Open to coaches** | Turn on **Coaches can view**. Coaches see the board and players read-only and can **Suggest Round** with a short note (500 characters max). Triage suggestions in the inbox. | — |
 | **4. Locked for coaches** | Automatic at **draft time − 24 h**, or press **Lock now**. Coaches can still view, but can no longer suggest. | Coach suggestions |
 | **5. Draft** | **Start draft**. It is refused, with the names, while anyone has **no scores** or (in pitching divisions) **no pitching result**. It warns if a pre-drafted player's sibling is still in the pool. | Player ratings and order; Teams & coaches; pre-draft picks; the seed |

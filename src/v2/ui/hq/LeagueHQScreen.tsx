@@ -1,15 +1,17 @@
 import { useState, type FormEvent } from 'react';
 import {
   DIVISION_STAGES,
+  MAX_TEAMS,
   seasonId,
+  type DivisionId,
   type SeasonType,
 } from '../../core';
 import { useAppHooks, type DivisionCard } from '../../state';
+import { DraftTimeModal } from '../review/StageWorkflowBar';
 import { formatCountdown, formatDateTime, S5_BRAND, STAGE_BADGE_COLORS } from '../s5Tokens';
 
 export interface LeagueHQScreenProps {
   onOpenDivision?: (divisionId: string) => void;
-  onOpenDivisionSettings?: (divisionId: string) => void;
   /** Optional clock override for deterministic countdown rendering in tests. */
   now?: () => number;
 }
@@ -34,7 +36,6 @@ function lockSummary(card: DivisionCard, currentNow: number): string {
  */
 export function LeagueHQScreen({
   onOpenDivision,
-  onOpenDivisionSettings,
   now = () => Date.now(),
 }: LeagueHQScreenProps) {
   const { useLeagueHQ } = useAppHooks();
@@ -47,6 +48,15 @@ export function LeagueHQScreen({
   const [addingCommishDiv, setAddingCommishDiv] = useState<string | null>(null);
   const [commishName, setCommishName] = useState('');
   const [commishEmail, setCommishEmail] = useState('');
+
+  const [draftTimeOpen, setDraftTimeOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [creatingDiv, setCreatingDiv] = useState<DivisionId | null>(null);
+  const [newTeams, setNewTeams] = useState('');
+  const [newRounds, setNewRounds] = useState('10');
+  const [newCommishName, setNewCommishName] = useState('');
+  const [newCommishEmail, setNewCommishEmail] = useState('');
 
   const [addingAdmin, setAddingAdmin] = useState(false);
   const [adminEmail, setAdminEmail] = useState('');
@@ -96,6 +106,44 @@ export function LeagueHQScreen({
       return;
     }
     setNewSeasonOpen(false);
+  }
+
+  function openCreateDivision(division: DivisionId) {
+    setActionError(null);
+    setCreatingDiv(division);
+    setNewTeams('');
+    setNewRounds('10');
+    setNewCommishName('');
+    setNewCommishEmail('');
+  }
+
+  async function handleCreateDivision(ev: FormEvent, division: DivisionId) {
+    ev.preventDefault();
+    setActionError(null);
+    const teamCount = Number(newTeams);
+    if (!newTeams.trim() || !Number.isInteger(teamCount) || teamCount < 2) {
+      setActionError(`Enter the number of teams (2 to ${MAX_TEAMS}).`);
+      return;
+    }
+    const res = await hq.commands.createDivision(division, {
+      teamCount,
+      rounds: Number(newRounds),
+      commissioner: { name: newCommishName, email: newCommishEmail },
+    });
+    if (!res.ok) {
+      setActionError(res.reason ?? 'Could not create division.');
+      return;
+    }
+    setCreatingDiv(null);
+  }
+
+  async function handleSaveDraftTime(draftAt: number | null): Promise<boolean> {
+    if (!activeSeason) return false;
+    setNotice(null);
+    const res = await hq.commands.setSeasonDraftAt(activeSeason.id, draftAt);
+    if (!res.ok) return false;
+    if (res.warnings.length > 0) setNotice(res.warnings.join(' '));
+    return true;
   }
 
   async function handleAddCommissioner(ev: FormEvent, divisionId: string) {
@@ -161,6 +209,8 @@ export function LeagueHQScreen({
                 disabled={hq.seasons.length === 0 || hq.status.setActiveSeason.pending}
                 onChange={(ev) => {
                   setActionError(null);
+                  setNotice(null);
+                  setCreatingDiv(null);
                   void hq.commands.setActiveSeason(ev.target.value);
                 }}
                 style={selectStyle}
@@ -244,6 +294,54 @@ export function LeagueHQScreen({
           </form>
         )}
 
+        {/* Season draft night: one date for every division (D20) */}
+        {activeSeason && (
+          <section
+            aria-label="Season draft night"
+            style={{
+              background: S5_BRAND.surface,
+              border: `1px solid ${S5_BRAND.border}`,
+              borderRadius: 12,
+              padding: '12px 18px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 14,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 260px' }}>
+              <span style={{ fontSize: 11, fontWeight: 700, color: S5_BRAND.inkMuted, letterSpacing: '0.04em' }}>
+                DRAFT NIGHT · ALL DIVISIONS
+              </span>
+              <span style={{ fontSize: 16, fontWeight: 700 }}>
+                {activeSeason.draftAt ? formatDateTime(activeSeason.draftAt) : 'Not scheduled yet'}
+              </span>
+              <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
+                Every division drafts at this time. Coach suggestions lock 24 h before it.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                setDraftTimeOpen(true);
+              }}
+              style={activeSeason.draftAt ? secondaryButtonStyle : primaryButtonStyle}
+            >
+              {activeSeason.draftAt ? 'Change draft time' : 'Set draft time'}
+            </button>
+          </section>
+        )}
+
+        {notice && (
+          <div role="status" style={{ ...errorBannerStyle, background: S5_BRAND.warnOrangeBg, borderColor: S5_BRAND.warnOrangeBorder, color: S5_BRAND.warnOrangeDark }}>
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss notice" style={dismissBtnStyle}>
+              ✕
+            </button>
+          </div>
+        )}
+
         {/* Error banner */}
         {firstCommandError && (
           <div role="alert" style={errorBannerStyle}>
@@ -284,19 +382,81 @@ export function LeagueHQScreen({
                   <p style={{ margin: 0, fontSize: 13, color: S5_BRAND.inkMuted, lineHeight: 1.5 }}>
                     No {card.divisionLabel} division exists for {activeSeason?.label ?? 'this season'} yet.
                   </p>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'auto', paddingTop: 10, borderTop: `1px solid ${S5_BRAND.rowDivider}` }}>
-                    <button
-                      type="button"
-                      disabled={hq.status.createDivision.pending}
-                      onClick={() => {
-                        setActionError(null);
-                        void hq.commands.createDivision(card.division);
-                      }}
-                      style={primaryButtonStyle}
+                  {creatingDiv === card.division ? (
+                    <form
+                      onSubmit={(ev) => void handleCreateDivision(ev, card.division)}
+                      aria-label={`Create ${card.divisionLabel} division`}
+                      style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}
                     >
-                      + Create {card.divisionLabel} division
-                    </button>
-                  </div>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        <label style={fieldLabelStyle}>
+                          Teams
+                          <input
+                            type="number"
+                            aria-label={`${card.divisionLabel} number of teams`}
+                            min={2}
+                            max={MAX_TEAMS}
+                            value={newTeams}
+                            onChange={(ev) => setNewTeams(ev.target.value)}
+                            required
+                            style={{ ...inputStyle, width: 90 }}
+                          />
+                        </label>
+                        <label style={fieldLabelStyle}>
+                          Rounds
+                          <input
+                            type="number"
+                            aria-label={`${card.divisionLabel} rounds`}
+                            min={1}
+                            max={30}
+                            value={newRounds}
+                            onChange={(ev) => setNewRounds(ev.target.value)}
+                            required
+                            style={{ ...inputStyle, width: 90 }}
+                          />
+                        </label>
+                      </div>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: S5_BRAND.inkMuted, letterSpacing: '0.04em' }}>
+                        COMMISSIONER (OPTIONAL, ADD MORE LATER)
+                      </span>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <input
+                          type="text"
+                          placeholder="Full name"
+                          aria-label={`New ${card.divisionLabel} commissioner name`}
+                          value={newCommishName}
+                          onChange={(ev) => setNewCommishName(ev.target.value)}
+                          style={{ ...smallInputStyle, flex: '1 1 130px' }}
+                        />
+                        <input
+                          type="email"
+                          placeholder="email@example.com"
+                          aria-label={`New ${card.divisionLabel} commissioner email`}
+                          value={newCommishEmail}
+                          onChange={(ev) => setNewCommishEmail(ev.target.value)}
+                          style={{ ...smallInputStyle, flex: '1 1 170px' }}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 10, borderTop: `1px solid ${S5_BRAND.rowDivider}` }}>
+                        <button type="button" onClick={() => setCreatingDiv(null)} style={secondaryButtonStyle}>
+                          Cancel
+                        </button>
+                        <button type="submit" disabled={hq.status.createDivision.pending} style={primaryButtonStyle}>
+                          Create {card.divisionLabel}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'auto', paddingTop: 10, borderTop: `1px solid ${S5_BRAND.rowDivider}` }}>
+                      <button
+                        type="button"
+                        onClick={() => openCreateDivision(card.division)}
+                        style={primaryButtonStyle}
+                      >
+                        + Create {card.divisionLabel} division
+                      </button>
+                    </div>
+                  )}
                 </section>
               );
             }
@@ -505,13 +665,6 @@ export function LeagueHQScreen({
                 >
                   <button
                     type="button"
-                    onClick={() => onOpenDivisionSettings?.(card.divisionId)}
-                    style={secondaryButtonStyle}
-                  >
-                    Division settings
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => onOpenDivision?.(card.divisionId)}
                     style={primaryButtonStyle}
                   >
@@ -522,6 +675,16 @@ export function LeagueHQScreen({
             );
           })}
         </div>
+
+        {draftTimeOpen && activeSeason && (
+          <DraftTimeModal
+            draftAt={activeSeason.draftAt}
+            pending={hq.status.setSeasonDraftAt.pending}
+            error={hq.status.setSeasonDraftAt.error}
+            onSave={handleSaveDraftTime}
+            onClose={() => setDraftTimeOpen(false)}
+          />
+        )}
 
         {/* League Admins strip */}
         <footer

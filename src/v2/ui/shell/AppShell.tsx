@@ -79,7 +79,6 @@ function SignedInApp({ testTools, readSpreadsheet }: { testTools: boolean; readS
       ) : route.screen === 'hq' ? (
         <LeagueHQScreen
           onOpenDivision={(divisionId) => go({ screen: 'division', divisionId, tab: null })}
-          onOpenDivisionSettings={(divisionId) => go({ screen: 'division', divisionId, tab: 'teams' })}
         />
       ) : (
         <DivisionView

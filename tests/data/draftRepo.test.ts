@@ -271,4 +271,35 @@ describe('sign-in roles and League HQ', () => {
     const notAdmin = createLeagueCommands(as(env, MOCK_COMMISSIONER), MOCK_COMMISSIONER, () => latest);
     expect((await notAdmin.createDivision('pony')).ok).toBe(false);
   });
+
+  it('creates a division with blank teams, rounds and a commissioner; season draft time reaches every division', async () => {
+    await seed(env, 'review');
+    const db = as(env, MOCK_SUPER_ADMIN);
+    let latest: LeagueSnapshot | null = null;
+    const unsub = subscribeLeague(db, (s) => {
+      latest = s;
+    });
+    await expect.poll(() => (latest as LeagueSnapshot | null)?.seasons.length).toBeGreaterThan(0);
+    const seasonId = (latest as unknown as LeagueSnapshot).activeSeasonId!;
+    const cmd = createLeagueCommands(db, MOCK_SUPER_ADMIN, () => latest);
+    expect((await cmd.createDivision('majors', { teamCount: 1 })).ok).toBe(false);
+
+    const draftAt = Date.UTC(2027, 2, 6, 23, 0);
+    const set = await cmd.setSeasonDraftAt(seasonId, draftAt);
+    expect(set).toMatchObject({ ok: true, warnings: [] });
+    const aaa = await getDoc(doc(db, `divisions/${MOCK_AAA_ID}`));
+    expect((aaa.data()?.draftAt as Timestamp).toMillis()).toBe(draftAt);
+    expect((aaa.data()?.coachLockAt as Timestamp).toMillis()).toBe(draftAt - 24 * 3600_000);
+    await expect.poll(() => (latest as LeagueSnapshot | null)?.seasons.find((s) => s.id === seasonId)?.draftAt).toBe(draftAt);
+
+    const res = await cmd.createDivision('majors', { teamCount: 8, rounds: 12, commissioner: { name: 'Maj Commish', email: 'Maj@Example.com' } });
+    expect(res.ok).toBe(true);
+    const majors = (await getDoc(doc(db, 'divisions/2027_SPRING_majors'))).data()!;
+    expect(majors.teams.map((t: { slotIndex: number }) => t.slotIndex)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(majors.rounds).toBe(12);
+    expect((majors.draftAt as Timestamp).toMillis()).toBe(draftAt);
+    const commish = await getDoc(doc(db, 'divisions/2027_SPRING_majors/members/maj@example.com'));
+    expect(commish.data()?.roles).toEqual(['commissioner']);
+    unsub();
+  });
 });

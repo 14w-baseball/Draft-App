@@ -34,7 +34,7 @@ const DRAFT_NAMES: Record<keyof DraftCommands, true> = {
 };
 const LEAGUE_NAMES: Record<keyof LeagueCommands, true> = {
   createSeason: true, setActiveSeason: true, createDivision: true, addCommissioner: true, removeCommissioner: true,
-  addLeagueAdmin: true, removeLeagueAdmin: true,
+  addLeagueAdmin: true, removeLeagueAdmin: true, setSeasonDraftAt: true,
 };
 const refusing = <C,>(names: Record<keyof C, true>) =>
   Object.fromEntries(Object.keys(names).map((k) => [k, refuse])) as unknown as C;

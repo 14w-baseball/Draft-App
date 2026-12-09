@@ -111,12 +111,36 @@ export interface SeasonSummary {
   type: SeasonType;
   /** e.g. "Spring 2027". */
   label: string;
+  /**
+   * Draft night for every division this season (epoch ms), set in League HQ. Each division
+   * copies it into its own `draftAt` / `coachLockAt` (D20), so the rules and coach lock
+   * work per division unchanged.
+   */
+  draftAt?: number | null;
 }
+
+/** What League HQ sets up when it creates a division. */
+export interface CreateDivisionOptions {
+  /** Blank teams to create (Team 1 … Team N), each with no coaches yet. Default 0. */
+  teamCount?: number;
+  /** Default 10. */
+  rounds?: number;
+  commissioner?: { name: string; email: string };
+}
+
+/** Bounds for League HQ's team count (a division always has at least 2 teams to draft). */
+export const MAX_TEAMS = 30;
 
 export interface LeagueCommands {
   createSeason(year: number, type: SeasonType): Promise<CommandResult>;
   setActiveSeason(seasonId: string): Promise<CommandResult>;
-  createDivision(division: DivisionId): Promise<CommandResult>;
+  /** Copies the season's draft date into the new division; see {@link CreateDivisionOptions}. */
+  createDivision(division: DivisionId, options?: CreateDivisionOptions): Promise<CommandResult>;
+  /**
+   * Sets the season's draft date (`null` clears it) and copies it to each of the season's
+   * divisions that hasn't started drafting. Divisions it couldn't update are named in `warnings`.
+   */
+  setSeasonDraftAt(seasonId: string, draftAt: number | null): Promise<CommandResult>;
   addCommissioner(divisionId: string, name: string, email: string): Promise<CommandResult>;
   removeCommissioner(divisionId: string, email: string): Promise<CommandResult>;
   addLeagueAdmin(email: string): Promise<CommandResult>;

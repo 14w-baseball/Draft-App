@@ -33,7 +33,6 @@ export interface StageWorkflowBarProps {
   onSetCoachesCanView(canView: boolean): Promise<void>;
   onSetCoachLockedEarly(locked: boolean): Promise<void>;
   onStopDraft(): Promise<void>;
-  onOpenDraftTime(): void;
 }
 
 export function StageWorkflowBar({
@@ -49,7 +48,6 @@ export function StageWorkflowBar({
   onSetCoachesCanView,
   onSetCoachLockedEarly,
   onStopDraft,
-  onOpenDraftTime,
 }: StageWorkflowBarProps) {
   const isLocked = stage.key === 'locked_for_coaches';
   const isDrafting = config.phase === 'drafting';
@@ -92,7 +90,7 @@ export function StageWorkflowBar({
         : `Coaches do not have access yet. Board locks 24 h before the draft (${formatDateTime(config.coachLockAt)}).`;
     } else {
       bannerTitle = `Stage ${stage.step} · ${stage.label}.`;
-      bannerText = 'Set the draft date & time in Board set up before opening the board to coaches.';
+      bannerText = 'Draft night is set for the whole season by a league admin in League HQ. Coaches can be let in once it is set.';
     }
   } else {
     // Coach view
@@ -169,13 +167,8 @@ export function StageWorkflowBar({
                     ‹ Back to Review
                   </button>
                   {!config.draftAt ? (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={onOpenDraftTime}
-                      style={stageSecondaryBtnStyle}
-                    >
-                      Set draft time to open to coaches
+                    <button type="button" disabled style={stageSecondaryBtnStyle} title="A league admin sets draft night for the season in League HQ.">
+                      Open to coaches (needs draft time from League HQ)
                     </button>
                   ) : (
                     <button
@@ -369,7 +362,7 @@ export function DraftTimeModal({
             />
           </label>
           <p style={{ margin: 0, fontSize: 12, color: S5_BRAND.inkMuted }}>
-            Coach suggestions lock automatically <strong>24 hours before</strong> this time. Commissioners and league admins are never locked.
+            Applies to every division this season. Coach suggestions lock automatically <strong>24 hours before</strong> this time. Commissioners and league admins are never locked.
           </p>
         </div>
 
