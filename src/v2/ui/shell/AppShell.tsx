@@ -24,7 +24,7 @@ export interface AppShellProps {
  */
 export function AppShell({ testTools = false }: AppShellProps) {
   return (
-    <AuthGate defaultSeasonLabel="Draft">
+    <AuthGate>
       <SignedInApp testTools={testTools} />
     </AuthGate>
   );

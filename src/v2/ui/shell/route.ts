@@ -11,7 +11,12 @@ export type Route = { screen: 'hq' } | { screen: 'division'; divisionId: string;
 const TABS: readonly DivisionTab[] = ['teams', 'players', 'board'];
 
 export function parseRoute(hash: string): Route | null {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  let parts: string[];
+  try {
+    parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return null; // a malformed %-escape: treat as no route rather than crash on mount
+  }
   if (parts[0] === 'hq') return { screen: 'hq' };
   if (parts[0] === 'd' && parts[1]) {
     const tab = TABS.includes(parts[2] as DivisionTab) ? (parts[2] as DivisionTab) : null;

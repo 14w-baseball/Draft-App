@@ -40,6 +40,7 @@ describe('route (URL hash)', () => {
     expect(parseRoute('#/d/2027_SPRING_aaa/nope')).toEqual({ screen: 'division', divisionId: '2027_SPRING_aaa', tab: null });
     expect(parseRoute('')).toBeNull();
     expect(parseRoute('#/elsewhere')).toBeNull();
+    expect(parseRoute('#/d/%E0%A4%A/board')).toBeNull(); // malformed escape: no route, no crash
     expect(formatRoute({ screen: 'division', divisionId: 'a b', tab: 'players' })).toBe('#/d/a%20b/players');
     expect(parseRoute(formatRoute({ screen: 'division', divisionId: 'a b', tab: 'players' }))).toEqual({ screen: 'division', divisionId: 'a b', tab: 'players' });
   });
@@ -59,6 +60,7 @@ describe('AppShell', () => {
     renderShell(createMockBackend({ now: () => NOW, divisions: [buildAaaFixture({ now: NOW })] }));
     expect(screen.queryByText('14th Ward Draft')).toBeNull();
     expect(screen.getByRole('button', { name: /Google/ })).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Draft Draft');
   });
 
   it('league admin: League HQ, then a division with all three tabs, and back', async () => {
