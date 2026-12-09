@@ -888,3 +888,35 @@ describe('parseTeamsCoachesSheet (D17)', () => {
     expect(result.warnings.some((w) => w.includes('both Team 2 and Team 3'))).toBe(true);
   });
 });
+
+describe('parsePriorEvalSheet: headers with answer hints (AAA Fall 2026 layout, synthetic rows)', () => {
+  const rows = [
+    ['', 'Player Name', 'Hitting (1-5)', '', 'Fielding (1-5)', '', 'Throwing (1-5)', '', 'Baserunning (1-5)', '', 'Pitching (1-5)', '', '', 'Catching (yes/no)', 'Game IQ & Intangibles (high, medium, low)', '', 'Potential field position (IF, OF, Both)', 'Potential draft pick (Top 3, Middle 3, Bottom 3)', 'Notes'],
+    ['', '', 'Power', 'Contact', 'Infield', 'Outfield', 'Accuracy', 'Power', 'Speed', 'Aggresiveness', 'Pitcher (Yes, No)', 'Speed', 'Strikes ', 'Catcher', 'Awareness/ Coachability', 'Maturity', '', '', ''],
+    ['Coach A/Coach B', 'Test Kid', '5', '4', '3', '2', '1', '2', '3', '4', 'Pitched ', '5', '4', 'Yes', 'High', 'Medium', 'Both IF & OF', 'Top 3 rounds', 'Synthetic note.'],
+    ['', 'Other Kid', '1', '2', '3', '3', '2', '2', '2', '2', 'Cannot Pitch', '', '', 'No', 'Low', 'High', 'Both IF & OF', 'Bottom 3 rounds', ''],
+  ];
+
+  it('reads every rating, ignoring "(1-5)" / "(Yes, No)" hints and "Awareness/ Coachability"', () => {
+    const r = parsePriorEvalSheet(rows);
+    expect(r.warnings).toEqual([]);
+    expect(r.players).toHaveLength(2);
+    const [a, b] = r.players;
+    expect(a).toMatchObject({
+      name: 'Test Kid',
+      powerH: 5, contactH: 4, infieldF: 3, outfieldF: 2, accuracyT: 1, powerT: 2, speedB: 3, aggrB: 4,
+      pitcherStatus: 'Pitched', speedP: 5, strikesP: 4, isCatcher: true,
+      awareness: 'High', maturity: 'Medium',
+      potentialFieldPosition: 'Both IF & OF', potentialDraftPick: 'Top 3 rounds', notes: 'Synthetic note.',
+    });
+    expect(b).toMatchObject({ name: 'Other Kid', powerH: 1, pitcherStatus: 'Cannot Pitch', speedP: null, strikesP: null, isCatcher: false });
+  });
+
+  it('keeps one-letter tags like "Power (H)" / "Power (T)" distinct', () => {
+    const r = parsePriorEvalSheet([
+      ['Player Name', 'Power (H)', 'Contact', 'Power (T)', 'Accuracy'],
+      ['Test Kid', '5', '4', '2', '3'],
+    ]);
+    expect(r.players[0]).toMatchObject({ powerH: 5, contactH: 4, powerT: 2, accuracyT: 3 });
+  });
+});

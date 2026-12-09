@@ -244,4 +244,16 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(players.find((p) => p.id === existing.id)).toMatchObject({ powerH: 5, evalSeasonId: '2026_SPRING', scoreSource: 'Spring 2026 evals' });
     expect(players.find((p) => p.name === 'Gap Year')).toMatchObject({ powerH: 4, evalSeasonId: '2025_SPRING' });
   });
+
+  it('refuses an eval sheet whose scores could not be read, instead of blanking players', async () => {
+    const sheet = [['Player Name', 'Mystery A', 'Mystery B'], ['Test Kid', '5', '4']];
+    const { backend } = renderDetails({ phase: 'setup', coachesCanView: false, readSpreadsheet: async () => sheet });
+    const before = backend.draftSnapshot(MOCK_AAA_ID).backup!.players.length;
+    fireEvent.change(screen.getByLabelText('Import prior-season evals spreadsheet'), {
+      target: { files: [new File(['x'], 'evals.xlsx')] },
+    });
+    expect(await screen.findByText(/no scores could be read, so nothing was imported/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Players import preview' })).toBeNull();
+    expect(backend.draftSnapshot(MOCK_AAA_ID).backup!.players.length).toBe(before);
+  });
 });
