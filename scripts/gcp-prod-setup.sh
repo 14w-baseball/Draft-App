@@ -25,13 +25,21 @@ say() { printf '\n== %s\n' "$*"; }
 gc() { gcloud --project="$PROJECT" --quiet "$@"; }
 
 say "Enabling APIs (no-op if already on)"
-gc services enable firebasehosting.googleapis.com storage.googleapis.com
+# firebase.googleapis.com: Hosting deploys look up the default site through it, and the
+# deployer can't enable APIs itself.
+gc services enable firebase.googleapis.com firebasehosting.googleapis.com storage.googleapis.com
 
 if ! gc iam service-accounts describe "$SA" >/dev/null 2>&1; then
   echo "Service account $SA not found: run scripts/gcp-dev-setup.sh first." >&2
   exit 1
 fi
 LOCATION="$(gc firestore databases describe --database="$V1_DATABASE" --format='value(locationId)')"
+# Firestore multi-regions have their own names; Cloud Storage calls them US / EU.
+case "$LOCATION" in
+  nam5|nam7) BUCKET_LOCATION="US" ;;
+  eur3)      BUCKET_LOCATION="EU" ;;
+  *)         BUCKET_LOCATION="$LOCATION" ;;
+esac
 
 say "1. Firestore database '$PROD_DATABASE'"
 if gc firestore databases describe --database="$PROD_DATABASE" >/dev/null 2>&1; then
@@ -54,7 +62,7 @@ say "3. Private archive bucket gs://$ARCHIVE_BUCKET (files kept 2 years)"
 if gc storage buckets describe "gs://$ARCHIVE_BUCKET" >/dev/null 2>&1; then
   echo "Already exists."
 else
-  gc storage buckets create "gs://$ARCHIVE_BUCKET" --location="$LOCATION" \
+  gc storage buckets create "gs://$ARCHIVE_BUCKET" --location="$BUCKET_LOCATION" \
     --uniform-bucket-level-access --public-access-prevention
 fi
 LIFECYCLE="$(mktemp)"
