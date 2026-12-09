@@ -52,14 +52,50 @@ describe('prior-season evals', () => {
     expect(db.find((p) => p.id === 'b')).toMatchObject({ powerH: 2, evalSeasonId: '2026_FALL' });
   });
 
-  it('keeps an enrollment-added kid New when their pre-season scores are imported (M)', () => {
-    const [pre] = evalSheetSlots(2027, 'SPRING');
-    const enrolledOnly = player('k', 'Kai Newkid', null, { enrolled: true, scoreSource: 'enrollment' });
-    const r = mergeSeasonEvals([enrolledOnly], [player('k', 'Kai Newkid', 4)], pre);
-    expect(r.players[0]).toMatchObject({ powerH: 4, evalSeasonId: '2027_SPRING', newToDivision: true });
-    // A returning kid is not marked New by a pre-season sheet.
-    const returning = player('r', 'Rae Back', 3, { evalSeasonId: '2026_FALL', scoreSource: 'Fall 2026 – post-season evals' });
-    expect(mergeSeasonEvals([returning], [player('r', 'Rae Back', 5)], pre).players[0].newToDivision).toBe(false);
+  describe('new to division follows the sheets, in any upload order (D3, M)', () => {
+    const [pre, fall] = evalSheetSlots(2027, 'SPRING');
+    type Step = 'enroll' | 'pre' | 'fall';
+    const enrollOnly = (id: string, name: string) =>
+      player(id, name, null, { enrolled: true, scoreSource: 'enrollment', newToDivision: false });
+    // Applies the steps in order to one kid; `onFall` says whether they are on the post-season sheet.
+    const run = (steps: Step[], onFall: boolean) => {
+      let db: Player[] = [];
+      const put = (ps: Player[]) => {
+        const byId = new Map(db.map((p) => [p.id, p]));
+        for (const p of ps) byId.set(p.id, p);
+        db = [...byId.values()];
+      };
+      for (const step of steps) {
+        if (step === 'enroll') {
+          if (!db.length) put([enrollOnly('k', 'Kai Test')]);
+          else put(db.map((p) => ({ ...p, enrolled: true })));
+        }
+        if (step === 'pre') put(mergeSeasonEvals(db, [player('k', 'Kai Test', 5)], pre).players);
+        if (step === 'fall' && onFall) put(mergeSeasonEvals(db, [player('k', 'Kai Test', 3)], fall).players);
+      }
+      return db[0];
+    };
+
+    it('a returning kid (on a post-season sheet) is never New, enrollment first or not', () => {
+      expect(run(['enroll', 'fall'], true)).toMatchObject({ newToDivision: false, powerH: 3 });
+      expect(run(['fall', 'enroll'], true)).toMatchObject({ newToDivision: false, powerH: 3 });
+    });
+
+    it('a kid scored only on the pre-season sheet is New, before or after enrollment', () => {
+      expect(run(['enroll', 'pre'], false)).toMatchObject({ newToDivision: true, powerH: 5 });
+      expect(run(['pre', 'enroll'], false)).toMatchObject({ newToDivision: true, powerH: 5 });
+    });
+
+    it('a returning kid who also tried out keeps pre-season scores and is not New, either order', () => {
+      for (const steps of [['pre', 'fall'], ['fall', 'pre'], ['enroll', 'pre', 'fall'], ['enroll', 'fall', 'pre']] as Step[][]) {
+        expect(run(steps, true)).toMatchObject({ newToDivision: false, powerH: 5, evalSeasonId: '2027_SPRING' });
+      }
+    });
+
+    it('re-uploading the pre-season sheet keeps the stored flag', () => {
+      const kid = player('k', 'Kai Test', 5, { evalSeasonId: '2027_SPRING', newToDivision: false });
+      expect(mergeSeasonEvals([kid], [player('k', 'Kai Test', 4)], pre).players[0]).toMatchObject({ newToDivision: false, powerH: 4 });
+    });
   });
 
   it('newest season wins whatever order the sheets are imported in; older seasons fill gaps', () => {
