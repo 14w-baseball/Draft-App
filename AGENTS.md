@@ -32,7 +32,13 @@ npm run build      # Production Vite build
 * **Strict Coder / Reviewer separation:**
   * One agent acts as **Coder** (opens the PR, addresses review comments, pushes fixes).
   * The other agent acts as **Reviewer** (audits diffs, runs adversarial edge cases, leaves inline PR review comments, re-reviews after fixes, and applies its approval label when zero blocking findings remain).
-  * Neither agent self-approves or merges to `main`. Every PR must pass CI (`npm run test`, `npm run lint:v2`, `npm run build`) and cross-review before maintainer merge.
+  * Neither agent self-approves or merges to `main`. Every PR must pass CI (`npm run test`, `npm run lint:v2`, `npm run build`) and, outside the light lane below, cross-review before maintainer merge.
+* **Light lane (cross-review optional):** a PR may skip waiting for cross-review when **all** of these hold:
+  * It changes only UI wording, layout or styling in `src/v2/ui/` (and its tests), and/or docs.
+  * It does **not** touch `src/v2/core/`, `src/v2/data/`, `src/v2/state/`, `firestore*.rules`, `firebase.json`, `.github/workflows/`, `scripts/`, or anything that changes what is saved, how players are scored or ranked, the draft, sign-in or access.
+  * CI is green on the latest commit.
+
+  The coder applies `lane:light` and says in the PR body why it qualifies. M may merge it once CI is green; the other agent may still review afterwards, and a problem found then is fixed in a follow-up PR. If either agent or M doubts that a PR qualifies, it goes through full cross-review. A PR in the light lane loses the label the moment a push takes it outside these limits.
 * **Keep handoffs on GitHub:** Post review feedback, fix summaries, and open questions directly on the PR/Issue so either agent can pick up full context via `gh` without copy-paste.
 
 ## GitHub Label Conventions
@@ -45,6 +51,7 @@ Use these labels on Pull Requests and Issues to coordinate ownership, approval, 
 | `agent:claude` | Coded by **Claude Code**; Antigravity reviews | Added automatically on `claude/*` PRs. |
 | `claude:approved` | Claude reviewed an `agent:agy` PR with no blocking findings on the latest commit | Added by Claude PR review workflow; cleared automatically on new pushes. |
 | `agy:approved` | Antigravity reviewed an `agent:claude` PR with no blocking findings on the latest commit | Added by Antigravity after reviewing the latest commit. |
+| `lane:light` | UI-wording/layout or docs only; cross-review optional (see **Light lane**) | Applied by the coder when the PR meets every light-lane condition; removed if a push takes it outside them. |
 | `needs:m` | Waiting on **Maintainer (`M`)** | Added automatically on PR open and whenever human input is required (league rule decisions, external setup, or final merge to `main`). Removed once resolved/merged. |
 
 * **Review loop cap:** After at most 2–3 automated Coder ↔ Reviewer rounds on a PR without convergence, stop and ensure `needs:m` is applied with a concise summary of the disagreement so the maintainer can decide.
