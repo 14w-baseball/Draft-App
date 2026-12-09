@@ -436,8 +436,11 @@ export function createDraftCommands(
       run(true, async (d) => {
         if (!d.players.some((p) => p.id === playerId)) return fail('Unknown player.');
         if (d.config.phase === 'drafting') return fail('The draft has started; players are frozen.');
-        const fields = clean({ ...(patch as Record<string, unknown>) });
+        // A key present with `undefined` clears that optional field (e.g. "no sibling group").
+        const cleared = Object.keys(patch).filter((k) => k !== 'id' && (patch as Record<string, unknown>)[k] === undefined);
+        const fields: Record<string, unknown> = clean({ ...(patch as Record<string, unknown>) });
         delete fields.id;
+        for (const k of cleared) fields[k] = deleteField();
         if (d.picks.length > 0) {
           const blocked = Object.keys(fields).filter((k) => !STOP_EDITABLE_FIELDS.has(k));
           if (blocked.length) return fail(`Live picks exist; only names, notes and availability can change (not ${blocked.join(', ')}).`);
