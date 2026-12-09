@@ -101,6 +101,7 @@ export function emptyDraftView(viewer: Viewer, extra: Partial<DraftSnapshot> = {
     members: [],
     roundSuggestions: [],
     canSuggest: false,
+    backup: null,
     offline: false,
     hasPendingWrites: false,
     ...extra,
@@ -114,15 +115,25 @@ export function buildDraftView(
   now: number,
   flags: { offline: boolean; hasPendingWrites: boolean },
 ): DraftSnapshot {
+  const members = viewer.canManage ? [...d.members] : [];
+  const roundSuggestions = viewer.canManage ? [...d.suggestions] : d.suggestions.filter((s) => s.coachEmail === viewer.email);
   return {
     ...emptyDraftView(viewer, flags),
     config: d.config,
     derived: deriveDraft(d.config, [...d.players], [...d.preDraft], [...d.picks]),
     stage: divisionStage(d.config, now),
     columns: buildColumns(d.config),
-    members: viewer.canManage ? [...d.members] : [],
-    roundSuggestions: viewer.canManage ? [...d.suggestions] : d.suggestions.filter((s) => s.coachEmail === viewer.email),
+    members,
+    roundSuggestions,
     canSuggest: viewer.isCoach && coachesCanSuggest(d.config, now, d.picks.length > 0),
+    backup: {
+      config: d.config,
+      players: [...d.players],
+      preDraft: [...d.preDraft],
+      picks: [...d.picks],
+      members,
+      suggestions: roundSuggestions,
+    },
   };
 }
 

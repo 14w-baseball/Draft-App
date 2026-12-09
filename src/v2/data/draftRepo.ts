@@ -263,6 +263,7 @@ export function createDraftCommands(
             by: actor.email,
             at: now(),
             conflictOverride: options.conflictOverride,
+            expectedPickNumber: options.expectedPickNumber,
           });
           if (!plan.ok) return { ok: false, reason: plan.reason, warnings: plan.warnings };
           const expireAt = computeExpireAt(d.config, now());

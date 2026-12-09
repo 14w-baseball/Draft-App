@@ -195,12 +195,13 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
 
 ### S7: Deploy, Environments & Ops Runbook (`claude` → `agy`, with `M`)
 * **Scope:**
-  * Separate **dev** and **prod** Firebase projects (D5).
+  * Dev environment per D5: a `draft-dev` Firestore database in the existing project (prod stays on v1's database until S6).
   * Manual `workflow_dispatch` GitHub Actions deploy via OIDC (deploys Hosting + Firestore rules together; prod protected by GitHub Environment approval from `M`).
   * Configure **Firestore TTL policies** on `expireAt` across all player/eval/draft collections (D15) and seed `config/app.superAdminEmails` + initial AAA commissioners.
   * Scheduled Firestore backup + `docs/RUNBOOK.md` covering pre-season setup, coach lock (`draftAt` / `coachLockAt`), draft night (undo, emergency stop, raced `null`/`needsPitchingEval` recovery via commissioner or super-admin `drafting → review` while `!hasLivePicks()` → score/remove → resume, Wi-Fi drop, post-draft team naming & trades), TTL retention, and post-draft export.
 * **Done when:**
-  * [ ] Dev deploy works from CI; prod deploy gated on `M`; TTL policy documented & verified on dev.
+  * [x] Dev deploy works from CI; TTL policy documented & verified on dev (first **Deploy (dev)** green 2026-12-08; all 8 TTL policies created).
+  * [ ] Prod deploy (Firebase Hosting + rules, D5) gated on `M` — added at S6.
   * [ ] `M` walks through `docs/RUNBOOK.md` once.
 
 ---
@@ -242,7 +243,7 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
 | **D2** | Draft-order metric & Round 2+ rule | **RESOLVED (`M`)** | Sum derived **`Min-Max`** (`normalizedScore`); **R1** = pre-draft total, **R2+** = `SUM(Rounds 1…r-1)`. |
 | **D3** | Per-division weights & pitching rule | **RESOLVED (`M`)** | `AA` = `40/30/20/10/0`; `AAA/Majors/Pony` = `30/20/10/10/30`; `-1` New to Div for all 4; `"Can Pitch, But Did Not Pitch"` uses Speed/Strikes; `"Cannot Pitch"` = `1`; unrated pitching stays blank (`null`). |
 | **D4** | v1 historical data | *Needs `M` confirm* | **Recommend:** Start fresh from prior eval sheets and archive a v1 Firestore export before S6. |
-| **D5** | Hosting & Firebase projects | *Needs `M` confirm* | **Recommend:** Separate `dev` and `prod` Firebase projects on Firebase Hosting. |
+| **D5** | Hosting & Firebase projects | **RESOLVED (`M`)** | **One project** (the AI Studio project `gen-lang-client-0337267823`) with **two Firestore databases**: v1's AI Studio database (prod until S6) and `draft-dev` for v2. Shared Auth. CI deploys v2 rules/indexes/TTL to `draft-dev` only (`Deploy (dev)` workflow, keyless WIF); the gated production job is added at S6. See `docs/RUNBOOK.md` §1. **Hosting (`M`, 2026-12-08): Firebase Hosting in the same project.** The S6 production job deploys Hosting + rules together behind `M`'s approval; after cutover the app no longer depends on AI Studio (it only created the project). |
 | **D6** | CI shape for rules emulator tests | *Needs `M` confirm* | **Recommend:** Inside single `verify` check (one required check on `main`). |
 | **D7** | Sign-in methods | **RESOLVED (`M`)** | Confirmed by **D24**: Google + Email Sign-In Link (no passwords). |
 | **D8** | Target dates (Tryouts & Draft Night) | **OPEN (`M`)** | Needed to schedule S8 and decide whether `S5b` tryout capture lands before AAA tryouts. |
@@ -257,7 +258,7 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
 | **D17** | Teams & coaches source of truth + live board layout | **RESOLVED (`M`)** | App is source of truth (optional one-time spreadsheet import with preview + Undo); coaches are structured `{ firstName, lastName, email }` synced to `members/{email}`; `Team 1…N` placeholders until real team names entered post-draft (`teamNames` map); Grid board (teams as columns, rounds as rows; headers: Practice day / `Team N` / coaches' last names; cells show names only; no team totals/averages or filter chips on board). |
 | **D18** | Unrated pitching Start-Draft gate | **RESOLVED (`M`)** | **Option A:** `validateStartDraft` blocks Start Draft until every AAA/Majors/Pony player has pitching ratings or `"Cannot Pitch"`; checklist shows `"N players need a pitching score"`; `scoring.ts` never produces `NaN` (re-weighted preview + finite race fallback in `drafting` with `integrityIssues`). |
 | **D19** | Coach live draft available-players visibility | **RESOLVED (`M`)** | Coaches see full Available Players list **with scores** (Overall + skill numbers) during the live draft, read-only. |
-| **D20** | 5-stage commissioner workflow & automatic coach lock | **RESOLVED (`M`)** | Stages: `Review → Board set up (draftAt) → Open to coaches → Locked for coaches (auto at coachLockAt = draftAt − 24h or coachLockedEarly: true "Lock now") → Draft ("Start draft")`. Lock applies to **coaches only** (never commissioners/admins), enforced via Firestore `request.time < coachLockAt && !hasLivePicks()`. |
+| **D20** | 5-stage commissioner workflow & automatic coach lock | **RESOLVED (`M`)** | Stages: `Review → Board set up (draftAt) → Open to coaches → Locked for coaches (auto at coachLockAt = draftAt − 24h or coachLockedEarly: true "Lock now") → Draft ("Start draft")`. Lock applies to **coaches only** (never commissioners/admins), enforced via Firestore `request.time < coachLockAt && !hasLivePicks()`. **Confirmed for the first AAA draft (`M`, 2026-12-08):** coaches never edit; while open they may suggest (round + free-text note; the note is enough, no structured score suggestions); after the lock and on draft night they are view-only. |
 | **D21** | Player cards, search & Details Modal (v1 parity) | **RESOLVED (`M`)** | Available Players panel has card/list toggle, v1 player cards, search right above list (name + `pitcher`/`catcher`/`new` + day keywords like `mon` = free that day), no filter chips; expand opens Player Details; clicking a player opens v1-style Details Modal with **"Draft to {team}"** for commissioners (clicking card never drafts directly) and Close-only for coaches. |
 | **D22** | Coach live draft view | **RESOLVED (`M`)** | Commissioner's board without controls, coach's own team column highlighted, Available Players with scores + toggle + search + read-only Details Modal; **no Draft button and no "My team" panel**. |
 | **D23** | League HQ & multi-commissioner management | **RESOLVED (`M`)** | Super-admin home screen with season switcher, `+ New season`, 4 division cards (5-step stage bar, `draftAt`/lock, roster size + top open item, commissioners with sign-in status + add/remove), League admins strip (`superAdminEmails`). Multiple commissioners per division; super-admin only to add/remove. |
@@ -271,3 +272,18 @@ S2 / S4 / S5 ──► S4b (Trades), S5-league (League registry + Enrollment col
 * Strict Coder / Reviewer separation per [`AGENTS.md`](../AGENTS.md); approval label (`claude:approved` or `agy:approved`) must be on the **latest** commit before merge.
 * `verify` green on every PR; every engine change has unit + property tests, every new Firestore rule lands with emulator allow + deny tests, and full AAA flows are verified with Playwright E2E against the emulator; zero Firebase imports outside `src/v2/data/`; zero client-side AI keys; zero real family PII committed to test fixtures.
 * Max 3 automated review rounds per PR; unresolved disagreements escalate to `M` under `needs:m`.
+
+### Anti-Overengineering & MVP Scope Check (AAA First)
+
+This app serves a volunteer youth baseball league whose draft runs once a season. Keep the engineering proportional:
+
+* **Keep intact (justified by real risk):** Pure deterministic draft/scoring engine (`deriveDraft`, `scoring`), atomic pick locks (`picks`/`taken`/`slots`), verified Auth + Firestore rules + 2-year TTL for minors' PII, and the isolated `draft-dev` database with keyless deploy.
+* **Freeze what is already built — no speculative hardening:**
+  * `src/v2/core/importParsers.ts` (~1.4k LoC + tests): once PR #11 merges, treat as frozen unless a real league spreadsheet breaks it.
+  * `src/v2/state/mock/mockBackend.ts` (~720 LoC): do not expand mock-backend parity for new features; test new flows directly against the Firebase emulator instead of maintaining two backends.
+* **Keep S5 lean:**
+  * Use plain React forms/tables for League HQ, Teams & Coaches, Import Preview, and Player Prep / Suggestions. Prefer native drag + `▲`/`▼` / Move-to-Round controls over heavy drag-and-drop frameworks.
+  * Keep Playwright E2E to **1–2 focused end-to-end smoke journeys** against the Firebase emulator covering the critical path (setup → import → start draft → pick + sibling + undo → coach view), not an exhaustive UI test matrix.
+* **Hold Phase 2 until after AAA Pilot (`S8`):** Do not start `S4b` (Trades), `S5b` (Tryout Capture), `S5-league` (League registry), or `S9` (AI sidecar) until real commissioners and coaches run a dress rehearsal (`S8`) and confirm what they actually need.
+* **Keep PR reviews focused on real risk:** Block PRs for correctness, security/PII, data-loss, or deploy bugs; keep style, cosmetic, and hypothetical edge cases non-blocking so PRs converge in 1–2 rounds.
+

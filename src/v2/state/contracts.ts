@@ -15,6 +15,7 @@
 import type {
   DayOfWeek,
   DerivedDraftState,
+  DivisionBackupInput,
   DivisionConfig,
   DivisionId,
   DivisionMember,
@@ -148,6 +149,12 @@ export interface UseDraftResult {
   roundSuggestions: RoundSuggestion[];
   /** `coachesCanSuggest(...)` for this viewer right now (D20). */
   canSuggest: boolean;
+  /**
+   * The stored records exactly as saved (who made each pick and when, flagged picks
+   * included), for `divisionBackupJson`. Never rebuild a backup from `derived.board`.
+   * Members and suggestions are limited to what this viewer may read.
+   */
+  backup: DivisionBackupInput | null;
   /** Offline indicator. */
   offline: boolean;
   /** Writes made offline and not yet confirmed by the server. */
