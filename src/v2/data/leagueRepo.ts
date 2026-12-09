@@ -187,13 +187,18 @@ export function createLeagueCommands(
         });
       }),
 
+    // Checks the stored seasons, not the listener's snapshot: "Create season" activates the new
+    // season right after writing it, before the snapshot has caught up.
     setActiveSeason: (season) =>
-      attempt(async () => {
-        const seasons = getSnapshot()?.seasons ?? [];
-        if (!seasons.some((s) => s.id === season)) return fail('Unknown season.');
-        await updateDoc(appRef, { activeSeasonId: season });
-        return ok;
-      }),
+      attempt(() =>
+        runTransaction(db, async (tx) => {
+          const app = await tx.get(appRef);
+          const seasons: SeasonSummary[] = app.data()?.seasons ?? [];
+          if (!seasons.some((s) => s.id === season)) return fail('Unknown season.');
+          tx.update(appRef, { activeSeasonId: season });
+          return ok;
+        }),
+      ),
 
     createDivision: (division, options) =>
       attempt(async () => {
@@ -232,13 +237,14 @@ export function createLeagueCommands(
     setSeasonDraftAt: (seasonId, draftAt) =>
       attempt(async () => {
         if (draftAt !== null && !Number.isFinite(draftAt)) return fail('Pick a valid date and time.');
-        const season = getSnapshot()?.seasons.find((s) => s.id === seasonId);
-        if (!season) return fail('Unknown season.');
-        await runTransaction(db, async (tx) => {
+        const known = await runTransaction(db, async (tx) => {
           const app = await tx.get(appRef);
           const seasons: SeasonSummary[] = app.data()?.seasons ?? [];
+          if (!seasons.some((s) => s.id === seasonId)) return false;
           tx.update(appRef, { seasons: seasons.map((s) => (s.id === seasonId ? { ...s, draftAt } : s)) });
+          return true;
         });
+        if (!known) return fail('Unknown season.');
         // Each division keeps its own copy, which drives its coach lock and the rules (D20).
         // Divisions that have started drafting keep theirs; the rules refuse the change anyway.
         const warnings: string[] = [];
