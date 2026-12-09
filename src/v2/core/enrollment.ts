@@ -29,6 +29,15 @@ export function draftPool<P extends Player>(players: readonly P[]): P[] {
   return enrollmentLoaded(players) ? players.filter((p) => p.enrolled === true) : [...players];
 }
 
+const SKILL_FIELDS = [
+  'powerH', 'contactH', 'infieldF', 'outfieldF', 'accuracyT', 'powerT', 'speedB', 'aggrB', 'speedP', 'strikesP',
+] as const satisfies readonly (keyof Player)[];
+
+/** No skill rated at all (an enrollment-added kid nobody has scored yet). */
+export function hasNoRatings(player: Player): boolean {
+  return SKILL_FIELDS.every((k) => player[k] === null || player[k] === undefined);
+}
+
 /** New to the division: enrolled, with no prior-season evals (or marked new by an eval sheet). */
 export function isNewToDivision(player: Player): boolean {
   return player.newToDivision || (player.enrolled === true && player.scoreSource === ENROLLMENT_SOURCE);
@@ -39,7 +48,7 @@ export function enrollmentNameKey(name: string): string {
   return name
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[.'’`,-]/g, ' ')
     .replace(/\b(jr|sr|ii|iii|iv)\b/g, ' ')
     .replace(/\s+/g, ' ')
@@ -101,7 +110,9 @@ export interface NameCheck {
 export function nameChecks(players: readonly Player[]): NameCheck[] {
   if (!enrollmentLoaded(players)) return [];
   const hidden = players.filter((p) => p.enrolled !== true && p.scoreSource !== ENROLLMENT_SOURCE);
-  const fresh = players.filter((p) => p.enrolled === true && p.scoreSource === ENROLLMENT_SOURCE);
+  // Only kids still without any score: "Same player" replaces ratings, so it must never
+  // overwrite tryout scores a commissioner entered by hand.
+  const fresh = players.filter((p) => p.enrolled === true && p.scoreSource === ENROLLMENT_SOURCE && hasNoRatings(p));
   const candidates: Array<{ enrolled: Player; evaluated: Player; score: number }> = [];
   for (const e of fresh) {
     for (const h of hidden) {
@@ -110,7 +121,14 @@ export function nameChecks(players: readonly Player[]): NameCheck[] {
       if (score !== null) candidates.push({ enrolled: e, evaluated: h, score });
     }
   }
-  candidates.sort((x, y) => x.score - y.score || x.enrolled.name.localeCompare(y.enrolled.name));
+  candidates.sort(
+    (x, y) =>
+      x.score - y.score ||
+      x.enrolled.name.localeCompare(y.enrolled.name) ||
+      x.enrolled.id.localeCompare(y.enrolled.id) ||
+      x.evaluated.name.localeCompare(y.evaluated.name) ||
+      x.evaluated.id.localeCompare(y.evaluated.id),
+  );
   const usedE = new Set<string>();
   const usedH = new Set<string>();
   const out: NameCheck[] = [];

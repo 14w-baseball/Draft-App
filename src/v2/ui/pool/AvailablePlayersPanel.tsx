@@ -3,6 +3,7 @@ import { LayoutGrid, List, Maximize2 } from 'lucide-react';
 import {
   classifyPitcherStatus,
   getPracticeConflicts,
+  isNewToDivision,
   type DayOfWeek,
   type DivisionScoringProfile,
   type ScoredPlayer,
@@ -319,7 +320,7 @@ export function AvailablePlayersPanel({
                       }}
                     >
                       <span>{player.name}</span>
-                      {player.newToDivision && (
+                      {isNewToDivision(player) && (
                         <span
                           style={{
                             background: '#FFEDD5',

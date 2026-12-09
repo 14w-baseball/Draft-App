@@ -33,6 +33,8 @@ function rec(name: string, extra: Partial<EnrollmentRecord> = {}): EnrollmentRec
   return { name, division: 'aaa', unavailableDays: [], availabilityRaw: 'None', isPlayUpRequest: false, newToDivision: false, specialNeeds: '', ...extra };
 }
 
+const unrated = { powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null } as const;
+
 let n = 0;
 const ids = () => `new-${++n}`;
 
@@ -102,7 +104,7 @@ describe('name checks', () => {
   it('pairs an enrolled kid without evals with a hidden eval player, and merges them on "Same player"', () => {
     const hidden = player('h', 'Jonathan Testkid', { enrolled: false, siblingGroupId: 'fam' });
     const fresh = player('e', 'Jon Testkid', {
-      enrolled: true, scoreSource: ENROLLMENT_SOURCE, evalSeasonId: undefined, powerH: null, specialNeeds: 'Inhaler', availabilityRaw: 'Monday', unavailableDays: ['MON'],
+      enrolled: true, scoreSource: ENROLLMENT_SOURCE, evalSeasonId: undefined, ...unrated, specialNeeds: 'Inhaler', availabilityRaw: 'Monday', unavailableDays: ['MON'],
     });
     const other = player('o', 'Blake Sample', { enrolled: false });
     const checks = nameChecks([hidden, fresh, other]);
@@ -112,6 +114,20 @@ describe('name checks', () => {
     });
     // "Different players" is remembered.
     expect(nameChecks([hidden, { ...fresh, notSameAs: ['h'] }, other])).toEqual([]);
+  });
+
+  it('never offers a kid who already has scores (Same player would overwrite them)', () => {
+    const hidden = player('h', 'Jonathan Testkid', { enrolled: false });
+    const scored = player('e', 'Jon Testkid', { enrolled: true, scoreSource: ENROLLMENT_SOURCE, evalSeasonId: undefined, powerH: 4 });
+    expect(nameChecks([hidden, scored])).toEqual([]);
+  });
+
+  it('breaks ties the same way whatever the input order', () => {
+    const fresh = player('e', 'Jon Testkid', { enrolled: true, scoreSource: ENROLLMENT_SOURCE, evalSeasonId: undefined, ...unrated });
+    const h1 = player('h1', 'Jonah Testkid', { enrolled: false });
+    const h2 = player('h2', 'Jona Testkid', { enrolled: false });
+    const pick = (list: Player[]) => nameChecks(list).map((c) => c.evaluated.id);
+    expect(pick([fresh, h1, h2])).toEqual(pick([h2, h1, fresh]));
   });
 
   it('is empty before enrollment is uploaded', () => {

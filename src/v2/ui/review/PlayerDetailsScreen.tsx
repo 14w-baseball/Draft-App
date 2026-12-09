@@ -3,6 +3,7 @@ import {
   computeAdjustmentBetweenNeighbors,
   computeAdjustmentForTargetRound,
   DIVISION_LABELS,
+  ENROLLMENT_SOURCE,
   enrollmentLoaded,
   formatDays,
   isNewToDivision,
@@ -16,7 +17,7 @@ import {
   profileFor,
   scorePool,
   type BoardEntry,
-  type EnrollmentPlan,
+  type EnrollmentRecord,
   type NameCheck,
   type Player,
   type Rating,
@@ -44,7 +45,8 @@ interface EvalImportPreview {
 
 /** A parsed enrollment waiting for the commissioner to apply it. */
 interface EnrollmentPreview {
-  plan: EnrollmentPlan;
+  /** This division's rows; the plan is worked out against the live players (never a stale copy). */
+  records: EnrollmentRecord[];
   warnings: string[];
   fileName: string;
 }
@@ -308,7 +310,9 @@ export function PlayerDetailsScreen({
 
   // Enrollment (M, PR C): who's playing this season, plus Can't play and Special needs.
   const hasEnrollment = enrollmentLoaded(storedPlayers);
-  const notEnrolledCount = hasEnrollment ? storedPlayers.length - pool.length : 0;
+  const notEnrolledCount = hasEnrollment
+    ? storedPlayers.filter((p) => p.enrolled !== true && p.scoreSource !== ENROLLMENT_SOURCE).length
+    : 0;
   const openNameChecks: NameCheck[] = isCommish ? findNameChecks(storedPlayers) : [];
   const nameCheckById = new Map(openNameChecks.map((c) => [c.enrolled.id, c]));
 
@@ -319,26 +323,28 @@ export function PlayerDetailsScreen({
     setActionError(null);
     try {
       const rows = await readSpreadsheet(file);
-      const parsed = parseEnrollmentCsv(rows);
-      const plan = planEnrollment(storedPlayers, parsed.records, config.division);
-      if (plan.enrolled === 0) {
+      const parsed = parseEnrollmentCsv(rows, { division: config.division });
+      if (parsed.records.length === 0) {
         setActionError(
           `${file.name}: no ${DIVISION_LABELS[config.division]} players found, so nothing was imported.` +
             (parsed.warnings[0] ? ` ${parsed.warnings[0]}` : ''),
         );
         return;
       }
-      setEnrollmentPreview({ plan, warnings: parsed.warnings, fileName: file.name });
+      setEnrollmentPreview({ records: parsed.records, warnings: parsed.warnings, fileName: file.name });
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Could not read the enrollment file.');
     }
   }
 
+  // Recomputed from the live players every render, so Apply never writes stale players.
+  const enrollmentPlan = enrollmentPreview ? planEnrollment(storedPlayers, enrollmentPreview.records, config.division) : null;
+
   async function confirmEnrollment() {
-    if (!enrollmentPreview) return;
+    if (!enrollmentPlan) return;
     setActionError(null);
-    if (enrollmentPreview.plan.players.length > 0) {
-      const res = await commands.importPlayers(enrollmentPreview.plan.players);
+    if (enrollmentPlan.players.length > 0) {
+      const res = await commands.importPlayers(enrollmentPlan.players);
       if (!res.ok) {
         setActionError(res.reason ?? 'Could not apply the enrollment.');
         return;
@@ -617,7 +623,7 @@ export function PlayerDetailsScreen({
         )}
 
         {/* Enrollment preview */}
-        {enrollmentPreview && (
+        {enrollmentPreview && enrollmentPlan && (
           <div
             role="region"
             aria-label="Enrollment preview"
@@ -636,17 +642,17 @@ export function PlayerDetailsScreen({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <span aria-label="Enrollment summary">
-                  <strong>{enrollmentPreview.fileName}</strong> · {enrollmentPreview.plan.enrolled} enrolled in{' '}
-                  {DIVISION_LABELS[config.division]} · {enrollmentPreview.plan.matched} matched by name ·{' '}
-                  {enrollmentPreview.plan.added} new (no evals)
+                  <strong>{enrollmentPreview.fileName}</strong> · {enrollmentPlan.enrolled} enrolled in{' '}
+                  {DIVISION_LABELS[config.division]} · {enrollmentPlan.matched} matched by name ·{' '}
+                  {enrollmentPlan.added} new (no evals)
                 </span>
-                {enrollmentPreview.plan.notEnrolled.length > 0 && (
+                {enrollmentPlan.notEnrolled.length > 0 && (
                   <span>
-                    {enrollmentPreview.plan.notEnrolled.length} player
-                    {enrollmentPreview.plan.notEnrolled.length === 1 ? ' here isn’t' : 's here aren’t'} enrolled: they’ll be
+                    {enrollmentPlan.notEnrolled.length} player
+                    {enrollmentPlan.notEnrolled.length === 1 ? ' here isn’t' : 's here aren’t'} enrolled: they’ll be
                     hidden from the draft (their evals are kept).
-                    {enrollmentPreview.plan.notEnrolled.some((p) => placementByPlayerId.has(p.id)) &&
-                      ` On the board now, will come off: ${enrollmentPreview.plan.notEnrolled
+                    {enrollmentPlan.notEnrolled.some((p) => placementByPlayerId.has(p.id)) &&
+                      ` On the board now, will come off: ${enrollmentPlan.notEnrolled
                         .filter((p) => placementByPlayerId.has(p.id))
                         .map((p) => p.name)
                         .join(', ')}.`}
@@ -774,7 +780,7 @@ export function PlayerDetailsScreen({
                 </button>
                 <button
                   type="button"
-                  disabled={!canEditPlayer || status.updatePlayer.pending}
+                  disabled={!canRerank || status.updatePlayer.pending}
                   onClick={() => void resolveNameCheckDifferent(c)}
                   style={smallSecondaryBtnStyle}
                 >

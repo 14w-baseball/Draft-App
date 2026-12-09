@@ -281,8 +281,11 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     const preview = await screen.findByRole('region', { name: 'Enrollment preview' });
     expect(within(preview).getByLabelText('Enrollment summary').textContent).toContain(`${total - 1} enrolled in AAA · ${total - 2} matched by name · 1 new (no evals)`);
     expect(preview.textContent).toContain('2 players here aren’t enrolled');
+    // An edit made while the preview is open must survive Apply (the plan uses the live players).
+    await backend.draftCommands(MOCK_AAA_ID).updatePlayer(kept.id, { notes: 'Edited while previewing' });
     fireEvent.click(within(preview).getByRole('button', { name: 'Apply enrollment' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Enrollment preview' })).toBeNull());
+    expect(backend.division(MOCK_AAA_ID)!.players.find((p) => p.id === kept.id)?.notes).toBe('Edited while previewing');
 
     const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
     expect(pool()).toHaveLength(total - 1);
