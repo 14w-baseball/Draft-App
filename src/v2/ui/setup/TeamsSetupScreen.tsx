@@ -125,7 +125,7 @@ function teamAccessSummary(
   if (invited === 0) return { label: 'Not invited', color: S5_BRAND.warnOrange };
   if (signedIn === team.coaches.length) return { label: '✓ Signed in', color: S5_BRAND.okGreen };
   if (signedIn > 0) return { label: `${signedIn}/${team.coaches.length} signed in`, color: S5_BRAND.okGreen };
-  return { label: 'Invite sent', color: S5_BRAND.inkMuted };
+  return { label: 'Not signed in yet', color: S5_BRAND.inkMuted };
 }
 
 interface CoachDraft {

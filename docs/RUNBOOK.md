@@ -120,7 +120,7 @@ In **League HQ**:
 1. **New season**, e.g. Spring 2027. Make it the **active season**; the sign-in panel and role cards follow it.
 2. **Set draft time** under *Draft night · all divisions*. Every division drafts at this time, and coach suggestions lock 24 h before it. Changing it later updates every division that hasn't started drafting.
 3. **+ Create division** for each division that's running: number of **teams**, **rounds**, and optionally its first **commissioner** (name + email). It starts in **Review** with Team 1 … Team N ready to fill in and a random tie-break seed. **Open {division} ›** lands on **Teams & coaches**.
-4. **+ Add commissioner** for any more. The card shows **Invite sent** until they first sign in, then **✓ Signed in**.
+4. **+ Add commissioner** for any more. The card shows **Not signed in yet** until they first sign in, then **✓ Signed in**. The app never emails anyone: send them the site link yourself, and they sign in with Google or request their own email link.
 5. **League admins**: add a backup admin. You can't remove the last admin, or yourself.
 
 Each person signs in with Google or an emailed link. With one role they go straight in; with several (say, commissioner + coach) they choose every time (D24).

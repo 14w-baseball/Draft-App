@@ -580,7 +580,7 @@ export function LeagueHQScreen({
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {c.signedIn ? '✓ Signed in' : 'Invite sent'}
+                        {c.signedIn ? '✓ Signed in' : 'Not signed in yet'}
                       </span>
                       <button
                         type="button"

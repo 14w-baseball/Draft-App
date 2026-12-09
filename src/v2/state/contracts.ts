@@ -170,7 +170,7 @@ export interface UseDraftResult {
 export interface CommissionerSummary {
   name: string;
   email: string;
-  /** `✓ Signed in` when true, `Invite sent` when false. */
+  /** `✓ Signed in` when true, `Not signed in yet` when false. */
   signedIn: boolean;
 }
 

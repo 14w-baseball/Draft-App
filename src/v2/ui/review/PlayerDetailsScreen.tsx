@@ -31,6 +31,7 @@ import { PlayerEditModal } from './PlayerEditModal';
 import {
   StageWorkflowBar,
 } from './StageWorkflowBar';
+import { DETAILS_SEARCH_HELP, matchesDetailsSearch } from './detailsSearch';
 import { MostFlaggedInbox, SuggestRoundModal } from './SuggestionsDrawer';
 
 /** Reads an uploaded .csv/.xlsx into rows (the entry point supplies the `data` layer's reader). */
@@ -207,7 +208,15 @@ export function PlayerDetailsScreen({
     if (filter === 'new' && !isNewToDivision(p)) return false;
     if (filter === 'siblings' && !siblingNamesByPlayerId.has(p.id)) return false;
     if (filter === 'needs_scores' && !(p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval))) return false;
-    if (q && !p.name.toLowerCase().includes(q)) return false;
+    if (
+      q &&
+      !matchesDetailsSearch(p, q, {
+        hasSiblings: siblingNamesByPlayerId.has(p.id),
+        moved: typeof p.commishAdjustment === 'number' && p.commishAdjustment !== 0,
+        needsScores: p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval),
+      })
+    )
+      return false;
     return true;
   });
 
@@ -239,14 +248,6 @@ export function PlayerDetailsScreen({
     }
     const res = await commands.setPlayerAdjustment(playerId, adj === 0 ? null : adj);
     if (!res.ok) setActionError(res.reason ?? 'Could not adjust player rank.');
-  }
-
-  async function movePlayerByDelta(playerId: string, delta: -1 | 1) {
-    const idx = ratedPool.findIndex((p) => p.id === playerId);
-    if (idx < 0) return;
-    const nextIdx = Math.max(0, Math.min(ratedPool.length - 1, idx + delta));
-    if (nextIdx === idx) return;
-    await movePlayerToIndex(playerId, nextIdx, delta);
   }
 
   async function movePlayerToRound(playerId: string, targetRound: number, reason?: string) {
@@ -420,8 +421,10 @@ export function PlayerDetailsScreen({
   ];
   const columnCount = headerGroups.reduce((n, g) => n + g.cols.length, 0);
   // Move (commissioner) / Suggest (coach) sits right after the name, pinned with it.
-  const actionLabel = canRerank ? 'MOVE' : canCoachSuggest ? 'SUGGEST' : '';
-  const actionColW = canRerank ? 96 : canCoachSuggest ? 132 : 72;
+  // Commissioners re-rank by dragging rows (M); coaches get Suggest next to the name.
+  const showActionCol = !isCommish;
+  const actionLabel = canCoachSuggest ? 'SUGGEST' : '';
+  const actionColW = showActionCol ? (canCoachSuggest ? 132 : 72) : 0;
   // "Spring 2025 evals" tag only when a player's evals are older than the newest season loaded.
   const newestEvalSeason = pool.reduce<string | undefined>(
     (best, p) => (p.evalSeasonId && (!best || seasonOrder(p.evalSeasonId) > seasonOrder(best)) ? p.evalSeasonId : best),
@@ -446,7 +449,7 @@ export function PlayerDetailsScreen({
             <span style={{ fontSize: 14, color: S5_BRAND.inkMuted }}>
               {pool.length} players · {config.teams.length} teams · {config.rounds} rounds ·{' '}
               {canRerank
-                ? 'drag ⋮⋮ or use ▲ ▼ / round to change the draft order — eval scores never change'
+                ? 'drag a row (⋮⋮) to change the draft order — eval scores never change'
                 : 'sorted by Overall, grouped by projected round'}
             </span>
           </div>
@@ -828,8 +831,8 @@ export function PlayerDetailsScreen({
 
           <input
             type="search"
-            aria-label="Filter players by name"
-            placeholder="Filter by player name…"
+            aria-label="Search players"
+            placeholder="Search: name, catcher, pitched, new, r2, power 4+, not tue…"
             value={search}
             onChange={(ev) => setSearch(ev.target.value)}
             style={{
@@ -840,9 +843,63 @@ export function PlayerDetailsScreen({
               border: `1.5px solid ${S5_BRAND.borderStrong}`,
               borderRadius: 999,
               background: S5_BRAND.surface,
-              minWidth: 180,
+              minWidth: 340,
             }}
           />
+          <details style={{ position: 'relative', fontSize: 13 }}>
+            <summary
+              aria-label="Search help"
+              style={{
+                listStyle: 'none',
+                cursor: 'pointer',
+                width: 28,
+                height: 28,
+                borderRadius: 999,
+                border: `1.5px solid ${S5_BRAND.borderStrong}`,
+                display: 'grid',
+                placeItems: 'center',
+                fontWeight: 700,
+                color: S5_BRAND.inkMuted,
+                background: S5_BRAND.surface,
+              }}
+            >
+              ?
+            </summary>
+            <div
+              role="note"
+              style={{
+                position: 'absolute',
+                zIndex: 10,
+                top: 34,
+                left: -160,
+                width: 560,
+                maxWidth: 'calc(100vw - 32px)',
+                background: S5_BRAND.surface,
+                border: `1px solid ${S5_BRAND.border}`,
+                borderRadius: 10,
+                boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
+                padding: '10px 12px',
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)',
+                gap: '6px 12px',
+              }}
+            >
+              {DETAILS_SEARCH_HELP.map(([example, meaning]) => (
+                <div key={example} style={{ display: 'contents' }}>
+                  <code style={{ fontSize: 12, color: S5_BRAND.navyDark }}>{example}</code>
+                  <span style={{ color: S5_BRAND.inkMuted }}>{meaning}</span>
+                </div>
+              ))}
+              <span style={{ gridColumn: '1 / -1', color: S5_BRAND.inkMuted }}>
+                Words combine: <code>catcher new 4+</code> = new catchers with any score of 4 or more.
+              </span>
+            </div>
+          </details>
+          {q && (
+            <span aria-live="polite" style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
+              {visiblePool.length} match{visiblePool.length === 1 ? '' : 'es'}
+            </span>
+          )}
 
           {adjustedCount > 0 && (
             <span
@@ -877,15 +934,20 @@ export function PlayerDetailsScreen({
             <thead>
               <tr>
                 <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(0, RANK_COL_W), ...cornerStyle, textAlign: 'left' }}>#</th>
-                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), ...cornerStyle, textAlign: 'left' }}>
-                  PLAYER
-                </th>
                 <th
                   rowSpan={2}
-                  style={{ ...thStyle, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), ...cornerStyle, textAlign: 'left', borderRight: `2px solid ${S5_BRAND.border}` }}
+                  style={{ ...thStyle, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), ...cornerStyle, textAlign: 'left', ...(showActionCol ? {} : { borderRight: `2px solid ${S5_BRAND.border}` }) }}
                 >
-                  {actionLabel}
+                  PLAYER
                 </th>
+                {showActionCol && (
+                  <th
+                    rowSpan={2}
+                    style={{ ...thStyle, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), ...cornerStyle, textAlign: 'left', borderRight: `2px solid ${S5_BRAND.border}` }}
+                  >
+                    {actionLabel}
+                  </th>
+                )}
                 {headerGroups.map((g) =>
                   g.cols.length === 1 && !g.sub ? (
                     <th key={g.label} rowSpan={2} style={{ ...thStyle, ...groupEdge }}>
@@ -913,7 +975,7 @@ export function PlayerDetailsScreen({
             <tbody>
               {groupedRounds.length === 0 && (
                 <tr>
-                  <td colSpan={3 + columnCount} style={{ padding: '24px 16px', color: S5_BRAND.inkMuted }}>
+                  <td colSpan={(showActionCol ? 3 : 2) + columnCount} style={{ padding: '24px 16px', color: S5_BRAND.inkMuted }}>
                     No players match this filter.
                   </td>
                 </tr>
@@ -925,7 +987,7 @@ export function PlayerDetailsScreen({
                 return [
                   <tr key={`round-${group.round}`}>
                     <td
-                      colSpan={3}
+                      colSpan={showActionCol ? 3 : 2}
                       style={{
                         ...pinnedStyle(0, RANK_COL_W + PLAYER_COL_W + actionColW),
                         padding: '6px 10px',
@@ -936,7 +998,7 @@ export function PlayerDetailsScreen({
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      Round {group.round} · ranks {firstRank}–{lastRank}
+                      Round {group.round} · {firstRank === lastRank ? `rank ${firstRank}` : `ranks ${firstRank}–${lastRank}`}
                     </td>
                     <td colSpan={columnCount} style={{ background: S5_BRAND.navySoft, borderBottom: `1px solid ${S5_BRAND.border}` }} />
                   </tr>,
@@ -1003,7 +1065,7 @@ export function PlayerDetailsScreen({
                         </td>
 
                         {/* Player + tags */}
-                        <td style={{ ...cell, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W) }}>
+                        <td style={{ ...cell, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), ...(showActionCol ? {} : { borderRight: `2px solid ${S5_BRAND.border}` }) }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                             {canEditPlayer ? (
                               <button
@@ -1080,48 +1142,10 @@ export function PlayerDetailsScreen({
                           </div>
                         </td>
 
-                        {/* Move / Suggest: pinned next to the name, compact */}
+                        {/* Suggest (coaches): pinned next to the name */}
+                        {showActionCol && (
                         <td style={{ ...cell, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), borderRight: `2px solid ${S5_BRAND.border}`, padding: '4px 8px' }}>
                           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'nowrap' }}>
-                            {canRerank && p.rawOverall !== null && (
-                              <>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                  <button
-                                    type="button"
-                                    aria-label={`Move ${p.name} up`}
-                                    disabled={status.setPlayerAdjustment.pending}
-                                    onClick={() => void movePlayerByDelta(p.id, -1)}
-                                    style={arrowBtnStyle}
-                                  >
-                                    ▲
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label={`Move ${p.name} down`}
-                                    disabled={status.setPlayerAdjustment.pending}
-                                    onClick={() => void movePlayerByDelta(p.id, 1)}
-                                    style={arrowBtnStyle}
-                                  >
-                                    ▼
-                                  </button>
-                                </div>
-                                <select
-                                  aria-label={`Move ${p.name} to round`}
-                                  title="Move to round"
-                                  value={String(p.fullPoolProjectedRound)}
-                                  disabled={status.setPlayerAdjustment.pending}
-                                  onChange={(ev) => void movePlayerToRound(p.id, Number(ev.target.value))}
-                                  style={roundChipStyle}
-                                >
-                                  {Array.from({ length: config.rounds }, (_, i) => i + 1).map((r) => (
-                                    <option key={r} value={r}>
-                                      R{r}
-                                    </option>
-                                  ))}
-                                </select>
-                              </>
-                            )}
-
                             {canCoachSuggest && (
                               <>
                                 <button
@@ -1182,6 +1206,7 @@ export function PlayerDetailsScreen({
                             )}
                           </div>
                         </td>
+                        )}
 
                         {/* Eval sheet columns, in the sheet's order */}
                         <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.powerH)}</td>
@@ -1330,31 +1355,7 @@ const nameBtnStyle: React.CSSProperties = {
   textUnderlineOffset: 3,
 };
 
-const arrowBtnStyle: React.CSSProperties = {
-  width: 24,
-  height: 17,
-  padding: 0,
-  fontSize: 9,
-  lineHeight: 1,
-  borderRadius: 4,
-  border: `1px solid ${S5_BRAND.borderStrong}`,
-  background: S5_BRAND.surface,
-  color: S5_BRAND.ink,
-  cursor: 'pointer',
-};
 
-const roundChipStyle: React.CSSProperties = {
-  font: 'inherit',
-  fontSize: 11,
-  fontWeight: 700,
-  height: 26,
-  borderRadius: 999,
-  border: `1px solid ${S5_BRAND.borderStrong}`,
-  background: S5_BRAND.surface,
-  padding: '0 2px 0 6px',
-  width: 50,
-  cursor: 'pointer',
-};
 
 function pinnedStyle(left: number, width: number): React.CSSProperties {
   return { position: 'sticky', left, zIndex: 1, minWidth: width, maxWidth: width, width };
