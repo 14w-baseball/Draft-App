@@ -11,6 +11,7 @@ import { type TeamColumn, useAppHooks } from '../../state';
 import { AvailablePlayersPanel } from '../pool/AvailablePlayersPanel';
 import { buildConflictText, PlayerDetailsModal } from '../pool/PlayerDetailsModal';
 import { IntegrityBanner } from '../shared/IntegrityBanner';
+import { StartDraftChecklistModal } from '../review/StageWorkflowBar';
 import { BRAND } from '../shared/theme';
 import { ConflictConfirmModal } from './ConflictConfirmModal';
 import { DraftBoardGrid } from './DraftBoardGrid';
@@ -65,6 +66,8 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const [projectorMode, setProjectorMode] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [teamNamesOpen, setTeamNamesOpen] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
+  const [seedNote, setSeedNote] = useState<string | null>(null);
   const [pickWarnings, setPickWarnings] = useState<string[]>([]);
   const [dismissedError, setDismissedError] = useState<string | null>(null);
 
@@ -237,6 +240,17 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
 
   const rawCommandError = status.makePick.error ?? status.undoLastPick.error;
   const commandError = rawCommandError && rawCommandError !== dismissedError ? rawCommandError : null;
+  // Before the draft (or stopped): Start draft lives here, on the board (M). The tie-break
+  // seed can be re-rolled only while no live pick exists.
+  const showPreDraftBar = isCommissionerMode && (config.phase === 'setup' || config.phase === 'review');
+  const hasLivePicks = (draft.backup?.picks.length ?? 0) > 0 || derived.canUndo;
+
+  const handleRerollSeed = async () => {
+    setSeedNote(null);
+    const res = await commands.rerollTieBreakSeed();
+    setSeedNote(res.ok ? 'Tie-break seed re-rolled.' : res.reason ?? 'Could not re-roll the tie-break seed.');
+  };
+
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
   return (
@@ -419,6 +433,47 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           </div>
         )}
       </header>
+
+      {showPreDraftBar && (
+        <section
+          aria-label="Before the draft"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'wrap',
+            background: BRAND.surface,
+            border: `1px solid ${BRAND.border}`,
+            borderRadius: 12,
+            padding: '10px 16px',
+          }}
+        >
+          <span style={{ flex: '1 1 260px', fontSize: 14, color: BRAND.inkMuted }}>
+            {hasLivePicks
+              ? 'The draft is stopped. Start draft resumes from the saved picks.'
+              : 'Board preview. Start draft checks that every player is scored, then opens picking.'}
+            {seedNote && <span role="status" style={{ marginLeft: 8, fontWeight: 600, color: BRAND.navyDark }}>{seedNote}</span>}
+          </span>
+          {!hasLivePicks && (
+            <button
+              type="button"
+              disabled={status.rerollTieBreakSeed.pending}
+              onClick={() => void handleRerollSeed()}
+              title={`Orders players whose scores are exactly equal. Current seed: ${config.tieBreakSeed}`}
+              style={smallActionBtnStyle}
+            >
+              Re-roll tie-break seed
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setChecklistOpen(true)}
+            style={{ ...smallActionBtnStyle, background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}
+          >
+            Start draft ›
+          </button>
+        </section>
+      )}
 
       {/* Integrity Issue Banner */}
       <IntegrityBanner issues={derived.integrityIssues} canManage={isCommissionerMode} />
@@ -647,6 +702,24 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             </div>
           </div>
         </div>
+      )}
+
+      {checklistOpen && (
+        <StartDraftChecklistModal
+          config={config}
+          derived={derived}
+          pending={status.startDraft.pending}
+          error={status.startDraft.error}
+          onFilterNeedsScores={() => {
+            setChecklistOpen(false);
+            onOpenPlayerDetails?.();
+          }}
+          onStartDraft={async () => {
+            const res = await commands.startDraft();
+            return res.ok;
+          }}
+          onClose={() => setChecklistOpen(false)}
+        />
       )}
 
       {/* Export Modal */}

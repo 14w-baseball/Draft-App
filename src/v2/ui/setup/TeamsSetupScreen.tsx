@@ -352,16 +352,6 @@ export function TeamsSetupScreen({
     setFeedback({ kind: 'ok', text: 'Reverted imported teams.' });
   }
 
-  async function handleRerollSeed() {
-    setFeedback(null);
-    const res = await commands.rerollTieBreakSeed();
-    if (!res.ok) {
-      setFeedback({ kind: 'error', text: res.reason ?? 'Could not re-roll tie-break seed.' });
-      return;
-    }
-    setFeedback({ kind: 'ok', text: 'Tie-break seed re-rolled.' });
-  }
-
   return (
     <div style={pageStyle}>
       <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -400,16 +390,6 @@ export function TeamsSetupScreen({
                 />
               </label>
 
-              <button
-                type="button"
-                disabled={status.rerollTieBreakSeed.pending}
-                onClick={() => void handleRerollSeed()}
-                style={secondaryButtonStyle}
-                title={`Current tie-break seed: ${config.tieBreakSeed}`}
-              >
-                Re-roll tie-break seed
-              </button>
-
               <input
                 ref={fileInputRef}
                 type="file"
@@ -433,11 +413,8 @@ export function TeamsSetupScreen({
           )}
         </header>
 
-        {/* Tie-break seed info + frozen notice */}
+        {/* Frozen notice */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 12, color: S5_BRAND.inkMuted }}>
-          <span>
-            Tie-break seed: <code style={{ fontWeight: 600 }}>{config.tieBreakSeed}</code>. It fairly orders players whose scores are exactly equal; you rarely need to re-roll it.
-          </span>
           {isFrozen && (
             <span style={{ color: S5_BRAND.warnOrangeDark, fontWeight: 600 }}>
               {viewer.canManage ? 'Teams & coaches are frozen once the draft starts.' : 'View only.'}

@@ -39,7 +39,7 @@ function renderSetup(options: { phase?: 'setup' | 'review' | 'drafting'; teamCou
 }
 
 describe('TeamsSetupScreen (D17)', () => {
-  it('adds a team, assigns practice day + coach, saves, syncs members, and re-rolls tie-break seed', async () => {
+  it('adds a team, assigns practice day + coach, saves, syncs members', async () => {
     const { backend } = renderSetup({ teamCount: 2 });
 
     expect(screen.getByRole('heading', { name: 'Teams & coaches' })).toBeTruthy();
@@ -71,10 +71,8 @@ describe('TeamsSetupScreen (D17)', () => {
     expect(div.config.teams[2].practiceDay).toBe('THU');
     expect(div.members.some((m) => m.email === 'jamie.rivera@example.com' && m.roles.includes('coach'))).toBe(true);
 
-    // Re-roll tie-break seed
-    const oldSeed = div.config.tieBreakSeed;
-    fireEvent.click(screen.getByRole('button', { name: 'Re-roll tie-break seed' }));
-    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.tieBreakSeed).not.toBe(oldSeed));
+    // The tie-break seed lives on the Draft board now (M), not here.
+    expect(screen.queryByRole('button', { name: 'Re-roll tie-break seed' })).toBeNull();
   });
 
   it('imports teams from CSV with preview and supports Undo import (D17)', async () => {

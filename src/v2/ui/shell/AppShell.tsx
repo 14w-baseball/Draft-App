@@ -140,7 +140,6 @@ function DivisionView({
           divisionId={divisionId}
           mode={mode}
           onBackToBoard={() => onTab('board')}
-          onOpenTeamsSetup={manage ? () => onTab('teams') : undefined}
         />
       )}
       {current === 'board' && (
