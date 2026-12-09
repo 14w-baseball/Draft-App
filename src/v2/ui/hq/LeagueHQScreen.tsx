@@ -120,8 +120,13 @@ export function LeagueHQScreen({
   async function handleCreateDivision(ev: FormEvent, division: DivisionId) {
     ev.preventDefault();
     setActionError(null);
+    const teamCount = Number(newTeams);
+    if (!newTeams.trim() || !Number.isInteger(teamCount) || teamCount < 2) {
+      setActionError(`Enter the number of teams (2 to ${MAX_TEAMS}).`);
+      return;
+    }
     const res = await hq.commands.createDivision(division, {
-      teamCount: Number(newTeams),
+      teamCount,
       rounds: Number(newRounds),
       commissioner: { name: newCommishName, email: newCommishEmail },
     });
@@ -204,6 +209,8 @@ export function LeagueHQScreen({
                 disabled={hq.seasons.length === 0 || hq.status.setActiveSeason.pending}
                 onChange={(ev) => {
                   setActionError(null);
+                  setNotice(null);
+                  setCreatingDiv(null);
                   void hq.commands.setActiveSeason(ev.target.value);
                 }}
                 style={selectStyle}

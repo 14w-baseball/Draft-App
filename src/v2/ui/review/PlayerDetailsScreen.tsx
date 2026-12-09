@@ -5,7 +5,10 @@ import {
   computeAdjustmentForTargetRound,
   DIVISION_LABELS,
   formatDays,
+  mergeSeasonEvals,
+  parsePriorEvalSheet,
   pitchingAverage,
+  priorSeasons,
   profileFor,
   scorePool,
   type BoardEntry,
@@ -23,19 +26,27 @@ import {
 } from './StageWorkflowBar';
 import { MostFlaggedInbox, SuggestRoundModal } from './SuggestionsDrawer';
 
-export interface PlayersImportPreview {
+/** Reads an uploaded .csv/.xlsx into rows (the entry point supplies the `data` layer's reader). */
+export type ReadSpreadsheet = (file: File) => Promise<string[][]>;
+
+/** A parsed prior-season eval sheet waiting for the commissioner to pick its season and apply it. */
+interface EvalImportPreview {
   players: Player[];
   warnings: string[];
-  fileName?: string;
+  fileName: string;
+  seasonId: string;
 }
+
+/** How many past seasons the "which season is this sheet?" picker offers (a player can stay 4+ seasons). */
+const EVAL_SEASON_CHOICES = 6;
 
 export interface PlayerDetailsScreenProps {
   divisionId: string;
   /** Forces Coach mode even when a dual-role `['commissioner', 'coach']` user chose their Coach role. */
   mode?: 'commissioner' | 'coach';
   onBackToBoard?: () => void;
-  /** Optional spreadsheet parser wired at the app shell (`spreadsheetReader` + `parsePriorEvalSheet`). */
-  onParsePlayersFile?: (file: File) => Promise<PlayersImportPreview>;
+  /** Turns on Import evals (prior-season eval sheets). */
+  readSpreadsheet?: ReadSpreadsheet;
   /** Optional clock override for deterministic countdowns in tests. */
   now?: () => number;
 }
@@ -58,7 +69,7 @@ export function PlayerDetailsScreen({
   divisionId,
   mode,
   onBackToBoard,
-  onParsePlayersFile,
+  readSpreadsheet,
   now = () => Date.now(),
 }: PlayerDetailsScreenProps) {
   const { useDraft } = useAppHooks();
@@ -73,7 +84,7 @@ export function PlayerDetailsScreen({
   const [showCoachKids, setShowCoachKids] = useState(false);
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [suggestPlayerId, setSuggestPlayerId] = useState<string | null>(null);
-  const [importPreview, setImportPreview] = useState<PlayersImportPreview | null>(null);
+  const [importPreview, setImportPreview] = useState<EvalImportPreview | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -271,30 +282,39 @@ export function PlayerDetailsScreen({
     void movePlayerToIndex(draggedId, targetIdx);
   }
 
+  const storedPlayers: readonly Player[] = draft.backup?.players ?? [];
+  const seasonChoices = priorSeasons(config.seasonYear, config.seasonType, EVAL_SEASON_CHOICES);
+  const importMerge = importPreview
+    ? mergeSeasonEvals(storedPlayers, importPreview.players, seasonChoices.find((c) => c.id === importPreview.seasonId) ?? seasonChoices[0])
+    : null;
+
   async function handlePlayersFileChange(ev: ChangeEvent<HTMLInputElement>) {
     const file = ev.target.files?.[0];
     ev.target.value = '';
-    if (!file || !onParsePlayersFile) return;
+    if (!file || !readSpreadsheet) return;
     setActionError(null);
     try {
-      const preview = await onParsePlayersFile(file);
-      if (preview.players.length === 0) {
-        setActionError(preview.warnings[0] ?? 'No players found in that file.');
+      const rows = await readSpreadsheet(file);
+      const parsed = parsePriorEvalSheet(rows, { existingPlayers: storedPlayers });
+      if (parsed.players.length === 0) {
+        setActionError(parsed.warnings[0] ?? 'No players found in that file.');
         return;
       }
-      setImportPreview({ ...preview, fileName: preview.fileName ?? file.name });
+      setImportPreview({ players: parsed.players, warnings: parsed.warnings, fileName: file.name, seasonId: seasonChoices[0].id });
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Could not read players file.');
     }
   }
 
   async function confirmPlayersImport() {
-    if (!importPreview) return;
+    if (!importMerge) return;
     setActionError(null);
-    const res = await commands.importPlayers(importPreview.players);
-    if (!res.ok) {
-      setActionError(res.reason ?? 'Could not import players.');
-      return;
+    if (importMerge.players.length > 0) {
+      const res = await commands.importPlayers(importMerge.players);
+      if (!res.ok) {
+        setActionError(res.reason ?? 'Could not import players.');
+        return;
+      }
     }
     setImportPreview(null);
   }
@@ -346,13 +366,13 @@ export function PlayerDetailsScreen({
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
 
 
-            {canRerank && onParsePlayersFile && (
+            {canRerank && readSpreadsheet && (
               <>
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept=".csv,.xlsx,.xls"
-                  aria-label="Import players spreadsheet"
+                  aria-label="Import prior-season evals spreadsheet"
                   onChange={(ev) => void handlePlayersFileChange(ev)}
                   style={{ display: 'none' }}
                 />
@@ -361,7 +381,7 @@ export function PlayerDetailsScreen({
                   onClick={() => fileInputRef.current?.click()}
                   style={secondaryButtonStyle}
                 >
-                  Import players
+                  Import evals
                 </button>
               </>
             )}
@@ -450,8 +470,34 @@ export function PlayerDetailsScreen({
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-              <span>
-                <strong>Import preview ({importPreview.fileName}):</strong> {importPreview.players.length} players ready to upsert.
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span>
+                  <strong>{importPreview.fileName}</strong> · {importPreview.players.length} players found.
+                </span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  Evals from
+                  <select
+                    aria-label="Eval season"
+                    value={importPreview.seasonId}
+                    onChange={(ev) => setImportPreview({ ...importPreview, seasonId: ev.target.value })}
+                    style={{ font: 'inherit', fontSize: 13, padding: '4px 8px', borderRadius: 6, border: `1px solid ${S5_BRAND.navyBorder}` }}
+                  >
+                    {seasonChoices.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {importMerge && (
+                  <span aria-label="Import summary">
+                    {importMerge.added} new · {importMerge.updated} updated with these ratings
+                    {importMerge.keptNewer > 0 && ` · ${importMerge.keptNewer} kept (a newer season is already loaded)`}
+                  </span>
+                )}
+                <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
+                  The newest season's ratings count for each player; older seasons only fill in players the newer ones don't have.
+                </span>
               </span>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button

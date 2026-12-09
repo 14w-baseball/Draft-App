@@ -675,7 +675,7 @@ export class MockBackend {
         for (const division of DIVISION_ORDER) {
           const d = this.divisions.get(divisionDocId(seasonId, division));
           if (!d) continue;
-          if (d.config.phase !== 'setup' && d.config.phase !== 'review') {
+          if ((d.config.phase !== 'setup' && d.config.phase !== 'review') || d.picks.length > 0) {
             warnings.push(`${division.toUpperCase()} has started drafting, so its draft time wasn't changed.`);
             continue;
           }

@@ -1,0 +1,100 @@
+/**
+ * Prior-season evaluations (S5). A division can import several seasons of eval sheets; for
+ * each player the most recent season's ratings count, and older seasons only fill in players
+ * the newer ones don't have. Import order never matters. Pure.
+ */
+import { seasonId as makeSeasonId, seasonLabel } from './stage';
+import type { Player, SeasonType } from './types';
+
+/** The eval fields a season's sheet owns. Everything else (notes, adjustments, availability…) stays. */
+const EVAL_FIELDS = [
+  'powerH', 'contactH', 'infieldF', 'outfieldF', 'accuracyT', 'powerT', 'speedB', 'aggrB',
+  'pitcherStatus', 'speedP', 'strikesP', 'isCatcher', 'awareness', 'maturity',
+] as const satisfies readonly (keyof Player)[];
+
+export interface EvalSeasonOption {
+  id: string;
+  label: string;
+}
+
+/** Chronological order of a season id like "2026_SPRING" (Spring before Fall); NaN if malformed. */
+export function seasonOrder(id: string): number {
+  const m = /^(\d{4})_(SPRING|FALL)$/.exec(id);
+  return m ? Number(m[1]) * 2 + (m[2] === 'FALL' ? 1 : 0) : Number.NaN;
+}
+
+/** The `count` seasons before `current`, newest first: the choices for "which season is this sheet?". */
+export function priorSeasons(currentYear: number, currentType: SeasonType, count = 4): EvalSeasonOption[] {
+  const out: EvalSeasonOption[] = [];
+  let order = currentYear * 2 + (currentType === 'FALL' ? 1 : 0);
+  for (let i = 0; i < count; i++) {
+    order -= 1;
+    const year = Math.floor(order / 2);
+    const type: SeasonType = order % 2 === 1 ? 'FALL' : 'SPRING';
+    out.push({ id: makeSeasonId(year, type), label: seasonLabel(year, type) });
+  }
+  return out;
+}
+
+export interface SeasonEvalMerge {
+  /** Players to write (new, or existing with this season's ratings applied). */
+  players: Player[];
+  added: number;
+  /** Existing players whose ratings now come from this season. */
+  updated: number;
+  /** In this sheet, but a newer season's ratings are already loaded, so left as they are. */
+  keptNewer: number;
+}
+
+/**
+ * Applies one season's parsed sheet to the division's players. `incoming` comes from
+ * `parsePriorEvalSheet` with `existingPlayers` set, so a returning player keeps their ID.
+ */
+export function mergeSeasonEvals(
+  existing: readonly Player[],
+  incoming: readonly Player[],
+  season: EvalSeasonOption,
+): SeasonEvalMerge {
+  const order = seasonOrder(season.id);
+  const byId = new Map(existing.map((p) => [p.id, p]));
+  const scoreSource = `${season.label} evals`;
+  const out: Player[] = [];
+  let added = 0;
+  let updated = 0;
+  let keptNewer = 0;
+
+  // Sibling groups are minted per import. If a group in this sheet already has a member
+  // with a stored group, the whole group joins that stored group.
+  const groupRemap = new Map<string, string>();
+  for (const p of incoming) {
+    const stored = byId.get(p.id)?.siblingGroupId;
+    if (p.siblingGroupId && stored && !groupRemap.has(p.siblingGroupId)) groupRemap.set(p.siblingGroupId, stored);
+  }
+  const groupFor = (p: Player) => (p.siblingGroupId ? groupRemap.get(p.siblingGroupId) ?? p.siblingGroupId : undefined);
+
+  for (const p of incoming) {
+    const prev = byId.get(p.id);
+    if (!prev) {
+      added++;
+      out.push(clean({ ...p, siblingGroupId: groupFor(p), scoreSource, evalSeasonId: season.id }));
+      continue;
+    }
+    const prevOrder = prev.evalSeasonId ? seasonOrder(prev.evalSeasonId) : Number.NEGATIVE_INFINITY;
+    if (prevOrder > order) {
+      keptNewer++;
+      continue;
+    }
+    updated++;
+    const next: Player = { ...prev, scoreSource, evalSeasonId: season.id };
+    for (const k of EVAL_FIELDS) (next as unknown as Record<string, unknown>)[k] = p[k];
+    next.siblingGroupId = prev.siblingGroupId ?? groupFor(p);
+    out.push(clean(next));
+  }
+  return { players: out, added, updated, keptNewer };
+}
+
+function clean(p: Player): Player {
+  const o = { ...p } as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
+  return o as unknown as Player;
+}

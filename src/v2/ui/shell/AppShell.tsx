@@ -4,7 +4,7 @@ import { useAppHooks } from '../../state';
 import { AuthGate } from '../auth/AuthGate';
 import { LiveDraftScreen } from '../board/LiveDraftScreen';
 import { LeagueHQScreen } from '../hq/LeagueHQScreen';
-import { PlayerDetailsScreen } from '../review/PlayerDetailsScreen';
+import { PlayerDetailsScreen, type ReadSpreadsheet } from '../review/PlayerDetailsScreen';
 import { TeamsSetupScreen } from '../setup/TeamsSetupScreen';
 import { BRAND } from '../shared/theme';
 import { defaultTab, formatRoute, parseRoute, visibleTabs, type DivisionTab, type Route } from './route';
@@ -13,6 +13,8 @@ import { TestRosterButton } from './TestRosterButton';
 export interface AppShellProps {
   /** Show test-only tools (Load test roster). The entry point turns this off on production. */
   testTools?: boolean;
+  /** Reads an uploaded .csv/.xlsx into rows; supplied by the entry point (the `data` layer). */
+  readSpreadsheet?: ReadSpreadsheet;
 }
 
 /**
@@ -22,10 +24,10 @@ export interface AppShellProps {
  * - Coach: their division, read-only (Player details with Suggest, Draft board).
  * The current screen lives in the URL hash, so a refresh returns to it.
  */
-export function AppShell({ testTools = false }: AppShellProps) {
+export function AppShell({ testTools = false, readSpreadsheet }: AppShellProps) {
   return (
     <AuthGate>
-      <SignedInApp testTools={testTools} />
+      <SignedInApp testTools={testTools} readSpreadsheet={readSpreadsheet} />
     </AuthGate>
   );
 }
@@ -42,7 +44,7 @@ function allowedRoute(active: RoleChoice, wanted: Route | null): Route {
   return { screen: 'division', divisionId, tab: null };
 }
 
-function SignedInApp({ testTools }: { testTools: boolean }) {
+function SignedInApp({ testTools, readSpreadsheet }: { testTools: boolean; readSpreadsheet?: ReadSpreadsheet }) {
   const { useAuth } = useAppHooks();
   const auth = useAuth();
   const active = auth.active;
@@ -86,6 +88,7 @@ function SignedInApp({ testTools }: { testTools: boolean }) {
           tab={route.tab}
           onTab={(tab) => go({ screen: 'division', divisionId: route.divisionId, tab })}
           testTools={testTools}
+          readSpreadsheet={readSpreadsheet}
         />
       )}
     </div>
@@ -104,12 +107,14 @@ function DivisionView({
   tab,
   onTab,
   testTools,
+  readSpreadsheet,
 }: {
   divisionId: string;
   mode: 'commissioner' | 'coach';
   tab: DivisionTab | null;
   onTab: (tab: DivisionTab) => void;
   testTools: boolean;
+  readSpreadsheet?: ReadSpreadsheet;
 }) {
   const { useDraft } = useAppHooks();
   const draft = useDraft(divisionId);
@@ -140,6 +145,7 @@ function DivisionView({
           divisionId={divisionId}
           mode={mode}
           onBackToBoard={() => onTab('board')}
+          readSpreadsheet={readSpreadsheet}
         />
       )}
       {current === 'board' && (

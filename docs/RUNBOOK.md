@@ -129,7 +129,7 @@ Each person signs in with Google or an emailed link. With one role they go strai
 
 | Stage | What to do | What locks |
 | :--- | :--- | :--- |
-| **1. Review** | Import players (re-importing the same IDs updates them), score everyone, and resolve pitching for pitching divisions: a pitching score or *Cannot Pitch* (D18). Re-rank with drag or **Move to Round** (D13). | — |
+| **1. Review** | **Import evals** on Player details, once per past season (pick the season in the preview, in any order). For each player the newest season's ratings count; older seasons only fill in players the newer ones don't have. Re-importing updates players by name and keeps adjustments and notes. Then score everyone not yet rated, and resolve pitching for pitching divisions: a pitching score or *Cannot Pitch* (D18). Re-rank with drag or **Move to Round** (D13). | — |
 | **2. Board set up** | **Teams & coaches**: teams, practice days, coaches. Coaches' sign-in access follows this list automatically (D17). Place coaches' kids as **pre-draft picks**. The draft date & time comes from League HQ (§3); the coach lock is 24 h before it. | — |
 | **3. Open to coaches** | Turn on **Coaches can view**. Coaches see the board and players read-only and can **Suggest Round** with a short note (500 characters max). Triage suggestions in the inbox. | — |
 | **4. Locked for coaches** | Automatic at **draft time − 24 h**, or press **Lock now**. Coaches can still view, but can no longer suggest. | Coach suggestions |
