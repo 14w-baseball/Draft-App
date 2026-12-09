@@ -139,7 +139,9 @@ function DivisionView({
         ))}
       </nav>
       {testTools && manage && <TestRosterButton divisionId={divisionId} />}
-      {current === 'teams' && <TeamsSetupScreen divisionId={divisionId} onBack={() => onTab('players')} />}
+      {current === 'teams' && (
+        <TeamsSetupScreen divisionId={divisionId} onBack={() => onTab('players')} readSpreadsheet={readSpreadsheet} />
+      )}
       {current === 'players' && (
         <PlayerDetailsScreen
           divisionId={divisionId}

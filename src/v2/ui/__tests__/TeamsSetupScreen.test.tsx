@@ -15,7 +15,9 @@ afterEach(() => cleanup());
 
 const NOW = Date.UTC(2027, 2, 1, 17, 0);
 
-function renderSetup(options: { phase?: 'setup' | 'review' | 'drafting'; teamCount?: number } = {}) {
+function renderSetup(
+  options: { phase?: 'setup' | 'review' | 'drafting'; teamCount?: number; readSpreadsheet?: (file: File) => Promise<string[][]> } = {},
+) {
   const fixture = buildAaaFixture({
     now: NOW,
     phase: options.phase ?? 'review',
@@ -32,7 +34,7 @@ function renderSetup(options: { phase?: 'setup' | 'review' | 'drafting'; teamCou
   const hooks = createMockHooks(backend);
   const view = render(
     <AppHooksProvider hooks={hooks}>
-      <TeamsSetupScreen divisionId={MOCK_AAA_ID} />
+      <TeamsSetupScreen divisionId={MOCK_AAA_ID} readSpreadsheet={options.readSpreadsheet} />
     </AppHooksProvider>,
   );
   return { backend, view };
@@ -100,6 +102,30 @@ describe('TeamsSetupScreen (D17)', () => {
     // Undo restores the original 2 teams
     fireEvent.click(screen.getByRole('button', { name: 'Undo import' }));
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.teams).toHaveLength(2));
+  });
+
+  it('imports the league’s .xlsx layout: one row per team, head and co-coach side by side', async () => {
+    // Synthetic coaches; phones are in the sheet but never stored.
+    const rows = [
+      ['Head Coach', '', '', '', 'Co-Coach', '', '', '', 'PRACTICE DAY'],
+      ['First Name', 'Last Name', 'Email Address', 'Cellphone', 'First Name', 'Last Name', 'Email Address', 'Cellphone', 'Practice Day'],
+      ['Avery', 'Testcoach', 'avery@example.com', '555-0100', 'Blake', 'Sample', 'blake@example.com', '555-0101', 'Thursday'],
+      ['Casey', 'Example', 'casey@example.com', '555-0102', 'Drew', 'Placeholder', 'drew@example.com', '555-0103', 'Tuesday'],
+      ['Emery', 'Testcoach', 'emery@example.com', '555-0104', '', '', '', '', 'Monday'],
+    ];
+    const { backend } = renderSetup({ teamCount: 2, readSpreadsheet: async () => rows });
+    fireEvent.change(screen.getByLabelText('Import teams spreadsheet'), { target: { files: [new File(['x'], 'Coaches.xlsx')] } });
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Spreadsheet import preview' })).toBeTruthy());
+    expect(screen.getByText(/3 teams, 5 coaches/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply import' }));
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.teams).toHaveLength(3));
+    const teams = backend.division(MOCK_AAA_ID)!.config.teams;
+    expect(teams.map((t) => [t.slotIndex, t.practiceDay, t.coaches.map((c) => c.email)])).toEqual([
+      [1, 'THU', ['avery@example.com', 'blake@example.com']],
+      [2, 'TUE', ['casey@example.com', 'drew@example.com']],
+      [3, 'MON', ['emery@example.com']],
+    ]);
+    expect(JSON.stringify(backend.division(MOCK_AAA_ID)!.config)).not.toContain('555-');
   });
 
   it('shows read-only frozen state once drafting starts', () => {

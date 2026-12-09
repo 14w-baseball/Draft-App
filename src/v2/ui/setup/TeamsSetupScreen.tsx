@@ -3,6 +3,7 @@ import {
   ALL_DAYS,
   DIVISION_LABELS,
   parseDays,
+  parseTeamsCoachesSheet,
   type Coach,
   type DayOfWeek,
   type DivisionMember,
@@ -25,6 +26,8 @@ export interface TeamsSetupScreenProps {
    * When omitted, `.csv` files fall back to a built-in CSV parser for the standard 5 columns.
    */
   onParseTeamsFile?: (file: File) => Promise<TeamsImportPreview>;
+  /** Reads an uploaded .csv/.xlsx into rows (the entry point supplies the `data` layer's reader). */
+  readSpreadsheet?: (file: File) => Promise<string[][]>;
 }
 
 interface LastImportUndo {
@@ -144,6 +147,7 @@ export function TeamsSetupScreen({
   divisionId,
   onBack,
   onParseTeamsFile,
+  readSpreadsheet,
 }: TeamsSetupScreenProps) {
   const { useDraft } = useAppHooks();
   const draft = useDraft(divisionId);
@@ -291,6 +295,10 @@ export function TeamsSetupScreen({
       let preview: TeamsImportPreview;
       if (onParseTeamsFile) {
         preview = await onParseTeamsFile(file);
+      } else if (readSpreadsheet) {
+        // Either layout: one row per coach with Team #, or the league's one row per team.
+        const parsed = parseTeamsCoachesSheet(await readSpreadsheet(file), { existingTeams: config.teams });
+        preview = { teams: parsed.teams, warnings: parsed.warnings, fileName: file.name };
       } else if (/\.xlsx?$/i.test(file.name)) {
         setFeedback({ kind: 'error', text: 'Please export as .csv, or use the full app spreadsheet importer.' });
         return;
