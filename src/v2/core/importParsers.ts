@@ -1053,17 +1053,16 @@ export function parseEnrollmentCsv(
   const colEvalDate = claim(['eval date', 'evaluation date', 'tryout date', 'tryout session']);
   const colNewToDiv = claim(['new to division', 'new to league', 'new to']);
   const colReturning = colNewToDiv === -1 ? claim(['returning player', 'returning']) : -1;
+  // Ordered: a real Special Needs / Special Considerations column always wins, wherever it
+  // sits; accommodation, then medical/allergy columns are only fallbacks (D14).
+  const notAgreement = (h: string) =>
+    !h.includes('waiver') && !h.includes('release') && !h.includes('consent') && !h.includes('signature');
   const colSpecialNeeds = claim([
-    (h) =>
-      !h.includes('waiver') &&
-      !h.includes('release') &&
-      !h.includes('consent') &&
-      !h.includes('signature') &&
-      (h.includes('special needs') ||
-        h.includes('special considerations') ||
-        h.includes('medical condition') ||
-        h.includes('accommodation') ||
-        h.includes('allerg')),
+    (h) => notAgreement(h) && h.includes('special needs'),
+    (h) => notAgreement(h) && h.includes('special considerations'),
+    (h) => notAgreement(h) && h.includes('accommodation'),
+    (h) => notAgreement(h) && h.includes('medical condition'),
+    (h) => notAgreement(h) && h.includes('allerg'),
   ]);
 
   // Every non-allow-listed column (plus full DOB column, since month/day are stripped)

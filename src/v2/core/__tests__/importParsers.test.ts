@@ -760,6 +760,20 @@ describe('parseEnrollmentCsv (in-browser PII stripping)', () => {
     expect(players[0].specialNeeds).toBe('Peanut allergy');
   });
 
+  it('prefers the real Special Needs column over an earlier Allergies or Medical Conditions column', () => {
+    const result = parseEnrollmentCsv(
+      'Player First Name,Player Last Name,Division Name,Allergies,Medical Conditions,Special Needs,Order Status\n' +
+        'Al,Bee,AAA,Peanuts,Asthma,Needs extra breaks,Active\n',
+    );
+    expect(result.records[0].specialNeeds).toBe('Needs extra breaks');
+    expect(result.strippedColumns).toEqual(expect.arrayContaining(['Allergies', 'Medical Conditions']));
+    expect(result.strippedColumns).not.toContain('Special Needs');
+
+    // With no Special Needs column, an allergy column is still used as the fallback.
+    const fallback = parseEnrollmentCsv('Player First Name,Player Last Name,Division Name,Allergies,Order Status\nAl,Bee,AAA,Peanuts,Active\n');
+    expect(fallback.records[0].specialNeeds).toBe('Peanuts');
+  });
+
   it('supports optional single-division filtering', () => {
     const csv = [
       'Division Name,Player First Name,Player Last Name',
