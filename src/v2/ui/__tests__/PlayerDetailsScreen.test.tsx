@@ -74,7 +74,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     });
 
     // "Moved ↑N" tag (eval rank → now) and the moved counter appear
-    const movedTag = screen.getByText(/^Moved ↑\d+$/);
+    const movedTag = screen.getByText(/^Moved ↑\d+ ✕$/);
     expect(movedTag.getAttribute('title')).toMatch(/^Eval rank \d+ → now \d+/);
     expect(screen.getByText('1 player moved by the commissioner')).toBeTruthy();
 

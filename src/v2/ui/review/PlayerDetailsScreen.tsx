@@ -420,8 +420,8 @@ export function PlayerDetailsScreen({
   ];
   const columnCount = headerGroups.reduce((n, g) => n + g.cols.length, 0);
   // Move (commissioner) / Suggest (coach) sits right after the name, pinned with it.
-  const actionLabel = canRerank ? 'MOVE' : canCoachSuggest ? 'SUGGEST' : isCommish ? 'EDIT' : 'STATUS';
-  const actionColW = canRerank ? 196 : canCoachSuggest ? 176 : isCommish ? 70 : 96;
+  const actionLabel = canRerank ? 'MOVE' : canCoachSuggest ? 'SUGGEST' : '';
+  const actionColW = canRerank ? 96 : canCoachSuggest ? 132 : 72;
   // "Spring 2025 evals" tag only when a player's evals are older than the newest season loaded.
   const newestEvalSeason = pool.reduce<string | undefined>(
     (best, p) => (p.evalSeasonId && (!best || seasonOrder(p.evalSeasonId) > seasonOrder(best)) ? p.evalSeasonId : best),
@@ -867,19 +867,22 @@ export function PlayerDetailsScreen({
             background: S5_BRAND.surface,
             border: `1px solid ${S5_BRAND.border}`,
             borderRadius: 14,
-            overflowX: 'auto',
+            // Own scroll area (like a frozen pane): headers stay on top, #/Player/Move on the left.
+            overflow: 'auto',
+            maxHeight: 'calc(100vh - 140px)',
+            minHeight: 320,
           }}
         >
           <table aria-label="Player details" style={{ borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, width: 'max-content', minWidth: '100%' }}>
             <thead>
               <tr>
-                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(0, RANK_COL_W), textAlign: 'left' }}>#</th>
-                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), textAlign: 'left' }}>
+                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(0, RANK_COL_W), ...cornerStyle, textAlign: 'left' }}>#</th>
+                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), ...cornerStyle, textAlign: 'left' }}>
                   PLAYER
                 </th>
                 <th
                   rowSpan={2}
-                  style={{ ...thStyle, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), textAlign: 'left', borderRight: `2px solid ${S5_BRAND.border}` }}
+                  style={{ ...thStyle, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), ...cornerStyle, textAlign: 'left', borderRight: `2px solid ${S5_BRAND.border}` }}
                 >
                   {actionLabel}
                 </th>
@@ -889,7 +892,7 @@ export function PlayerDetailsScreen({
                       {g.label}
                     </th>
                   ) : (
-                    <th key={g.label} colSpan={g.cols.length} scope="colgroup" style={{ ...thStyle, ...groupEdge }}>
+                    <th key={g.label} colSpan={g.cols.length} scope="colgroup" style={{ ...thStyle, ...groupEdge, height: HEAD_ROW_H, boxSizing: 'border-box' }}>
                       {g.label}
                     </th>
                   ),
@@ -900,7 +903,7 @@ export function PlayerDetailsScreen({
                   .filter((g) => g.cols.length > 1 || g.sub)
                   .flatMap((g) =>
                     g.cols.map((c, i) => (
-                      <th key={`${g.label}-${c}`} scope="col" style={{ ...thStyle, ...(i === 0 ? groupEdge : {}), fontWeight: 600 }}>
+                      <th key={`${g.label}-${c}`} scope="col" style={{ ...thStyle, top: HEAD_ROW_H, ...(i === 0 ? groupEdge : {}), fontWeight: 600 }}>
                         {c}
                       </th>
                     )),
@@ -1002,7 +1005,22 @@ export function PlayerDetailsScreen({
                         {/* Player + tags */}
                         <td style={{ ...cell, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W) }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                            <span style={{ fontSize: 14, fontWeight: 700 }}>{p.name}</span>
+                            {canEditPlayer ? (
+                              <button
+                                type="button"
+                                aria-label={`Edit ${p.name}`}
+                                title="Edit player"
+                                onClick={() => {
+                                  setActionError(null);
+                                  setEditingPlayerId(p.id);
+                                }}
+                                style={nameBtnStyle}
+                              >
+                                {p.name}
+                              </button>
+                            ) : (
+                              <span style={{ fontSize: 14, fontWeight: 700 }}>{p.name}</span>
+                            )}
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                               {placement?.source === 'pre_draft' && (
                                 <span style={tagPill('#E0EAFF', '#1E3A8A')}>
@@ -1032,63 +1050,68 @@ export function PlayerDetailsScreen({
                               {p.rawOverall !== null && profile.hasPitching && p.needsPitchingEval && (
                                 <span style={tagPill(S5_BRAND.warnOrangeBg, S5_BRAND.warnOrangeDark)}>Needs pitching score</span>
                               )}
-                              {hasAdj && moved !== 0 && evalRank !== undefined && (
-                                <span
-                                  style={tagPill(S5_BRAND.warnAmberPillBg, S5_BRAND.warnOrangeDark)}
-                                  title={[
-                                    `Eval rank ${evalRank + 1} → now ${p.fullPoolRank + 1}`,
-                                    p.adjustmentBy ? `by ${p.adjustmentBy}` : '',
-                                    p.adjustmentReason ?? '',
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' · ')}
-                                >
-                                  Moved {moved > 0 ? '↑' : '↓'}
-                                  {Math.abs(moved)}
-                                </span>
-                              )}
+                              {hasAdj && moved !== 0 && evalRank !== undefined && (() => {
+                                const movedTitle = [
+                                  `Eval rank ${evalRank + 1} → now ${p.fullPoolRank + 1}`,
+                                  p.adjustmentBy ? `by ${p.adjustmentBy}` : '',
+                                  p.adjustmentReason ?? '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ');
+                                const label = `Moved ${moved > 0 ? '↑' : '↓'}${Math.abs(moved)}`;
+                                return canRerank ? (
+                                  <button
+                                    type="button"
+                                    aria-label={`Undo adjustment for ${p.name}`}
+                                    title={`${movedTitle} · click to put back where the evals rank them`}
+                                    disabled={status.setPlayerAdjustment.pending}
+                                    onClick={() => void undoAdjustment(p.id)}
+                                    style={{ ...tagPill(S5_BRAND.warnAmberPillBg, S5_BRAND.warnOrangeDark), border: 'none', cursor: 'pointer', font: 'inherit', fontSize: 11, fontWeight: 700 }}
+                                  >
+                                    {label} ✕
+                                  </button>
+                                ) : (
+                                  <span style={tagPill(S5_BRAND.warnAmberPillBg, S5_BRAND.warnOrangeDark)} title={movedTitle}>
+                                    {label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </div>
                         </td>
 
-                        {/* Move / Suggest: pinned next to the name */}
-                        <td style={{ ...cell, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), borderRight: `2px solid ${S5_BRAND.border}` }}>
-                          <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'nowrap' }}>
+                        {/* Move / Suggest: pinned next to the name, compact */}
+                        <td style={{ ...cell, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), borderRight: `2px solid ${S5_BRAND.border}`, padding: '4px 8px' }}>
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'nowrap' }}>
                             {canRerank && p.rawOverall !== null && (
                               <>
-                                <button
-                                  type="button"
-                                  aria-label={`Move ${p.name} up`}
-                                  disabled={status.setPlayerAdjustment.pending}
-                                  onClick={() => void movePlayerByDelta(p.id, -1)}
-                                  style={nudgeBtnStyle}
-                                >
-                                  ▲
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`Move ${p.name} down`}
-                                  disabled={status.setPlayerAdjustment.pending}
-                                  onClick={() => void movePlayerByDelta(p.id, 1)}
-                                  style={nudgeBtnStyle}
-                                >
-                                  ▼
-                                </button>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                  <button
+                                    type="button"
+                                    aria-label={`Move ${p.name} up`}
+                                    disabled={status.setPlayerAdjustment.pending}
+                                    onClick={() => void movePlayerByDelta(p.id, -1)}
+                                    style={arrowBtnStyle}
+                                  >
+                                    ▲
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Move ${p.name} down`}
+                                    disabled={status.setPlayerAdjustment.pending}
+                                    onClick={() => void movePlayerByDelta(p.id, 1)}
+                                    style={arrowBtnStyle}
+                                  >
+                                    ▼
+                                  </button>
+                                </div>
                                 <select
                                   aria-label={`Move ${p.name} to round`}
+                                  title="Move to round"
                                   value={String(p.fullPoolProjectedRound)}
                                   disabled={status.setPlayerAdjustment.pending}
                                   onChange={(ev) => void movePlayerToRound(p.id, Number(ev.target.value))}
-                                  style={{
-                                    font: 'inherit',
-                                    fontSize: 11,
-                                    fontWeight: 700,
-                                    height: 30,
-                                    borderRadius: 6,
-                                    border: `1px solid ${S5_BRAND.borderStrong}`,
-                                    background: S5_BRAND.surface,
-                                    padding: '0 4px',
-                                  }}
+                                  style={roundChipStyle}
                                 >
                                   {Array.from({ length: config.rounds }, (_, i) => i + 1).map((r) => (
                                     <option key={r} value={r}>
@@ -1096,55 +1119,7 @@ export function PlayerDetailsScreen({
                                     </option>
                                   ))}
                                 </select>
-                                {hasAdj && (
-                                  <button
-                                    type="button"
-                                    aria-label={`Undo adjustment for ${p.name}`}
-                                    title="Back to where the evals put this player"
-                                    disabled={status.setPlayerAdjustment.pending}
-                                    onClick={() => void undoAdjustment(p.id)}
-                                    style={{
-                                      font: 'inherit',
-                                      fontSize: 11,
-                                      fontWeight: 700,
-                                      height: 30,
-                                      padding: '0 8px',
-                                      borderRadius: 6,
-                                      border: 'none',
-                                      background: S5_BRAND.warnAmberPillBg,
-                                      color: S5_BRAND.warnOrangeDark,
-                                      cursor: 'pointer',
-                                    }}
-                                  >
-                                    Undo
-                                  </button>
-                                )}
                               </>
-                            )}
-
-                            {canEditPlayer && (
-                              <button
-                                type="button"
-                                aria-label={`Edit ${p.name}`}
-                                onClick={() => {
-                                  setActionError(null);
-                                  setEditingPlayerId(p.id);
-                                }}
-                                style={{
-                                  font: 'inherit',
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  height: 30,
-                                  padding: '0 8px',
-                                  borderRadius: 6,
-                                  border: `1px solid ${S5_BRAND.borderStrong}`,
-                                  background: S5_BRAND.surface,
-                                  color: S5_BRAND.ink,
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                Edit
-                              </button>
                             )}
 
                             {canCoachSuggest && (
@@ -1152,17 +1127,18 @@ export function PlayerDetailsScreen({
                                 <button
                                   type="button"
                                   aria-label={`Suggest change for ${p.name}`}
+                                  title="Suggest a different round"
                                   onClick={() => {
                                     setActionError(null);
                                     setSuggestPlayerId(p.id);
                                   }}
                                   style={{
                                     font: 'inherit',
-                                    fontSize: 12,
+                                    fontSize: 11,
                                     fontWeight: 700,
-                                    height: 32,
-                                    padding: '0 10px',
-                                    borderRadius: 8,
+                                    height: 26,
+                                    padding: '0 8px',
+                                    borderRadius: 6,
                                     border: `1.5px solid ${S5_BRAND.coachBlueBorder}`,
                                     background: S5_BRAND.coachBlueBg,
                                     color: S5_BRAND.coachBlue,
@@ -1170,7 +1146,7 @@ export function PlayerDetailsScreen({
                                     whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  Suggest change
+                                  Suggest
                                 </button>
                                 {myOpenSuggestions.map((s) => (
                                   <span
@@ -1192,14 +1168,7 @@ export function PlayerDetailsScreen({
                                       type="button"
                                       aria-label={`Remove suggestion for ${p.name}`}
                                       onClick={() => void commands.deleteRoundSuggestion(s.id)}
-                                      style={{
-                                        border: 'none',
-                                        background: 'transparent',
-                                        color: S5_BRAND.inkMuted,
-                                        cursor: 'pointer',
-                                        padding: 0,
-                                        fontSize: 11,
-                                      }}
+                                      style={{ border: 'none', background: 'transparent', color: S5_BRAND.inkMuted, cursor: 'pointer', padding: 0, fontSize: 11 }}
                                     >
                                       ✕
                                     </button>
@@ -1208,8 +1177,8 @@ export function PlayerDetailsScreen({
                               </>
                             )}
 
-                            {!isCommish && !canCoachSuggest && (
-                              <span style={{ fontSize: 12, color: S5_BRAND.inkSubtle }}>View only</span>
+                            {!canRerank && !canCoachSuggest && (
+                              <span style={{ fontSize: 11, color: S5_BRAND.inkSubtle, whiteSpace: 'nowrap' }}>{isCommish ? '—' : 'View only'}</span>
                             )}
                           </div>
                         </td>
@@ -1344,13 +1313,62 @@ function ClampedNote({ text }: { text: string }) {
 }
 
 const RANK_COL_W = 64;
-const PLAYER_COL_W = 230;
+const PLAYER_COL_W = 190;
+
+const nameBtnStyle: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 14,
+  fontWeight: 700,
+  textAlign: 'left',
+  padding: 0,
+  border: 'none',
+  background: 'none',
+  color: S5_BRAND.ink,
+  cursor: 'pointer',
+  textDecoration: 'underline',
+  textDecorationColor: S5_BRAND.border,
+  textUnderlineOffset: 3,
+};
+
+const arrowBtnStyle: React.CSSProperties = {
+  width: 24,
+  height: 17,
+  padding: 0,
+  fontSize: 9,
+  lineHeight: 1,
+  borderRadius: 4,
+  border: `1px solid ${S5_BRAND.borderStrong}`,
+  background: S5_BRAND.surface,
+  color: S5_BRAND.ink,
+  cursor: 'pointer',
+};
+
+const roundChipStyle: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 11,
+  fontWeight: 700,
+  height: 26,
+  borderRadius: 999,
+  border: `1px solid ${S5_BRAND.borderStrong}`,
+  background: S5_BRAND.surface,
+  padding: '0 2px 0 6px',
+  width: 50,
+  cursor: 'pointer',
+};
 
 function pinnedStyle(left: number, width: number): React.CSSProperties {
   return { position: 'sticky', left, zIndex: 1, minWidth: width, maxWidth: width, width };
 }
 
+/** Height of the first header row; the second header row sticks just below it. */
+const HEAD_ROW_H = 28;
+/** Header cells pinned both ways (top-left corner) sit above everything else. */
+const cornerStyle: React.CSSProperties = { zIndex: 4 };
+
 const thStyle: React.CSSProperties = {
+  position: 'sticky',
+  top: 0,
+  zIndex: 3,
   padding: '6px 8px',
   background: S5_BRAND.surfaceMuted,
   borderBottom: `1px solid ${S5_BRAND.border}`,
@@ -1470,17 +1488,6 @@ const smallSecondaryBtnStyle: React.CSSProperties = {
   cursor: 'pointer',
 };
 
-const nudgeBtnStyle: React.CSSProperties = {
-  font: 'inherit',
-  fontSize: 12,
-  width: 30,
-  height: 30,
-  borderRadius: 6,
-  border: `1px solid ${S5_BRAND.borderStrong}`,
-  background: S5_BRAND.surface,
-  color: S5_BRAND.ink,
-  cursor: 'pointer',
-};
 
 const dismissBtnStyle: React.CSSProperties = {
   border: 'none',
