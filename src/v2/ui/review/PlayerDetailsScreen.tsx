@@ -4,13 +4,11 @@ import {
   computeAdjustmentBetweenNeighbors,
   computeAdjustmentForTargetRound,
   DIVISION_LABELS,
-  exportFileName,
   formatDays,
   mergeSeasonEvals,
   parsePriorEvalSheet,
   pitchingAverage,
   priorSeasons,
-  playerDetailsCsv,
   profileFor,
   scorePool,
   type BoardEntry,
@@ -20,12 +18,11 @@ import {
   type ScoredPlayer,
 } from '../../core';
 import { useAppHooks } from '../../state';
-import { S5_BRAND, triggerTextDownload } from '../s5Tokens';
+import { S5_BRAND } from '../s5Tokens';
 import { suggestCoachKids } from './coachKidSuggest';
 import { PlayerEditModal } from './PlayerEditModal';
 import {
   StageWorkflowBar,
-  StartDraftChecklistModal,
 } from './StageWorkflowBar';
 import { MostFlaggedInbox, SuggestRoundModal } from './SuggestionsDrawer';
 
@@ -48,8 +45,7 @@ export interface PlayerDetailsScreenProps {
   /** Forces Coach mode even when a dual-role `['commissioner', 'coach']` user chose their Coach role. */
   mode?: 'commissioner' | 'coach';
   onBackToBoard?: () => void;
-  onOpenTeamsSetup?: () => void;
-  /** Turns on Import players (prior-season eval sheets). */
+  /** Turns on Import evals (prior-season eval sheets). */
   readSpreadsheet?: ReadSpreadsheet;
   /** Optional clock override for deterministic countdowns in tests. */
   now?: () => number;
@@ -73,7 +69,6 @@ export function PlayerDetailsScreen({
   divisionId,
   mode,
   onBackToBoard,
-  onOpenTeamsSetup,
   readSpreadsheet,
   now = () => Date.now(),
 }: PlayerDetailsScreenProps) {
@@ -87,7 +82,6 @@ export function PlayerDetailsScreen({
 
   const [showInbox, setShowInbox] = useState(false);
   const [showCoachKids, setShowCoachKids] = useState(false);
-  const [checklistOpen, setChecklistOpen] = useState(false);
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [suggestPlayerId, setSuggestPlayerId] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<EvalImportPreview | null>(null);
@@ -288,12 +282,6 @@ export function PlayerDetailsScreen({
     void movePlayerToIndex(draggedId, targetIdx);
   }
 
-  function handleExportCsv() {
-    const csv = playerDetailsCsv(config, derived);
-    const name = exportFileName(config, 'players', currentNow);
-    triggerTextDownload(name, csv);
-  }
-
   const storedPlayers: readonly Player[] = draft.backup?.players ?? [];
   const seasonChoices = priorSeasons(config.seasonYear, config.seasonType, EVAL_SEASON_CHOICES);
   const importMerge = importPreview
@@ -376,15 +364,7 @@ export function PlayerDetailsScreen({
           </div>
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button type="button" onClick={handleExportCsv} style={secondaryButtonStyle}>
-              Export CSV
-            </button>
 
-            {isCommish && onOpenTeamsSetup && (
-              <button type="button" onClick={onOpenTeamsSetup} style={secondaryButtonStyle}>
-                Teams &amp; coaches
-              </button>
-            )}
 
             {canRerank && readSpreadsheet && (
               <>
@@ -421,18 +401,6 @@ export function PlayerDetailsScreen({
               </button>
             )}
 
-            {isCommish && !isDrafting && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActionError(null);
-                  setChecklistOpen(true);
-                }}
-                style={primaryButtonStyle}
-              >
-                Start draft ›
-              </button>
-            )}
           </div>
         </header>
 
@@ -1198,21 +1166,6 @@ export function PlayerDetailsScreen({
       </div>
 
       {/* Modals */}
-      {checklistOpen && (
-        <StartDraftChecklistModal
-          config={config}
-          derived={derived}
-          pending={status.startDraft.pending}
-          error={status.startDraft.error}
-          onFilterNeedsScores={() => setFilter('needs_scores')}
-          onStartDraft={async () => {
-            const res = await commands.startDraft();
-            return res.ok;
-          }}
-          onClose={() => setChecklistOpen(false)}
-        />
-      )}
-
       {editingPlayer && (
         <PlayerEditModal
           player={editingPlayer}
@@ -1307,19 +1260,6 @@ const backLinkStyle: React.CSSProperties = {
   padding: 0,
   cursor: 'pointer',
   alignSelf: 'flex-start',
-};
-
-const primaryButtonStyle: React.CSSProperties = {
-  font: 'inherit',
-  fontSize: 14,
-  fontWeight: 700,
-  minHeight: 40,
-  padding: '0 16px',
-  borderRadius: 10,
-  border: 'none',
-  background: S5_BRAND.navy,
-  color: '#FFFFFF',
-  cursor: 'pointer',
 };
 
 const secondaryButtonStyle: React.CSSProperties = {

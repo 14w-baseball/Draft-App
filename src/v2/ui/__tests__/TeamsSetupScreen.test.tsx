@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   AppHooksProvider,
@@ -39,7 +39,7 @@ function renderSetup(options: { phase?: 'setup' | 'review' | 'drafting'; teamCou
 }
 
 describe('TeamsSetupScreen (D17)', () => {
-  it('adds a team, assigns practice day + coach, saves, syncs members, and re-rolls tie-break seed', async () => {
+  it('adds a team, assigns practice day + coach, saves, syncs members', async () => {
     const { backend } = renderSetup({ teamCount: 2 });
 
     expect(screen.getByRole('heading', { name: 'Teams & coaches' })).toBeTruthy();
@@ -53,15 +53,14 @@ describe('TeamsSetupScreen (D17)', () => {
     // Change Team 3 practice day to THU
     fireEvent.change(screen.getByLabelText('Team 3 practice day'), { target: { value: 'THU' } });
 
-    // Add a coach to Team 3
-    const addCoachButtons = screen.getAllByRole('button', { name: '+ Add coach' });
-    fireEvent.click(addCoachButtons[2]);
+    // Add a coach to Team 3: the fields are already on every row, no extra click.
     fireEvent.change(screen.getByLabelText('Team 3 coach first name'), { target: { value: 'Jamie' } });
     fireEvent.change(screen.getByLabelText('Team 3 coach last name'), { target: { value: 'Rivera' } });
     fireEvent.change(screen.getByLabelText('Team 3 coach email'), { target: { value: 'Jamie.Rivera@Example.com' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(within(screen.getByRole('form', { name: 'Add a coach to Team 3' })).getByRole('button', { name: 'Add' }));
 
     expect(screen.getByText('Rivera')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Team 3 coach email').value).toBe('');
 
     // Save changes
     fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
@@ -72,10 +71,8 @@ describe('TeamsSetupScreen (D17)', () => {
     expect(div.config.teams[2].practiceDay).toBe('THU');
     expect(div.members.some((m) => m.email === 'jamie.rivera@example.com' && m.roles.includes('coach'))).toBe(true);
 
-    // Re-roll tie-break seed
-    const oldSeed = div.config.tieBreakSeed;
-    fireEvent.click(screen.getByRole('button', { name: 'Re-roll tie-break seed' }));
-    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.tieBreakSeed).not.toBe(oldSeed));
+    // The tie-break seed lives on the Draft board now (M), not here.
+    expect(screen.queryByRole('button', { name: 'Re-roll tie-break seed' })).toBeNull();
   });
 
   it('imports teams from CSV with preview and supports Undo import (D17)', async () => {
