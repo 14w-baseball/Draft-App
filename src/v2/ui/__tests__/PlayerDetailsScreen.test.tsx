@@ -78,8 +78,11 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(screen.getByText(/R1 ←R3/)).toBeTruthy();
     expect(screen.getByText('1 player adjusted')).toBeTruthy();
 
-    // Undo restores original round
-    fireEvent.click(screen.getByRole('button', { name: `Undo adjustment for ${target.name}` }));
+    // Undo restores original round. The button stays disabled until the move's save settles
+    // (the backend can update first), so wait for it rather than clicking a disabled button.
+    const undo = screen.getByRole('button', { name: `Undo adjustment for ${target.name}` }) as HTMLButtonElement;
+    await waitFor(() => expect(undo.disabled).toBe(false));
+    fireEvent.click(undo);
     await waitFor(() => {
       const restored = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === target.id)!;
       expect(restored.commishAdjustment).toBeUndefined();
