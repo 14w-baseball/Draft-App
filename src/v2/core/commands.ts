@@ -37,7 +37,11 @@ export interface RoleChoice {
   teamLabel?: string;
 }
 
-/** Fields a commissioner may edit on a player from Player Details. */
+/**
+ * Fields a commissioner may edit on a player from Player Details. A key set to `undefined`
+ * clears that optional field (e.g. `{ siblingGroupId: undefined }` removes the sibling link);
+ * a key that is absent is left unchanged.
+ */
 export type PlayerPatch = Partial<
   Omit<Player, 'id' | 'commishAdjustment' | 'adjustmentReason' | 'adjustmentBy'>
 >;

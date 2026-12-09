@@ -132,6 +132,18 @@ describe('live draft through the data layer', () => {
     expect(res.reason).toMatch(/no scores yet/);
   });
 
+  it('clearing an optional player field removes it from Firestore (sibling link)', async () => {
+    await seed(env, 'review');
+    const s = await screen(COMMISH);
+    const before = (await s.refresh()).players.find((p) => p.id === 'p-021')!;
+    expect(before.siblingGroupId).toBe('fam-twins');
+    expect((await s.cmd.updatePlayer('p-021', { siblingGroupId: undefined, notes: 'kept' })).ok).toBe(true);
+    const after = (await s.refresh()).players.find((p) => p.id === 'p-021')!;
+    expect(after.siblingGroupId).toBeUndefined();
+    expect(after.notes).toBe('kept');
+    expect('siblingGroupId' in after).toBe(false);
+  });
+
   it('only a league admin stops the draft once picks exist; team names stay editable', async () => {
     await seed(env, 'drafting');
     const s = await screen(COMMISH);

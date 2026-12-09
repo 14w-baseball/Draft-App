@@ -516,7 +516,9 @@ export class MockBackend {
             const blocked = Object.keys(patch).filter((k) => !STOP_EDITABLE_FIELDS.has(k));
             if (blocked.length) return fail(`Live picks exist; only names, notes and availability can change (not ${blocked.join(', ')}).`);
           }
-          d.players[i] = { ...d.players[i], ...patch };
+          const next: Record<string, unknown> = { ...d.players[i], ...patch };
+          for (const [k, v] of Object.entries(patch)) if (v === undefined) delete next[k]; // same as Firestore deleteField()
+          d.players[i] = next as unknown as (typeof d.players)[number];
           return ok();
         }),
 

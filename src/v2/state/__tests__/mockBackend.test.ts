@@ -223,6 +223,14 @@ describe('mock live draft', () => {
     expect(coachView.suggestions!.every((s) => s.coachEmail === MOCK_COACH)).toBe(true);
   });
 
+  it('clearing an optional player field removes it, like Firestore', async () => {
+    const b = backend();
+    b.signInAs(MOCK_COMMISSIONER);
+    expect((await b.draftCommands(MOCK_AAA_ID).updatePlayer('p-021', { siblingGroupId: undefined })).ok).toBe(true);
+    const p = b.division(MOCK_AAA_ID)!.players.find((x) => x.id === 'p-021')!;
+    expect('siblingGroupId' in p).toBe(false);
+  });
+
   it('coaches cannot draft', async () => {
     const b = backend();
     b.signInAs(MOCK_COACH);
