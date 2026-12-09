@@ -193,8 +193,11 @@ export function DraftBoardGrid({
                 const isOnClockCell =
                   !entry && nextTurn !== null && nextTurn.round === round && nextTurn.teamId === col.team.id;
                 const playerName = entry ? (playerNameById.get(entry.playerId) ?? entry.playerId) : '';
+                const isCoachKid = entry?.source === 'pre_draft';
                 const cellBg = isOnClockCell
                   ? '#F1F5FB'
+                  : isCoachKid
+                    ? '#EEF3FF'
                   : tintHighlightedColumn && col.team.id === highlightedTeamId
                     ? BRAND.navyTint
                     : 'transparent';
@@ -203,6 +206,7 @@ export function DraftBoardGrid({
                   <span
                     key={slotKey}
                     data-slot={slotKey}
+                    title={isCoachKid ? `Coach’s kid · follows the ranking` : undefined}
                     style={{
                       padding: '4px 6px',
                       minHeight: 34,
@@ -226,7 +230,7 @@ export function DraftBoardGrid({
                         textOverflow: 'ellipsis',
                       }}
                     >
-                      {isOnClockCell ? 'On clock' : playerName}
+                      {isOnClockCell ? 'On clock' : isCoachKid ? `★ ${playerName}` : playerName}
                     </span>
                   </span>
                 );

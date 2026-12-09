@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { computeAdjustmentForTargetRound } from '../../core';
 import { buildAaaFixture, MOCK_AAA_ID, MOCK_COACH, MOCK_COMMISSIONER, MOCK_STRANGER, MOCK_SUPER_ADMIN } from '../mock/fixtures';
 import { createMockBackend, MockBackend } from '../mock/mockBackend';
 
@@ -292,6 +293,31 @@ describe('mock setup commands', () => {
     expect(await cmd.deletePlayer('p-099')).toMatchObject({ ok: false });
     expect((await cmd.removePreDraft('3-team-1')).ok).toBe(true);
     expect((await cmd.deletePlayer('p-099')).ok).toBe(true);
+  });
+
+  it('coaches’ kids follow the ranking: placed at their projected round, moved when re-ranked (M)', async () => {
+    const b = backend();
+    b.signInAs(MOCK_COMMISSIONER);
+    const cmd = b.draftCommands(MOCK_AAA_ID);
+    const pool = () => b.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    const kid = pool().find((p) => p.fullPoolProjectedRound === 5 && !b.draftSnapshot(MOCK_AAA_ID).derived!.takenPlayerIds.has(p.id))!;
+    expect((await cmd.placeCoachKids([{ playerId: kid.id, teamId: 'team-5' }])).ok).toBe(true);
+    const placed = () => b.division(MOCK_AAA_ID)!.preDraft.find((e) => e.playerId === kid.id);
+    expect(placed()).toMatchObject({ teamId: 'team-5', round: 5, slotKey: '5-team-5' });
+
+    // Re-rank the kid into round 2: the placement follows.
+    const adj = computeAdjustmentForTargetRound(pool(), kid.id, 2, b.division(MOCK_AAA_ID)!.config.teams.length)!;
+    expect((await cmd.setPlayerAdjustment(kid.id, adj)).ok).toBe(true);
+    expect(placed()).toMatchObject({ teamId: 'team-5', round: 2, slotKey: '2-team-5' });
+
+    // Undo puts them back where the evals put them.
+    expect((await cmd.setPlayerAdjustment(kid.id, null)).ok).toBe(true);
+    expect(placed()).toMatchObject({ round: 5 });
+    // Every placed kid sits in their projected round (or the nearest open one on their team).
+    for (const e of b.division(MOCK_AAA_ID)!.preDraft) {
+      const p = pool().find((x) => x.id === e.playerId)!;
+      expect(Math.abs(e.round - Math.min(p.fullPoolProjectedRound, b.division(MOCK_AAA_ID)!.config.rounds))).toBeLessThanOrEqual(1);
+    }
   });
 
   it('Move to Round adjustment is recorded with who made it and cleared by Undo', async () => {

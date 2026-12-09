@@ -17,7 +17,6 @@ import {
 } from '../../core';
 import { useAppHooks } from '../../state';
 import { S5_BRAND } from '../s5Tokens';
-import { suggestCoachKids } from './coachKidSuggest';
 import { PlayerEditModal } from './PlayerEditModal';
 import {
   StageWorkflowBar,
@@ -73,7 +72,6 @@ export function PlayerDetailsScreen({
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   const [showInbox, setShowInbox] = useState(false);
-  const [showCoachKids, setShowCoachKids] = useState(false);
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [suggestPlayerId, setSuggestPlayerId] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<EvalImportPreview | null>(null);
@@ -142,17 +140,6 @@ export function PlayerDetailsScreen({
     }
     return map;
   }, [draft.roundSuggestions]);
-
-  const coachKidSuggestions = useMemo(() => {
-    if (!draft.config || !draft.derived) return [];
-    return suggestCoachKids(
-      draft.derived.pool,
-      draft.config.teams,
-      draft.config.rounds,
-      draft.derived.board,
-      draft.derived.takenPlayerIds,
-    );
-  }, [draft.config, draft.derived]);
 
   if (draft.loading) {
     return (
@@ -345,10 +332,6 @@ export function PlayerDetailsScreen({
   ];
   const columnCount = headerGroups.reduce((n, g) => n + g.cols.length, 0);
 
-  const preDraftEntries = Object.values(derived.board)
-    .filter((e) => e.source === 'pre_draft')
-    .sort((a, b) => a.round - b.round || a.slotKey.localeCompare(b.slotKey));
-
   return (
     <div style={pageStyle}>
       <div style={{ maxWidth: 1360, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -433,6 +416,8 @@ export function PlayerDetailsScreen({
             setActionError(null);
             const res = await commands.setPhase(p);
             if (!res.ok) setActionError(res.reason ?? 'Could not change stage.');
+            // Board set up happens on the Draft board: coaches' kids go on there (M).
+            else if (p === 'review') onBackToBoard?.();
           }}
           onSetCoachesCanView={async (canView) => {
             setActionError(null);
@@ -552,18 +537,6 @@ export function PlayerDetailsScreen({
               </button>
             )}
 
-            <button
-              type="button"
-              aria-expanded={showCoachKids}
-              onClick={() => setShowCoachKids((v) => !v)}
-              style={{
-                ...secondaryButtonStyle,
-                background: showCoachKids ? S5_BRAND.navySoft : S5_BRAND.surface,
-              }}
-            >
-              Coach’s Kids &amp; Pre-Draft ({preDraftEntries.length} placed
-              {coachKidSuggestions.length > 0 ? ` · ${coachKidSuggestions.length} suggested` : ''})
-            </button>
           </div>
         )}
 
@@ -584,136 +557,6 @@ export function PlayerDetailsScreen({
           />
         )}
 
-        {isCommish && showCoachKids && (
-          <section
-            aria-label="Coach's kids and pre-draft slots"
-            style={{
-              background: S5_BRAND.surface,
-              border: `1px solid ${S5_BRAND.navyBorder}`,
-              borderRadius: 12,
-              padding: '14px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 15 }}>Coach’s Kid Auto-Suggest &amp; Pre-Draft Slots</strong>
-              <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
-                Matched by coach last name &amp; email; siblings grouped automatically
-              </span>
-            </div>
-
-            {coachKidSuggestions.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {coachKidSuggestions.map((s) => (
-                  <div
-                    key={s.teamId}
-                    style={{
-                      background: S5_BRAND.navySoft,
-                      border: `1px solid ${S5_BRAND.navyBorder}`,
-                      borderRadius: 10,
-                      padding: '10px 12px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 12,
-                      flexWrap: 'wrap',
-                      fontSize: 13,
-                    }}
-                  >
-                    <div>
-                      <strong>
-                        {teamNameById.get(s.teamId) ?? `Team ${s.teamSlotIndex}`} ({s.coachLabel})
-                      </strong>{' '}
-                      <span style={{ color: S5_BRAND.inkMuted }}>— matched by {s.matchedBy}: </span>
-                      {s.players.map((item, idx) => (
-                        <span key={item.player.id}>
-                          {idx > 0 ? ', ' : ''}
-                          <strong>{item.player.name}</strong> (R{item.suggestedRound}
-                          {item.isSiblingOfMatch ? ' · sibling' : ''})
-                        </span>
-                      ))}
-                    </div>
-                    {canRerank && (
-                      <button
-                        type="button"
-                        disabled={status.assignPreDraft.pending}
-                        onClick={async () => {
-                          setActionError(null);
-                          for (const item of s.players) {
-                            const res = await commands.assignPreDraft(item.suggestedRound, s.teamId, item.player.id);
-                            if (!res.ok) {
-                              setActionError(res.reason ?? `Could not pre-draft ${item.player.name}.`);
-                              break;
-                            }
-                          }
-                        }}
-                        style={smallPrimaryBtnStyle}
-                      >
-                        Confirm pre-draft
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <span style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>No unplaced coach’s kid matches found.</span>
-            )}
-
-            {preDraftEntries.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: 11, fontWeight: 700, color: S5_BRAND.inkMuted, letterSpacing: '0.04em' }}>
-                  PLACED PRE-DRAFT PICKS ({preDraftEntries.length})
-                </span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {preDraftEntries.map((e) => (
-                    <span
-                      key={e.slotKey}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        background: S5_BRAND.surfaceMuted,
-                        border: `1px solid ${S5_BRAND.border}`,
-                        borderRadius: 8,
-                        padding: '5px 10px',
-                        fontSize: 13,
-                      }}
-                    >
-                      <span>
-                        <strong>{poolById.get(e.playerId)?.name ?? e.playerId}</strong> ·{' '}
-                        {teamNameById.get(e.teamId) ?? e.teamId} (R{e.round})
-                      </span>
-                      {canRerank && (
-                        <button
-                          type="button"
-                          aria-label={`Remove pre-draft ${poolById.get(e.playerId)?.name ?? e.playerId}`}
-                          disabled={status.removePreDraft.pending}
-                          onClick={async () => {
-                            setActionError(null);
-                            const res = await commands.removePreDraft(e.slotKey);
-                            if (!res.ok) setActionError(res.reason ?? 'Could not remove pre-draft pick.');
-                          }}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: S5_BRAND.inkMuted,
-                            cursor: 'pointer',
-                            fontWeight: 700,
-                            padding: 0,
-                          }}
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
 
         {/* Filter chips + name filter + adjusted count */}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -917,7 +760,7 @@ export function PlayerDetailsScreen({
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                               {placement?.source === 'pre_draft' && (
                                 <span style={tagPill('#E0EAFF', '#1E3A8A')}>
-                                  Coach’s kid · {teamNameById.get(placement.teamId) ?? placement.teamId} (pre-draft R{placement.round})
+                                  Coach’s kid · {teamNameById.get(placement.teamId) ?? placement.teamId} · R{placement.round}
                                 </span>
                               )}
                               {siblings && (

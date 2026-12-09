@@ -4,6 +4,8 @@
  * and hook tests run against it until the real data layer lands.
  */
 import {
+  coachKidMoves,
+  type CoachKidPlacement,
   blankTeams,
   coachesCanSuggest,
   computeCoachLockAt,
@@ -288,6 +290,18 @@ export class MockBackend {
   private derive(d: MockDivisionData): DerivedDraftState {
     return deriveDraft(d.config, d.players, d.preDraft, d.picks);
   }
+  /** Same as `draftRepo`: coaches' kids follow the ranking (M). Mutates `d.preDraft`. */
+  private syncCoachKids(d: MockDivisionData, by: string, newKids: CoachKidPlacement[] = []): string[] {
+    if (d.picks.length > 0 || d.config.phase === 'drafting') return [];
+    const { remove, add, unplaced } = coachKidMoves(this.derive(d).pool, d.preDraft, d.config.rounds, newKids);
+    const removed = new Set(remove.map((r) => r.slotKey));
+    d.preDraft = [
+      ...d.preDraft.filter((p) => !removed.has(p.slotKey)),
+      ...add.map((a) => ({ slotKey: a.slotKey, round: a.round, teamId: a.teamId, playerId: a.playerId, by, at: this.now() })),
+    ];
+    return unplaced.map((k) => `${d.players.find((p) => p.id === k.playerId)?.name ?? k.playerId} doesn't fit on that team's board: every round is taken.`);
+  }
+
 
   private divisionCard(season: string, division: DivisionId): DivisionCard {
     return buildDivisionCard(season, division, this.divisions.get(divisionDocId(season, division)), this.now());
@@ -461,6 +475,16 @@ export class MockBackend {
           return ok();
         }),
 
+      placeCoachKids: (kids) =>
+        beforeDraft((d, v) => {
+          const taken = this.derive(d).takenPlayerIds;
+          for (const k of kids) {
+            if (!d.config.teams.some((t) => t.id === k.teamId)) return fail('Unknown team.');
+            if (!d.players.some((p) => p.id === k.playerId)) return fail('Unknown player.');
+          }
+          return ok(this.syncCoachKids(d, v.email, kids.filter((k) => !taken.has(k.playerId))));
+        }),
+
       removePreDraft: (slotKey) =>
         beforeDraft((d) => {
           const before = d.preDraft.length;
@@ -502,15 +526,15 @@ export class MockBackend {
         }),
 
       importPlayers: (players: Player[]) =>
-        beforeDraft((d) => {
+        beforeDraft((d, v) => {
           const byId = new Map(d.players.map((p) => [p.id, p]));
           for (const p of players) byId.set(p.id, p);
           d.players = [...byId.values()];
-          return ok();
+          return ok(this.syncCoachKids(d, v.email));
         }),
 
       updatePlayer: (playerId, patch: PlayerPatch) =>
-        manage((d) => {
+        manage((d, v) => {
           const i = d.players.findIndex((p) => p.id === playerId);
           if (i < 0) return fail('Unknown player.');
           if (d.config.phase === 'drafting') return fail('The draft has started; players are frozen.');
@@ -521,15 +545,15 @@ export class MockBackend {
           const next: Record<string, unknown> = { ...d.players[i], ...patch };
           for (const [k, v] of Object.entries(patch)) if (v === undefined) delete next[k]; // same as Firestore deleteField()
           d.players[i] = next as unknown as (typeof d.players)[number];
-          return ok();
+          return ok(this.syncCoachKids(d, v.email));
         }),
 
       deletePlayer: (playerId) =>
-        beforeDraft((d) => {
+        beforeDraft((d, v) => {
           if (this.derive(d).takenPlayerIds.has(playerId)) return fail('Remove the player from the board first.');
           const before = d.players.length;
           d.players = d.players.filter((p) => p.id !== playerId);
-          return d.players.length === before ? fail('Unknown player.') : ok();
+          return d.players.length === before ? fail('Unknown player.') : ok(this.syncCoachKids(d, v.email));
         }),
 
       setPlayerAdjustment: (playerId, adjustment, reason) =>
@@ -549,7 +573,7 @@ export class MockBackend {
             else delete next.adjustmentReason;
           }
           d.players[i] = next;
-          return ok();
+          return ok(this.syncCoachKids(d, v.email));
         }),
 
       submitRoundSuggestion: (playerId, suggestedRound, note) =>
