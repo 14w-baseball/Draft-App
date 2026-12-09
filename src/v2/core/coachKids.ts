@@ -81,6 +81,8 @@ export function coachKidMoves(
   const remove = current.filter((c) => planned.get(c.playerId)?.slotKey !== c.slotKey);
   const currentKeys = new Map(current.map((c) => [c.playerId, c.slotKey]));
   const add = plan.filter((p) => currentKeys.get(p.playerId) !== p.slotKey);
-  const unplaced = wanted.filter((k) => !planned.has(k.playerId));
+  // Kids no longer in the pool (not enrolled) just come off the board; they aren't "unplaced".
+  const inPool = new Set(pool.map((p) => p.id));
+  const unplaced = wanted.filter((k) => !planned.has(k.playerId) && inPool.has(k.playerId));
   return { remove, add, unplaced };
 }

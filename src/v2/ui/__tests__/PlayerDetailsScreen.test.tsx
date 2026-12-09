@@ -256,4 +256,53 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(screen.queryByRole('region', { name: 'Players import preview' })).toBeNull();
     expect(backend.draftSnapshot(MOCK_AAA_ID).backup!.players.length).toBe(before);
   });
+  it('uploads enrollment: matches names, fills Can’t play / Special needs, hides the not-enrolled, flags close names (M)', async () => {
+    let sheet: string[][] = [];
+    const { backend } = renderDetails({ phase: 'setup', coachesCanView: false, readSpreadsheet: async () => sheet });
+    const div = backend.division(MOCK_AAA_ID)!;
+    const [kept, renamed, dropped] = div.players;
+    renamed.name = 'Jonathan Testkid';
+    backend.tick();
+    const total = div.players.length;
+    const HEADER = 'Player First Name,Player Last Name,Division Name,Order Status,Unavailable Days,Special Needs,Parent Email';
+    sheet = [
+      HEADER,
+      ...div.players
+        .filter((p) => p.id !== renamed.id && p.id !== dropped.id)
+        .map((p) => {
+          const [first, ...last] = p.name.split(' ');
+          const extra = p.id === kept.id ? 'Tuesday,Inhaler' : ',';
+          return `${first},${last.join(' ')},AAA,Active,${extra},family@example.com`;
+        }),
+      'Jon,Testkid,AAA,Active,,,family@example.com',
+    ].map((r) => r.split(','));
+
+    fireEvent.change(screen.getByLabelText('Upload enrollment spreadsheet'), { target: { files: [new File(['x'], 'enrollment.csv')] } });
+    const preview = await screen.findByRole('region', { name: 'Enrollment preview' });
+    expect(within(preview).getByLabelText('Enrollment summary').textContent).toContain(`${total - 1} enrolled in AAA · ${total - 2} matched by name · 1 new (no evals)`);
+    expect(preview.textContent).toContain('2 players here aren’t enrolled');
+    fireEvent.click(within(preview).getByRole('button', { name: 'Apply enrollment' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Enrollment preview' })).toBeNull());
+
+    const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    expect(pool()).toHaveLength(total - 1);
+    expect(pool().some((p) => p.id === dropped.id || p.id === renamed.id)).toBe(false);
+    expect(pool().find((p) => p.id === kept.id)).toMatchObject({ unavailableDays: ['TUE'], specialNeeds: 'Inhaler' });
+    // No family contact data is stored.
+    expect(JSON.stringify(backend.division(MOCK_AAA_ID)!.players)).not.toContain('example.com');
+    const newCount = pool().filter((p) => p.newToDivision || p.name === 'Jon Testkid').length;
+    expect(screen.getByRole('button', { name: `New to AAA ${newCount}` })).toBeTruthy();
+    expect(screen.getByText(/2 evaluated players aren’t enrolled this season/)).toBeTruthy();
+    expect(screen.getByText('Name check')).toBeTruthy();
+
+    // "Same player": Jonathan's evals come back under the enrollment name; the duplicate goes.
+    fireEvent.click(screen.getByRole('button', { name: 'Check names (1)' }));
+    const checks = screen.getByRole('region', { name: 'Name checks' });
+    expect(checks.textContent).toContain('Jon Testkid (enrolled) — could be Jonathan Testkid');
+    fireEvent.click(within(checks).getByRole('button', { name: 'Same player' }));
+    await waitFor(() => expect(pool().find((p) => p.id === renamed.id)?.name).toBe('Jon Testkid'));
+    await waitFor(() => expect(pool()).toHaveLength(total - 1));
+    expect(pool().find((p) => p.id === renamed.id)!.rawOverall).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /Check names/ })).toBeNull();
+  });
 });

@@ -3,13 +3,21 @@ import {
   computeAdjustmentBetweenNeighbors,
   computeAdjustmentForTargetRound,
   DIVISION_LABELS,
+  enrollmentLoaded,
   formatDays,
+  isNewToDivision,
+  mergeNameCheck,
   mergeSeasonEvals,
+  nameChecks as findNameChecks,
+  parseEnrollmentCsv,
   parsePriorEvalSheet,
+  planEnrollment,
   priorSeasons,
   profileFor,
   scorePool,
   type BoardEntry,
+  type EnrollmentPlan,
+  type NameCheck,
   type Player,
   type Rating,
   type RoundSuggestion,
@@ -32,6 +40,13 @@ interface EvalImportPreview {
   warnings: string[];
   fileName: string;
   seasonId: string;
+}
+
+/** A parsed enrollment waiting for the commissioner to apply it. */
+interface EnrollmentPreview {
+  plan: EnrollmentPlan;
+  warnings: string[];
+  fileName: string;
 }
 
 /** How many past seasons the "which season is this sheet?" picker offers (a player can stay 4+ seasons). */
@@ -75,9 +90,12 @@ export function PlayerDetailsScreen({
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [suggestPlayerId, setSuggestPlayerId] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<EvalImportPreview | null>(null);
+  const [enrollmentPreview, setEnrollmentPreview] = useState<EnrollmentPreview | null>(null);
+  const [showNameChecks, setShowNameChecks] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const enrollmentInputRef = useRef<HTMLInputElement | null>(null);
 
   // Each player's rank from their evals alone, for the "Moved ↑3" tag (D13).
   const rawRankById = useMemo(() => {
@@ -175,7 +193,7 @@ export function PlayerDetailsScreen({
 
   // Filter counts
   const pool = derived.pool;
-  const newCount = pool.filter((p) => p.newToDivision).length;
+  const newCount = pool.filter(isNewToDivision).length;
   const siblingsCount = pool.filter((p) => siblingNamesByPlayerId.has(p.id)).length;
   const needsScoresCount = pool.filter((p) => p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval)).length;
   const openFlagsCount = roundSuggestions.filter((s) => s.status === 'open').length;
@@ -183,7 +201,7 @@ export function PlayerDetailsScreen({
 
   const q = search.trim().toLowerCase();
   const visiblePool = pool.filter((p) => {
-    if (filter === 'new' && !p.newToDivision) return false;
+    if (filter === 'new' && !isNewToDivision(p)) return false;
     if (filter === 'siblings' && !siblingNamesByPlayerId.has(p.id)) return false;
     if (filter === 'needs_scores' && !(p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval))) return false;
     if (q && !p.name.toLowerCase().includes(q)) return false;
@@ -288,6 +306,71 @@ export function PlayerDetailsScreen({
     }
   }
 
+  // Enrollment (M, PR C): who's playing this season, plus Can't play and Special needs.
+  const hasEnrollment = enrollmentLoaded(storedPlayers);
+  const notEnrolledCount = hasEnrollment ? storedPlayers.length - pool.length : 0;
+  const openNameChecks: NameCheck[] = isCommish ? findNameChecks(storedPlayers) : [];
+  const nameCheckById = new Map(openNameChecks.map((c) => [c.enrolled.id, c]));
+
+  async function handleEnrollmentFileChange(ev: ChangeEvent<HTMLInputElement>) {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file || !readSpreadsheet) return;
+    setActionError(null);
+    try {
+      const rows = await readSpreadsheet(file);
+      const parsed = parseEnrollmentCsv(rows);
+      const plan = planEnrollment(storedPlayers, parsed.records, config.division);
+      if (plan.enrolled === 0) {
+        setActionError(
+          `${file.name}: no ${DIVISION_LABELS[config.division]} players found, so nothing was imported.` +
+            (parsed.warnings[0] ? ` ${parsed.warnings[0]}` : ''),
+        );
+        return;
+      }
+      setEnrollmentPreview({ plan, warnings: parsed.warnings, fileName: file.name });
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Could not read the enrollment file.');
+    }
+  }
+
+  async function confirmEnrollment() {
+    if (!enrollmentPreview) return;
+    setActionError(null);
+    if (enrollmentPreview.plan.players.length > 0) {
+      const res = await commands.importPlayers(enrollmentPreview.plan.players);
+      if (!res.ok) {
+        setActionError(res.reason ?? 'Could not apply the enrollment.');
+        return;
+      }
+    }
+    setEnrollmentPreview(null);
+  }
+
+  /** "Same player": the eval player takes the enrollment's name and details; the duplicate goes. */
+  async function resolveNameCheckSame(check: NameCheck) {
+    setActionError(null);
+    if (placementByPlayerId.has(check.enrolled.id)) {
+      setActionError(`Take ${check.enrolled.name} off the board first.`);
+      return;
+    }
+    const res = await commands.importPlayers([mergeNameCheck(check)]);
+    if (!res.ok) {
+      setActionError(res.reason ?? 'Could not link the names.');
+      return;
+    }
+    const del = await commands.deletePlayer(check.enrolled.id);
+    if (!del.ok) setActionError(del.reason ?? `Linked, but could not remove the extra ${check.enrolled.name}.`);
+  }
+
+  async function resolveNameCheckDifferent(check: NameCheck) {
+    setActionError(null);
+    const res = await commands.updatePlayer(check.enrolled.id, {
+      notSameAs: [...(check.enrolled.notSameAs ?? []), check.evaluated.id],
+    });
+    if (!res.ok) setActionError(res.reason ?? 'Could not save.');
+  }
+
   async function confirmPlayersImport() {
     if (!importMerge) return;
     setActionError(null);
@@ -374,6 +457,21 @@ export function PlayerDetailsScreen({
                   style={secondaryButtonStyle}
                 >
                   Import evals
+                </button>
+                <input
+                  ref={enrollmentInputRef}
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  aria-label="Upload enrollment spreadsheet"
+                  onChange={(ev) => void handleEnrollmentFileChange(ev)}
+                  style={{ display: 'none' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => enrollmentInputRef.current?.click()}
+                  style={secondaryButtonStyle}
+                >
+                  {hasEnrollment ? 'Update enrollment' : 'Upload enrollment'}
                 </button>
               </>
             )}
@@ -518,6 +616,70 @@ export function PlayerDetailsScreen({
           </div>
         )}
 
+        {/* Enrollment preview */}
+        {enrollmentPreview && (
+          <div
+            role="region"
+            aria-label="Enrollment preview"
+            style={{
+              background: S5_BRAND.navySoft,
+              border: `1px solid ${S5_BRAND.navyBorder}`,
+              borderRadius: 12,
+              padding: '12px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 13,
+              color: S5_BRAND.navyDark,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span aria-label="Enrollment summary">
+                  <strong>{enrollmentPreview.fileName}</strong> · {enrollmentPreview.plan.enrolled} enrolled in{' '}
+                  {DIVISION_LABELS[config.division]} · {enrollmentPreview.plan.matched} matched by name ·{' '}
+                  {enrollmentPreview.plan.added} new (no evals)
+                </span>
+                {enrollmentPreview.plan.notEnrolled.length > 0 && (
+                  <span>
+                    {enrollmentPreview.plan.notEnrolled.length} player
+                    {enrollmentPreview.plan.notEnrolled.length === 1 ? ' here isn’t' : 's here aren’t'} enrolled: they’ll be
+                    hidden from the draft (their evals are kept).
+                    {enrollmentPreview.plan.notEnrolled.some((p) => placementByPlayerId.has(p.id)) &&
+                      ` On the board now, will come off: ${enrollmentPreview.plan.notEnrolled
+                        .filter((p) => placementByPlayerId.has(p.id))
+                        .map((p) => p.name)
+                        .join(', ')}.`}
+                  </span>
+                )}
+                <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
+                  Enrollment fills Can’t play and Special needs. Names that are close but not the same show up in Check names.
+                </span>
+              </span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  disabled={status.importPlayers.pending}
+                  onClick={() => void confirmEnrollment()}
+                  style={smallPrimaryBtnStyle}
+                >
+                  Apply enrollment
+                </button>
+                <button type="button" onClick={() => setEnrollmentPreview(null)} style={smallSecondaryBtnStyle}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+            {enrollmentPreview.warnings.length > 0 && (
+              <ul style={{ margin: 0, paddingLeft: 18, color: S5_BRAND.warnOrangeDark }}>
+                {enrollmentPreview.warnings.map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {/* Commissioner utility toggles: Most-Flagged Inbox + Coach's Kid Auto-Suggest / Pre-Draft */}
         {isCommish && (
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -535,6 +697,25 @@ export function PlayerDetailsScreen({
               >
                 Coach flags ({openFlagsCount} open)
               </button>
+            )}
+            {openNameChecks.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={showNameChecks}
+                onClick={() => setShowNameChecks((v) => !v)}
+                style={{
+                  ...secondaryButtonStyle,
+                  borderColor: S5_BRAND.warnOrangeBorder,
+                  background: showNameChecks ? S5_BRAND.navySoft : S5_BRAND.surface,
+                }}
+              >
+                Check names ({openNameChecks.length})
+              </button>
+            )}
+            {notEnrolledCount > 0 && (
+              <span style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
+                {notEnrolledCount} evaluated player{notEnrolledCount === 1 ? ' isn’t' : 's aren’t'} enrolled this season (hidden).
+              </span>
             )}
 
           </div>
@@ -557,6 +738,52 @@ export function PlayerDetailsScreen({
           />
         )}
 
+
+        {isCommish && showNameChecks && openNameChecks.length > 0 && (
+          <div
+            role="region"
+            aria-label="Name checks"
+            style={{
+              background: S5_BRAND.surface,
+              border: `1px solid ${S5_BRAND.warnOrangeBorder}`,
+              borderRadius: 12,
+              padding: '12px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 13,
+            }}
+          >
+            <span style={{ color: S5_BRAND.inkMuted }}>
+              Enrolled with no evals, but close to the name of an evaluated player who isn’t enrolled. Same kid? Their evals
+              come back and the enrollment name is kept.
+            </span>
+            {openNameChecks.map((c) => (
+              <div key={c.enrolled.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span>
+                  <strong>{c.enrolled.name}</strong> (enrolled) — could be <strong>{c.evaluated.name}</strong> (
+                  {c.evaluated.scoreSource ?? 'evals'})
+                </span>
+                <button
+                  type="button"
+                  disabled={!canRerank || status.importPlayers.pending || status.deletePlayer.pending}
+                  onClick={() => void resolveNameCheckSame(c)}
+                  style={smallPrimaryBtnStyle}
+                >
+                  Same player
+                </button>
+                <button
+                  type="button"
+                  disabled={!canEditPlayer || status.updatePlayer.pending}
+                  onClick={() => void resolveNameCheckDifferent(c)}
+                  style={smallSecondaryBtnStyle}
+                >
+                  Different players
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Filter chips + name filter + adjusted count */}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -766,7 +993,15 @@ export function PlayerDetailsScreen({
                               {siblings && (
                                 <span style={tagPill(S5_BRAND.siblingBg, S5_BRAND.siblingFg)}>* Sibling of {siblings.join(', ')}</span>
                               )}
-                              {p.newToDivision && <span style={tagPill('#E0EAFF', '#1E3A8A')}>New</span>}
+                              {isNewToDivision(p) && <span style={tagPill('#E0EAFF', '#1E3A8A')}>New</span>}
+                              {nameCheckById.has(p.id) && (
+                                <span
+                                  style={tagPill(S5_BRAND.warnOrangeBg, S5_BRAND.warnOrangeDark)}
+                                  title={`Could be ${nameCheckById.get(p.id)!.evaluated.name}: see Check names`}
+                                >
+                                  Name check
+                                </span>
+                              )}
                               {p.rawOverall === null && (
                                 <span style={tagPill(S5_BRAND.warnRedBg, S5_BRAND.warnRed)}>Missing scores</span>
                               )}

@@ -85,7 +85,9 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.find((e) => e.playerId === a.id)?.round).toBe(last));
     expect(backend.division(MOCK_AAA_ID)!.players.find((p) => p.id === a.id)?.adjustmentReason).toMatch(/board set up/);
 
-    fireEvent.click(within(dialog).getByRole('button', { name: `Remove ${b.name} from the board` }));
+    const removeB = within(dialog).getByRole('button', { name: `Remove ${b.name} from the board` }) as HTMLButtonElement;
+    await waitFor(() => expect(removeB.disabled).toBe(false));
+    fireEvent.click(removeB);
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.some((e) => e.playerId === b.id)).toBe(false));
   });
 });

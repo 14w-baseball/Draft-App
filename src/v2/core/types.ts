@@ -89,6 +89,13 @@ export interface Player {
   scoreSource?: string;
   /** Season whose eval ratings are in effect, e.g. "2026_SPRING"; the newest imported season wins. */
   evalSeasonId?: string;
+  /**
+   * Set by the season's enrollment upload (`planEnrollment`): `false` keeps the player's data
+   * but leaves them out of the draft pool. Unset everywhere until enrollment is uploaded.
+   */
+  enrolled?: boolean;
+  /** Eval players the commissioner said are not this enrolled kid (dismissed name checks). */
+  notSameAs?: string[];
 }
 
 /** A player with every derived score. Computed fresh from the full pool; never stored. */
