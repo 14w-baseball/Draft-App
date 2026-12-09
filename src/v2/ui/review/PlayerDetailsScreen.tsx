@@ -204,7 +204,7 @@ export function PlayerDetailsScreen({
   const adjustedCount = pool.filter((p) => typeof p.commishAdjustment === 'number' && p.commishAdjustment !== 0).length;
 
   const q = search.trim().toLowerCase();
-  const matchesSearch = useMemo(() => detailsSearchMatcher(q), [q]);
+  const matchesSearch = detailsSearchMatcher(q); // not a hook: this runs after the early returns
   const visiblePool = pool.filter((p) => {
     if (filter === 'new' && !isNewToDivision(p)) return false;
     if (filter === 'siblings' && !siblingNamesByPlayerId.has(p.id)) return false;
