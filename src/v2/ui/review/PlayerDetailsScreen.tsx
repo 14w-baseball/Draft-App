@@ -9,6 +9,7 @@ import {
   isNewToDivision,
   mergeNameCheck,
   mergeSeasonEvals,
+  seasonOrder,
   nameChecks as findNameChecks,
   parseEnrollmentCsv,
   parsePriorEvalSheet,
@@ -416,10 +417,16 @@ export function PlayerDetailsScreen({
     ...(showCantPlay || showSpecialNeeds
       ? [{ label: 'ENROLLMENT', cols: [...(showCantPlay ? ['Can’t play'] : []), ...(showSpecialNeeds ? ['Special needs'] : [])], sub: true }]
       : []),
-    { label: 'RANKING', cols: ['Overall', 'Proj. Rd', 'Scores from'] },
-    { label: canRerank ? 'MOVE' : canCoachSuggest ? 'SUGGEST' : 'STATUS', cols: ['—'] },
   ];
   const columnCount = headerGroups.reduce((n, g) => n + g.cols.length, 0);
+  // Move (commissioner) / Suggest (coach) sits right after the name, pinned with it.
+  const actionLabel = canRerank ? 'MOVE' : canCoachSuggest ? 'SUGGEST' : isCommish ? 'EDIT' : 'STATUS';
+  const actionColW = canRerank ? 196 : canCoachSuggest ? 176 : isCommish ? 70 : 96;
+  // "Spring 2025 evals" tag only when a player's evals are older than the newest season loaded.
+  const newestEvalSeason = pool.reduce<string | undefined>(
+    (best, p) => (p.evalSeasonId && (!best || seasonOrder(p.evalSeasonId) > seasonOrder(best)) ? p.evalSeasonId : best),
+    undefined,
+  );
 
   return (
     <div style={pageStyle}>
@@ -867,8 +874,14 @@ export function PlayerDetailsScreen({
             <thead>
               <tr>
                 <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(0, RANK_COL_W), textAlign: 'left' }}>#</th>
-                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), textAlign: 'left', borderRight: `2px solid ${S5_BRAND.border}` }}>
+                <th rowSpan={2} style={{ ...thStyle, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), textAlign: 'left' }}>
                   PLAYER
+                </th>
+                <th
+                  rowSpan={2}
+                  style={{ ...thStyle, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), textAlign: 'left', borderRight: `2px solid ${S5_BRAND.border}` }}
+                >
+                  {actionLabel}
                 </th>
                 {headerGroups.map((g) =>
                   g.cols.length === 1 && !g.sub ? (
@@ -897,7 +910,7 @@ export function PlayerDetailsScreen({
             <tbody>
               {groupedRounds.length === 0 && (
                 <tr>
-                  <td colSpan={2 + columnCount} style={{ padding: '24px 16px', color: S5_BRAND.inkMuted }}>
+                  <td colSpan={3 + columnCount} style={{ padding: '24px 16px', color: S5_BRAND.inkMuted }}>
                     No players match this filter.
                   </td>
                 </tr>
@@ -909,9 +922,9 @@ export function PlayerDetailsScreen({
                 return [
                   <tr key={`round-${group.round}`}>
                     <td
-                      colSpan={2}
+                      colSpan={3}
                       style={{
-                        ...pinnedStyle(0, RANK_COL_W + PLAYER_COL_W),
+                        ...pinnedStyle(0, RANK_COL_W + PLAYER_COL_W + actionColW),
                         padding: '6px 10px',
                         background: S5_BRAND.navySoft,
                         borderBottom: `1px solid ${S5_BRAND.border}`,
@@ -987,7 +1000,7 @@ export function PlayerDetailsScreen({
                         </td>
 
                         {/* Player + tags */}
-                        <td style={{ ...cell, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W), borderRight: `2px solid ${S5_BRAND.border}` }}>
+                        <td style={{ ...cell, ...pinnedStyle(RANK_COL_W, PLAYER_COL_W) }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                             <span style={{ fontSize: 14, fontWeight: 700 }}>{p.name}</span>
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
@@ -1000,6 +1013,11 @@ export function PlayerDetailsScreen({
                                 <span style={tagPill(S5_BRAND.siblingBg, S5_BRAND.siblingFg)}>* Sibling of {siblings.join(', ')}</span>
                               )}
                               {isNewToDivision(p) && <span style={tagPill('#E0EAFF', '#1E3A8A')}>New</span>}
+                              {newestEvalSeason && p.evalSeasonId && p.evalSeasonId !== newestEvalSeason && p.scoreSource && (
+                                <span style={tagPill('#F3F4F6', '#374151')} title="Evals from an older season">
+                                  {p.scoreSource}
+                                </span>
+                              )}
                               {nameCheckById.has(p.id) && (
                                 <span
                                   style={tagPill(S5_BRAND.warnOrangeBg, S5_BRAND.warnOrangeDark)}
@@ -1033,53 +1051,8 @@ export function PlayerDetailsScreen({
                           </div>
                         </td>
 
-                        {/* Eval sheet columns, in the sheet's order */}
-                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.powerH)}</td>
-                        <td style={{ ...cell, ...num }}>{rating(p.contactH)}</td>
-                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.infieldF)}</td>
-                        <td style={{ ...cell, ...num }}>{rating(p.outfieldF)}</td>
-                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.accuracyT)}</td>
-                        <td style={{ ...cell, ...num }}>{rating(p.powerT)}</td>
-                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.speedB)}</td>
-                        <td style={{ ...cell, ...num }}>{rating(p.aggrB)}</td>
-                        {profile.hasPitching && (
-                          <>
-                            <td style={{ ...cell, ...groupEdge, color: p.needsPitchingEval ? S5_BRAND.warnOrangeDark : S5_BRAND.ink }}>
-                              <div style={{ width: 96, whiteSpace: 'normal', lineHeight: 1.3 }}>{p.pitcherStatus?.trim() || '—'}</div>
-                            </td>
-                            <td style={{ ...cell, ...num }}>{rating(p.speedP)}</td>
-                            <td style={{ ...cell, ...num }}>{rating(p.strikesP)}</td>
-                          </>
-                        )}
-                        {profile.hasCatching && <td style={{ ...cell, ...num, ...groupEdge }}>{p.isCatcher ? 'Yes' : 'No'}</td>}
-                        <td style={{ ...cell, ...groupEdge }}>{p.awareness?.trim() || '—'}</td>
-                        <td style={{ ...cell }}>{p.maturity?.trim() || '—'}</td>
-                        <td style={{ ...cell, ...groupEdge, whiteSpace: 'nowrap' }}>{p.potentialFieldPosition?.trim() || '—'}</td>
-                        <td style={{ ...cell, ...groupEdge }}>
-                          <div style={{ width: 340, whiteSpace: 'normal', lineHeight: 1.4 }}>{p.notes?.trim() || '—'}</div>
-                        </td>
-
-                        {/* Enrollment columns: only once enrollment data is in */}
-                        {showCantPlay && (
-                          <td style={{ ...cell, ...groupEdge, whiteSpace: 'nowrap' }}>
-                            {p.unavailableDays.length > 0 ? formatDays(p.unavailableDays) : '—'}
-                          </td>
-                        )}
-                        {showSpecialNeeds && (
-                          <td style={{ ...cell, ...(showCantPlay ? {} : groupEdge), color: p.specialNeeds ? S5_BRAND.warnRed : S5_BRAND.ink }}>
-                            <div style={{ width: 200, whiteSpace: 'normal', lineHeight: 1.4 }}>{p.specialNeeds?.trim() || '—'}</div>
-                          </td>
-                        )}
-
-                        {/* Ranking */}
-                        <td style={{ ...cell, ...num, ...groupEdge, fontWeight: 700 }}>
-                          {p.effectiveRating !== null ? p.effectiveRating.toFixed(2) : '—'}
-                        </td>
-                        <td style={{ ...cell, ...num, fontWeight: 700 }}>R{p.fullPoolProjectedRound}</td>
-                        <td style={{ ...cell, whiteSpace: 'nowrap', fontSize: 12, color: '#374151' }}>{p.scoreSource || '—'}</td>
-
-                        {/* Actions */}
-                        <td style={{ ...cell, ...groupEdge }}>
+                        {/* Move / Suggest: pinned next to the name */}
+                        <td style={{ ...cell, ...pinnedStyle(RANK_COL_W + PLAYER_COL_W, actionColW), borderRight: `2px solid ${S5_BRAND.border}` }}>
                           <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'nowrap' }}>
                             {canRerank && p.rawOverall !== null && (
                               <>
@@ -1240,6 +1213,46 @@ export function PlayerDetailsScreen({
                             )}
                           </div>
                         </td>
+
+                        {/* Eval sheet columns, in the sheet's order */}
+                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.powerH)}</td>
+                        <td style={{ ...cell, ...num }}>{rating(p.contactH)}</td>
+                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.infieldF)}</td>
+                        <td style={{ ...cell, ...num }}>{rating(p.outfieldF)}</td>
+                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.accuracyT)}</td>
+                        <td style={{ ...cell, ...num }}>{rating(p.powerT)}</td>
+                        <td style={{ ...cell, ...num, ...groupEdge }}>{rating(p.speedB)}</td>
+                        <td style={{ ...cell, ...num }}>{rating(p.aggrB)}</td>
+                        {profile.hasPitching && (
+                          <>
+                            <td style={{ ...cell, ...groupEdge, color: p.needsPitchingEval ? S5_BRAND.warnOrangeDark : S5_BRAND.ink }}>
+                              <div style={{ width: 96, whiteSpace: 'normal', lineHeight: 1.3 }}>{p.pitcherStatus?.trim() || '—'}</div>
+                            </td>
+                            <td style={{ ...cell, ...num }}>{rating(p.speedP)}</td>
+                            <td style={{ ...cell, ...num }}>{rating(p.strikesP)}</td>
+                          </>
+                        )}
+                        {profile.hasCatching && <td style={{ ...cell, ...num, ...groupEdge }}>{p.isCatcher ? 'Yes' : 'No'}</td>}
+                        <td style={{ ...cell, ...groupEdge }}>{p.awareness?.trim() || '—'}</td>
+                        <td style={{ ...cell }}>{p.maturity?.trim() || '—'}</td>
+                        <td style={{ ...cell, ...groupEdge, whiteSpace: 'nowrap' }}>{p.potentialFieldPosition?.trim() || '—'}</td>
+                        <td style={{ ...cell, ...groupEdge }}>
+                          <ClampedNote text={p.notes?.trim() ?? ''} />
+                        </td>
+
+                        {/* Enrollment columns: only once enrollment data is in */}
+                        {showCantPlay && (
+                          <td style={{ ...cell, ...groupEdge, whiteSpace: 'nowrap' }}>
+                            {p.unavailableDays.length > 0 ? formatDays(p.unavailableDays) : '—'}
+                          </td>
+                        )}
+                        {showSpecialNeeds && (
+                          <td style={{ ...cell, ...(showCantPlay ? {} : groupEdge), color: p.specialNeeds ? S5_BRAND.warnRed : S5_BRAND.ink }}>
+                            <div style={{ width: 200, whiteSpace: 'normal', lineHeight: 1.4 }}>{p.specialNeeds?.trim() || '—'}</div>
+                          </td>
+                        )}
+
+
                       </tr>
                     );
                   }),
@@ -1295,6 +1308,36 @@ export function PlayerDetailsScreen({
           }}
           onClose={() => setSuggestPlayerId(null)}
         />
+      )}
+    </div>
+  );
+}
+
+/** Notes cut to 3 lines; "more" opens that one note in place, and hovering shows it all. */
+function ClampedNote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return <div style={{ width: 340 }}>—</div>;
+  const long = text.length > 150 || text.split('\n').length > 3;
+  return (
+    <div style={{ width: 340, whiteSpace: 'normal', lineHeight: 1.4 }}>
+      <div
+        title={long && !open ? text : undefined}
+        style={
+          long && !open
+            ? { display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }
+            : undefined
+        }
+      >
+        {text}
+      </div>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          style={{ border: 'none', background: 'none', padding: 0, font: 'inherit', fontSize: 12, fontWeight: 600, color: S5_BRAND.navy, cursor: 'pointer' }}
+        >
+          {open ? 'less' : 'more'}
+        </button>
       )}
     </div>
   );

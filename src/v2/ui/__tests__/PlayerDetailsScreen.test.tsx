@@ -97,10 +97,11 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     const groups = within(table)
       .getAllByRole('columnheader')
       .map((h) => h.textContent);
-    const order = ['#', 'PLAYER', 'HITTING', 'FIELDING', 'THROWING', 'BASERUNNING', 'PITCHING', 'CATCHING', 'GAME IQ', 'FIELD POSITION', 'NOTES', 'RANKING'];
+    const order = ['#', 'PLAYER', 'MOVE', 'HITTING', 'FIELDING', 'THROWING', 'BASERUNNING', 'PITCHING', 'CATCHING', 'GAME IQ', 'FIELD POSITION', 'NOTES'];
     const idx = order.map((g) => groups.indexOf(g));
     expect(idx.every((i) => i >= 0)).toBe(true);
     expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+    for (const gone of ['RANKING', 'Overall', 'Proj. Rd', 'Scores from']) expect(groups).not.toContain(gone);
     for (const sub of ['Power', 'Contact', 'Infield', 'Outfield', 'Accuracy', 'Aggr.', 'Pitcher', 'Strikes', 'Catcher', 'Awareness', 'Maturity']) {
       expect(groups).toContain(sub);
     }
