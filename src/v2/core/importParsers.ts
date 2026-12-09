@@ -1269,6 +1269,20 @@ function parseTeamSlotNumber(raw: string): number | null {
  * and a Practice Day column. Any group header row above it (e.g. "Head Coach") is skipped.
  * Phone columns are never read. Returns `null` when the sheet isn't in this layout.
  */
+const TEAM_NUMBER_HEADER = (h: string) =>
+  h === 'team' || h === '#' || h === 'slot' || /^team\s*(#|number|num|no\.?)$/.test(h);
+
+/** A "First Name … Email" header row (first 10 rows) that has no Team # column. */
+function looksLikeTeamPerRowSheet(grid: string[][]): boolean {
+  for (let i = 0; i < Math.min(grid.length, 10); i++) {
+    const h = grid[i].map(normalizeHeader);
+    if (h.some((x) => x === 'first name' || x === 'first') && h.some((x) => x.includes('email'))) {
+      return !h.some(TEAM_NUMBER_HEADER);
+    }
+  }
+  return false;
+}
+
 function parseTeamPerRowSheet(grid: string[][], options: ParseTeamsCoachesOptions): TeamsImportResult | null {
   let headerIdx = -1;
   for (let i = 0; i < Math.min(grid.length, 10); i++) {
@@ -1280,7 +1294,12 @@ function parseTeamPerRowSheet(grid: string[][], options: ParseTeamsCoachesOption
   }
   if (headerIdx === -1) return null;
   const headers = grid[headerIdx].map(normalizeHeader);
-  const colDay = headers.findIndex((x) => x.includes('practice') || x === 'day');
+  const isDayHeader = (x: string) => x.includes('practice') || x === 'day';
+  let colDay = headers.findIndex(isDayHeader);
+  // Excel: PRACTICE DAY merged down across both header rows leaves the lower row's cell blank.
+  if (colDay === -1 && headerIdx > 0) {
+    colDay = grid[headerIdx - 1].map(normalizeHeader).findIndex((x, i) => isDayHeader(x) && !headers[i]);
+  }
 
   // Coach blocks: each First Name column starts one; its Last Name and Email follow before the next.
   interface Block { first: number; last: number; email: number }
@@ -1375,6 +1394,13 @@ export function parseTeamsCoachesSheet(
 
   if (grid.length === 0) {
     return { teams: [], coachCount: 0, practiceDayCount: 0, warnings, skippedRowCount: 0 };
+  }
+
+  // One row per team, coaches side by side (Head Coach | Co-Coach | Practice Day), no Team # column.
+  // Checked first, so a title row like "AAA Teams & Coaches" can't pass for the Team # header.
+  if (looksLikeTeamPerRowSheet(grid)) {
+    const paired = parseTeamPerRowSheet(grid, options);
+    if (paired) return paired;
   }
 
   let headerIdx = -1;

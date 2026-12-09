@@ -852,6 +852,30 @@ describe('parseTeamsCoachesSheet: one row per team, coaches side by side (league
       ]),
     );
   });
+
+  it('is not fooled by a title row that mentions teams and coaches', () => {
+    const titled = [['AAA Teams & Coaches', '', '', '', '', '', '', '', 'Team Practice Day'], ...grid];
+    const result = parseTeamsCoachesSheet(titled, { generateId: makeSequentialIdGen('team') });
+    expect(result.teams.map((t) => [t.slotIndex, t.practiceDay])).toEqual([
+      [1, 'THU'],
+      [2, 'TUE'],
+      [3, 'MON'],
+    ]);
+    expect(result.warnings.some((w) => /Team #/.test(w))).toBe(false);
+  });
+
+  it('reads the practice day when PRACTICE DAY is merged down across both header rows', () => {
+    const merged = grid.map((row, i) => (i === 1 ? [...row.slice(0, 8), ''] : row));
+    const result = parseTeamsCoachesSheet(merged, { generateId: makeSequentialIdGen('team') });
+    expect(result.teams.map((t) => t.practiceDay)).toEqual(['THU', 'TUE', 'MON']);
+    expect(result.practiceDayCount).toBe(2);
+  });
+
+  it('still uses the Team # layout when a Team # column is present next to First Name / Email', () => {
+    const csv = ['Team #,Practice day,First Name,Last Name,Email', '2,Wed,Avery,Testcoach,avery@example.com'].join('\n');
+    const result = parseTeamsCoachesSheet(csv, { generateId: makeSequentialIdGen('team') });
+    expect(result.teams.map((t) => [t.slotIndex, t.practiceDay])).toEqual([[2, 'WED']]);
+  });
 });
 
 describe('parseTeamsCoachesSheet (D17)', () => {
