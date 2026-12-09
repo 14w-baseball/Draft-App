@@ -39,8 +39,7 @@ describe('LeagueHQScreen (D23)', () => {
 
   it('renders 4 division cards, 5-step stage bar, roster + team counts, commissioners, and league admins', () => {
     const onOpenDivision = vi.fn();
-    const onOpenDivisionSettings = vi.fn();
-    renderHQ(MOCK_SUPER_ADMIN, { onOpenDivision, onOpenDivisionSettings });
+    renderHQ(MOCK_SUPER_ADMIN, { onOpenDivision });
 
     expect(screen.getByText('LEAGUE ADMIN')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'League HQ · Spring 2027' })).toBeTruthy();
@@ -55,8 +54,7 @@ describe('LeagueHQScreen (D23)', () => {
     fireEvent.click(within(aaaCard).getByRole('button', { name: 'Open AAA ›' }));
     expect(onOpenDivision).toHaveBeenCalledWith(MOCK_AAA_ID);
 
-    fireEvent.click(within(aaaCard).getByRole('button', { name: 'Division settings' }));
-    expect(onOpenDivisionSettings).toHaveBeenCalledWith(MOCK_AAA_ID);
+    expect(within(aaaCard).queryByRole('button', { name: 'Division settings' })).toBeNull();
 
     const adminsFooter = screen.getByLabelText('League admins');
     expect(within(adminsFooter).getByText(MOCK_SUPER_ADMIN)).toBeTruthy();
@@ -68,7 +66,14 @@ describe('LeagueHQScreen (D23)', () => {
     // Create Majors division
     const majorsCard = screen.getByRole('region', { name: 'Majors division' });
     fireEvent.click(within(majorsCard).getByRole('button', { name: '+ Create Majors division' }));
-    await waitFor(() => expect(within(majorsCard).getByText('0 players · 0 teams')).toBeTruthy());
+    fireEvent.change(within(majorsCard).getByLabelText('Majors number of teams'), { target: { value: '8' } });
+    fireEvent.change(within(majorsCard).getByLabelText('Majors rounds'), { target: { value: '12' } });
+    fireEvent.change(within(majorsCard).getByLabelText('New Majors commissioner name'), { target: { value: 'Maj Commish' } });
+    fireEvent.change(within(majorsCard).getByLabelText('New Majors commissioner email'), { target: { value: 'Maj@Example.com' } });
+    fireEvent.click(within(majorsCard).getByRole('button', { name: 'Create Majors' }));
+    await waitFor(() => expect(within(majorsCard).getByText('0 players · 8 teams')).toBeTruthy());
+    expect(within(majorsCard).getByText('Maj Commish')).toBeTruthy();
+    expect(within(majorsCard).getByText('maj@example.com')).toBeTruthy();
 
     // Add a commissioner to AAA
     const aaaCard = screen.getByRole('region', { name: 'AAA division' });
@@ -96,5 +101,26 @@ describe('LeagueHQScreen (D23)', () => {
     fireEvent.change(screen.getByLabelText('Season term'), { target: { value: 'FALL' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create season' }));
     await waitFor(() => expect(screen.getByRole('heading', { name: 'League HQ · Fall 2028' })).toBeTruthy());
+  });
+
+  it('sets draft night once for the season and every division follows it', async () => {
+    const { backend } = renderHQ(MOCK_SUPER_ADMIN);
+    const strip = screen.getByRole('region', { name: 'Season draft night' });
+    expect(within(strip).getByText('Not scheduled yet')).toBeTruthy();
+    fireEvent.click(within(strip).getByRole('button', { name: 'Set draft time' }));
+    const dialog = screen.getByRole('dialog', { name: 'Draft date and time' });
+    fireEvent.change(within(dialog).getByLabelText('Draft date and time'), { target: { value: '2027-03-06T18:00' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save draft time' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const draftAt = new Date('2027-03-06T18:00').getTime();
+    expect(backend.leagueSnapshot().seasons[0].draftAt).toBe(draftAt);
+
+    // A division created afterwards gets the same draft time.
+    const ponyCard = screen.getByRole('region', { name: 'Pony division' });
+    fireEvent.click(within(ponyCard).getByRole('button', { name: '+ Create Pony division' }));
+    fireEvent.change(within(ponyCard).getByLabelText('Pony number of teams'), { target: { value: '6' } });
+    fireEvent.click(within(ponyCard).getByRole('button', { name: 'Create Pony' }));
+    await waitFor(() => expect(within(ponyCard).getByText('0 players · 6 teams')).toBeTruthy());
+    expect(within(screen.getByRole('region', { name: 'AAA division' })).queryByText('Not scheduled')).toBeNull();
   });
 });
