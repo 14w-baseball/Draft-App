@@ -160,14 +160,3 @@ export function parseDetailsSearch(raw: string): Test[] {
 export function matchesDetailsSearch(player: ScoredPlayer, query: string, ctx: DetailsSearchContext): boolean {
   return parseDetailsSearch(query).every((t) => t(player, ctx));
 }
-
-/** Shown under the "?" next to the search box. */
-export const DETAILS_SEARCH_HELP: ReadonlyArray<[string, string]> = [
-  ['pitcher · pitched · can pitch · cannot pitch', 'pitching'],
-  ['catcher · new · sibling · moved · needs scores · special needs', 'tags'],
-  ['r2 · round 2', 'projected round'],
-  ['tue · not tue', 'free Tuesday · can’t play Tuesday'],
-  ['power 5 · contact 4+ · speed 3- · 4+', 'scores (4+ = any score 4 or more)'],
-  ['arm · accuracy · infield · outfield · aggr · velo · strikes', 'other score words'],
-  ['anything else', 'name, notes, position, Game IQ'],
-];

@@ -31,7 +31,7 @@ import { PlayerEditModal } from './PlayerEditModal';
 import {
   StageWorkflowBar,
 } from './StageWorkflowBar';
-import { DETAILS_SEARCH_HELP, matchesDetailsSearch } from './detailsSearch';
+import { matchesDetailsSearch } from './detailsSearch';
 import { MostFlaggedInbox, SuggestRoundModal } from './SuggestionsDrawer';
 
 /** Reads an uploaded .csv/.xlsx into rows (the entry point supplies the `data` layer's reader). */
@@ -846,55 +846,6 @@ export function PlayerDetailsScreen({
               minWidth: 340,
             }}
           />
-          <details style={{ position: 'relative', fontSize: 13 }}>
-            <summary
-              aria-label="Search help"
-              style={{
-                listStyle: 'none',
-                cursor: 'pointer',
-                width: 28,
-                height: 28,
-                borderRadius: 999,
-                border: `1.5px solid ${S5_BRAND.borderStrong}`,
-                display: 'grid',
-                placeItems: 'center',
-                fontWeight: 700,
-                color: S5_BRAND.inkMuted,
-                background: S5_BRAND.surface,
-              }}
-            >
-              ?
-            </summary>
-            <div
-              role="note"
-              style={{
-                position: 'absolute',
-                zIndex: 10,
-                top: 34,
-                left: -160,
-                width: 560,
-                maxWidth: 'calc(100vw - 32px)',
-                background: S5_BRAND.surface,
-                border: `1px solid ${S5_BRAND.border}`,
-                borderRadius: 10,
-                boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
-                padding: '10px 12px',
-                display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)',
-                gap: '6px 12px',
-              }}
-            >
-              {DETAILS_SEARCH_HELP.map(([example, meaning]) => (
-                <div key={example} style={{ display: 'contents' }}>
-                  <code style={{ fontSize: 12, color: S5_BRAND.navyDark }}>{example}</code>
-                  <span style={{ color: S5_BRAND.inkMuted }}>{meaning}</span>
-                </div>
-              ))}
-              <span style={{ gridColumn: '1 / -1', color: S5_BRAND.inkMuted }}>
-                Words combine: <code>catcher new 4+</code> = new catchers with any score of 4 or more.
-              </span>
-            </div>
-          </details>
           {q && (
             <span aria-live="polite" style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
               {visiblePool.length} match{visiblePool.length === 1 ? '' : 'es'}
