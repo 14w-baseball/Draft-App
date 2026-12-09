@@ -1,5 +1,5 @@
-# Deploys the v2 Firestore rules, indexes and TTL policies to the `draft-dev` database
-# (S7, D5), then publishes v2 (on draft-dev) to a private Firebase Hosting preview link,
+# Wipes the `draft-dev` test data (unless unticked; keeps the league admin emails), deploys
+# the v2 Firestore rules, indexes and TTL policies to the `draft-dev` database (S7, D5), then publishes v2 (on draft-dev) to a private Firebase Hosting preview link,
 # channel `dev`, for testing. The link is printed in the run summary. Manual only: Actions tab > "Deploy (dev)" > Run workflow, on main.
 #
 # Keyless: GitHub OIDC -> Google Workload Identity Federation -> `draft-deployer` service
@@ -12,6 +12,11 @@ name: Deploy (dev)
 
 on:
   workflow_dispatch:
+    inputs:
+      reset_data:
+        description: "Wipe all draft-dev data first (keeps only the league admin emails), so testing starts clean"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -83,6 +88,33 @@ jobs:
           gcloud firestore databases describe --database="$DATABASE" --project="${{ vars.GCP_PROJECT_ID }}" \
             --format='table(name,locationId,type)' \
             || { echo "::error::Database $DATABASE not found. Run scripts/gcp-dev-setup.sh first (docs/RUNBOOK.md §1)."; exit 1; }
+
+      # Each test round starts empty (RUNBOOK §1.6). Keeps config/app.superAdminEmails so the
+      # league admins can still sign in; everything else in draft-dev (seasons, divisions,
+      # members, players, picks) is deleted. draft-dev only: the deployer has no data access
+      # anywhere else (scripts/gcp-dev-setup.sh).
+      - name: Wipe draft-dev test data
+        if: inputs.reset_data
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          DOC="https://firestore.googleapis.com/v1/projects/$PROJECT/databases/$DATABASE/documents/config/app"
+          TOKEN="$(gcloud auth print-access-token)"
+          curl -fsS -H "Authorization: Bearer $TOKEN" "$DOC" > app.json \
+            || { echo "::error::Could not read config/app (no league admin yet, or the deployer lacks roles/datastore.user on draft-dev: re-run scripts/gcp-dev-setup.sh). Nothing was deleted."; exit 1; }
+          node -e '
+            const f = require("./app.json").fields || {};
+            const v = (f.superAdminEmails?.arrayValue?.values || []).filter((x) => x.stringValue);
+            if (!v.length) { console.error("::error::config/app has no superAdminEmails; refusing to wipe."); process.exit(1); }
+            require("fs").writeFileSync("keep.json", JSON.stringify({ fields: { superAdminEmails: { arrayValue: { values: v } } } }));
+            console.log(`Keeping ${v.length} league admin(s).`);
+          '
+          npx firebase firestore:delete --all-collections --database "$DATABASE" --project "$PROJECT" --force
+          curl -fsS -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            --data @keep.json "$DOC" > /dev/null \
+            || { echo "::error::Data wiped but config/app was not restored. Re-add yourself as league admin by hand (docs/RUNBOOK.md §1.4)."; exit 1; }
+          rm -f app.json keep.json
+          echo "draft-dev wiped; config/app now holds only superAdminEmails." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy rules, indexes and TTL policies
         run: npx firebase deploy --only firestore:draft-dev --project "${{ vars.GCP_PROJECT_ID }}" --non-interactive

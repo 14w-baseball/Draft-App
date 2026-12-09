@@ -98,6 +98,8 @@ One-time, before the first run that publishes it:
 2. In Cloud Shell, `git pull`, then run `bash scripts/gcp-dev-setup.sh` again. It is safe to re-run and adds the Hosting permission to the deploy account.
 3. After the first run, open the link. If Google sign-in says the domain isn't authorized, add the link's host (`…--dev-….web.app`) under Firebase console → **Authentication** → **Settings** → **Authorized domains**. The host never changes, so this is needed once.
 
+**Each run starts clean.** By default, Deploy (dev) first wipes everything in `draft-dev`: seasons, divisions, commissioners, coaches, players and picks. It keeps only `config/app.superAdminEmails`, so you can still sign in, and League HQ opens empty: start again with **+ New season**. To keep the current test data for one run, untick **Wipe all draft-dev data first** in the Run workflow dialog. The wipe needs a one-time permission: after `git pull`, run `bash scripts/gcp-dev-setup.sh` again in Cloud Shell. It grants the deploy account read/write on `draft-dev` only, never v1's database or `draft-prod`. Until then, the wipe step fails before deleting anything.
+
 The preview link uses dev data only and isn't the production site (§9). The run skips this step until the v2 app shell (`v2.html`) is on `main`.
 
 ---

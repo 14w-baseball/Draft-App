@@ -9,7 +9,8 @@
 #   2. A daily backup schedule for `draft-dev` (kept 14 days).
 #   3. Keyless GitHub -> Google Cloud sign-in (Workload Identity Federation) that only the
 #      main branch of 14w-baseball/Draft-App can use, and a `draft-deployer` service
-#      account allowed to deploy Firestore rules, indexes and TTL policies.
+#      account allowed to deploy Firestore rules, indexes and TTL policies, and to wipe
+#      `draft-dev` test data (that database only).
 # Then it prints the 3 GitHub repository variables to add. See docs/RUNBOOK.md §1.
 set -euo pipefail
 
@@ -83,6 +84,12 @@ done
 # An earlier draft of this script granted datastore.viewer; take it back if present.
 gc projects remove-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
   --role=roles/datastore.viewer --condition=None >/dev/null 2>&1 && echo "removed roles/datastore.viewer" || true
+# Deploy (dev) wipes the dev data before each deploy (RUNBOOK §1.6), so the deployer may read
+# and write documents - in `draft-dev` ONLY. The IAM condition keeps it out of v1's database
+# and `draft-prod`, which live in the same project.
+gc projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/datastore.user \
+  --condition="expression=resource.name == \"projects/${PROJECT}/databases/${DEV_DATABASE}\",title=draft-dev-data-only,description=Deploy (dev) wipes draft-dev test data" >/dev/null
+echo "granted roles/datastore.user on database $DEV_DATABASE only"
 gc iam service-accounts add-iam-policy-binding "$SA" \
   --role=roles/iam.workloadIdentityUser \
   --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/${POOL}/attribute.repository/${REPO}" >/dev/null
