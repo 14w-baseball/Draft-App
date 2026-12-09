@@ -17,6 +17,14 @@ afterEach(() => cleanup());
 
 const NOW = Date.UTC(2027, 2, 1, 17, 0);
 
+/** Drags one Player details row onto another (HTML5 drag and drop). */
+function dragRow(fromId: string, toId: string) {
+  const dataTransfer = { effectAllowed: '', setData: () => undefined, getData: () => fromId };
+  fireEvent.dragStart(screen.getByTestId(`player-row-${fromId}`), { dataTransfer });
+  fireEvent.dragOver(screen.getByTestId(`player-row-${toId}`), { dataTransfer });
+  fireEvent.drop(screen.getByTestId(`player-row-${toId}`), { dataTransfer });
+}
+
 function renderDetails(opts: {
   signedInAs?: string;
   mode?: 'commissioner' | 'coach';
@@ -27,6 +35,7 @@ function renderDetails(opts: {
   teamCount?: number;
   rounds?: number;
   readSpreadsheet?: (file: File) => Promise<string[][]>;
+  mutate?: (fixture: ReturnType<typeof buildAaaFixture>) => void;
 } = {}) {
   const now = opts.now ?? NOW;
   const fixture = buildAaaFixture({
@@ -42,6 +51,7 @@ function renderDetails(opts: {
   fixture.players = fixture.players.slice(0, teamCount * rounds);
   fixture.preDraft = [];
   fixture.suggestions = [];
+  opts.mutate?.(fixture);
   const backend = createMockBackend({
     now: () => now,
     divisions: [fixture],
@@ -57,24 +67,27 @@ function renderDetails(opts: {
 }
 
 describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
-  it('supports Move to Round, ▲/▼ re-ranking, crossing badge, raw score preservation, and Undo (D13)', async () => {
+  it('re-ranks by dragging a row, keeps raw scores, shows the Moved tag, and undoes from it (D13)', async () => {
     const { backend } = renderDetails();
     const initialPool = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
     const target = initialPool[initialPool.length - 1]; // bottom round
     const originalRaw = target.rawOverall!;
+    // No ▲/▼ or round picker: commissioners drag (M).
+    expect(screen.queryByRole('button', { name: `Move ${target.name} up` })).toBeNull();
+    expect(screen.queryByLabelText(`Move ${target.name} to round`)).toBeNull();
 
-    // Move bottom player to Round 1 via Move-to-Round select
-    const select = screen.getByLabelText(`Move ${target.name} to round`);
-    fireEvent.change(select, { target: { value: '1' } });
+    // Drag the bottom player onto the top row
+    dragRow(target.id, initialPool[0].id);
 
     await waitFor(() => {
       const updated = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === target.id)!;
+      expect(updated.fullPoolRank).toBe(0);
       expect(updated.fullPoolProjectedRound).toBe(1);
       expect(updated.rawOverall).toBe(originalRaw); // raw never changes
     });
 
     // "Moved ↑N" tag (eval rank → now) and the moved counter appear
-    const movedTag = screen.getByText(/^Moved ↑\d+$/);
+    const movedTag = screen.getByText(/^Moved ↑\d+ ✕$/);
     expect(movedTag.getAttribute('title')).toMatch(/^Eval rank \d+ → now \d+/);
     expect(screen.getByText('1 player moved by the commissioner')).toBeTruthy();
 
@@ -91,16 +104,48 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(screen.queryByText(/^Moved [↑↓]/)).toBeNull();
   });
 
+  it('dragging down lands below the target, so #1 → #2 swaps and the last rank is reachable (D13)', async () => {
+    const { backend } = renderDetails();
+    const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    const [first, second] = pool();
+    dragRow(first.id, second.id);
+    await waitFor(() => expect(pool().find((p) => p.id === first.id)!.fullPoolRank).toBe(1));
+
+    const top = pool()[0];
+    const last = pool()[pool().length - 1];
+    dragRow(top.id, last.id);
+    await waitFor(() => expect(pool().find((p) => p.id === top.id)!.fullPoolRank).toBe(pool().length - 1));
+  });
+
+  it('keeps an adjustment that nets to no move undoable, as an Adjusted tag (D13)', async () => {
+    let adjustedId = '';
+    const { backend } = renderDetails({
+      mutate: (f) => {
+        const top = f.players[0];
+        adjustedId = top.id;
+        top.commishAdjustment = 0.0001;
+      },
+    });
+    const player = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === adjustedId)!;
+    const undo = screen.getByRole('button', { name: `Undo adjustment for ${player.name}` });
+    expect(undo.textContent).toBe('Adjusted ✕');
+    fireEvent.click(undo);
+    await waitFor(() =>
+      expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === adjustedId)!.commishAdjustment).toBeUndefined(),
+    );
+  });
+
   it('shows the eval sheet columns in sheet order, with only All / New / Siblings / Needs scores filters', () => {
     renderDetails();
     const table = screen.getByRole('table', { name: 'Player details' });
     const groups = within(table)
       .getAllByRole('columnheader')
       .map((h) => h.textContent);
-    const order = ['#', 'PLAYER', 'HITTING', 'FIELDING', 'THROWING', 'BASERUNNING', 'PITCHING', 'CATCHING', 'GAME IQ', 'FIELD POSITION', 'NOTES', 'RANKING'];
+    const order = ['#', 'PLAYER', 'HITTING', 'FIELDING', 'THROWING', 'BASERUNNING', 'PITCHING', 'CATCHING', 'GAME IQ', 'FIELD POSITION', 'NOTES'];
     const idx = order.map((g) => groups.indexOf(g));
     expect(idx.every((i) => i >= 0)).toBe(true);
     expect([...idx].sort((a, b) => a - b)).toEqual(idx);
+    for (const gone of ['RANKING', 'Overall', 'Proj. Rd', 'Scores from']) expect(groups).not.toContain(gone);
     for (const sub of ['Power', 'Contact', 'Infield', 'Outfield', 'Accuracy', 'Aggr.', 'Pitcher', 'Strikes', 'Catcher', 'Awareness', 'Maturity']) {
       expect(groups).toContain(sub);
     }
@@ -172,13 +217,13 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(screen.queryByRole('button', { name: /Coach’s Kids/ })).toBeNull();
   });
 
-  it('walks 5-stage transitions (Review → Board set up → Open to coaches) and supports ▲/▼ re-ranking', async () => {
+  it('walks 5-stage transitions (Review → Board set up → Open to coaches) and supports drag re-ranking', async () => {
     const { backend } = renderDetails({ phase: 'setup', coachesCanView: false });
     expect(screen.getByText('Stage 1/5 · Review')).toBeTruthy();
 
-    // ▲ button moves #2 player up to #1
-    const second = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool[1];
-    fireEvent.click(screen.getByRole('button', { name: `Move ${second.name} up` }));
+    // Dragging #2 onto #1 moves them to the top
+    const [first, second] = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    dragRow(second.id, first.id);
     await waitFor(() => expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.pool[0].id).toBe(second.id));
 
     // Move to Stage 2 (Board set up)
@@ -307,5 +352,33 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     await waitFor(() => expect(pool()).toHaveLength(total - 1));
     expect(pool().find((p) => p.id === renamed.id)!.rawOverall).not.toBeNull();
     expect(screen.queryByRole('button', { name: /Check names/ })).toBeNull();
+  });
+  it('smart search: tags, pitching, rounds, days, scores and notes combine (M)', async () => {
+    const { backend } = renderDetails();
+    const div = backend.division(MOCK_AAA_ID)!;
+    const [a, b, c] = div.players;
+    Object.assign(a, { isCatcher: true, powerH: 5, pitcherStatus: 'Pitched', notes: 'Wears glasses', unavailableDays: ['TUE'] });
+    Object.assign(b, { isCatcher: true, powerH: 2, pitcherStatus: 'Cannot Pitch', speedP: null, strikesP: null, notes: '', unavailableDays: [] });
+    Object.assign(c, { isCatcher: false, powerH: 5, pitcherStatus: 'Can Pitch, But Did Not Pitch', notes: '', unavailableDays: [] });
+    backend.tick();
+    const box = screen.getByLabelText('Search players');
+    const shown = (q: string) => {
+      fireEvent.change(box, { target: { value: q } });
+      return [a, b, c].filter((p) => screen.queryByTestId(`player-row-${p.id}`)).map((p) => p.name);
+    };
+    expect(shown('catcher')).toEqual(expect.arrayContaining([a.name, b.name]));
+    expect(shown('catcher')).not.toContain(c.name);
+    expect(shown('catcher power 5')).toEqual([a.name]);
+    expect(shown('cannot pitch')).toContain(b.name);
+    expect(shown('cannot pitch')).not.toContain(a.name);
+    expect(shown('can pitch')).toEqual([c.name]);
+    expect(shown('not tue')).toEqual([a.name]);
+    expect(shown('tue')).not.toContain(a.name);
+    expect(shown('glasses')).toEqual([a.name]);
+    expect(shown(`${a.name.split(' ')[0].toLowerCase()} glasses`)).toEqual([a.name]);
+    expect(screen.getByText(/1 match$/)).toBeTruthy();
+    const round = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === a.id)!.fullPoolProjectedRound;
+    expect(shown(`r${round} catcher power 5`)).toEqual([a.name]);
+    expect(shown(`round ${round + 1} glasses`)).toEqual([]);
   });
 });

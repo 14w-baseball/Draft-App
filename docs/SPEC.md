@@ -116,7 +116,7 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
    * **Role routing:** **One role → straight to that screen** (no chooser). **Several roles → choose every time** (app does not remember the last division).
 2. **League HQ (D23 — Super-Admin Home):**
    * Season switcher + **`+ New season`**, plus one card per division (`AA`, `AAA`, `Majors`, `Pony` — piloting **AAA** first, turning on the other 3 after S8).
-   * Each division card shows: current stage label + 5-step progress bar (`Review → Board set up → Open to coaches → Locked for coaches → Draft`), draft date/time (`draftAt`) & coach lock time, roster size + single most important open item (missing scores, pitching answers needed per D18, coach suggestions waiting), commissioners list (with `✓ Signed in` / `Invite sent` status + add/remove), **Division settings**, and **Open division ›**.
+   * Each division card shows: current stage label + 5-step progress bar (`Review → Board set up → Open to coaches → Locked for coaches → Draft`), draft date/time (`draftAt`) & coach lock time, roster size + single most important open item (missing scores, pitching answers needed per D18, coach suggestions waiting), commissioners list (with `✓ Signed in` / `Not signed in yet` status + add/remove), **Division settings**, and **Open division ›**.
    * **Commissioners are people** (`name` + `email`), added/removed only by league admins; multiple commissioners per division are supported (e.g., draft-night backup). Updates `members/{email}` with `'commissioner'` in `roles[]` (D16 multi-role).
    * **League admins strip:** lists `config/app.superAdminEmails` with **`+ Add league admin`**.
 3. **Teams & Coaches Setup (D17):**

@@ -82,7 +82,7 @@ describe('LeagueHQScreen (D23)', () => {
     fireEvent.change(within(aaaCard).getByLabelText('AAA commissioner email'), { target: { value: 'backup@example.com' } });
     fireEvent.click(within(aaaCard).getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(within(aaaCard).getByText('Backup Commish')).toBeTruthy());
-    expect(within(aaaCard).getByText('Invite sent')).toBeTruthy();
+    expect(within(aaaCard).getByText('Not signed in yet')).toBeTruthy();
 
     // Remove the backup commissioner
     fireEvent.click(within(aaaCard).getByRole('button', { name: 'Remove Backup Commish' }));
