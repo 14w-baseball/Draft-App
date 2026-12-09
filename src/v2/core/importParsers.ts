@@ -941,8 +941,9 @@ export function mapDivisionName(raw: string): DivisionId | null {
   if (!s) return null;
   if (/\bpony\b/.test(s)) return 'pony';
   if (/\bmajors?\b/.test(s)) return 'majors';
-  if (/\baaa\b/.test(s)) return 'aaa';
-  if (/\baa\b/.test(s)) return 'aa';
+  // The league's sheet spells AA/AAA out: "Triple A (Ages 9-10 …)", "Double A (Ages 7-8 …)".
+  if (/\baaa\b/.test(s) || /\btriple[\s-]*a\b/.test(s)) return 'aaa';
+  if (/\baa\b/.test(s) || /\bdouble[\s-]*a\b/.test(s)) return 'aa';
   return null;
 }
 
