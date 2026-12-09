@@ -307,10 +307,13 @@ function looksLikeColumnHeaderLabel(normalizedCell: string): boolean {
 interface DetectedHeaders {
   headers: string[];
   dataStartIdx: number;
+  /** Unrecognized cells in a rejected candidate sub-header row (for warning diagnostics). */
+  unrecognizedSubHeaders?: string[];
 }
 
 function detectEvalHeaders(grid: readonly (readonly string[])[]): DetectedHeaders | null {
   const scanLimit = Math.min(grid.length, 20);
+  const rejectedSubHeadersByRow = new Map<number, string[]>();
 
   // Pass 1: Look for multi-row category header (2-row or 3-row)
   for (let i = 0; i < scanLimit; i++) {
@@ -361,6 +364,26 @@ function detectEvalHeaders(grid: readonly (readonly string[])[]): DetectedHeader
         }
 
         return { headers, dataStartIdx: i + 2 };
+      } else if (i + 1 < grid.length) {
+        // Record unrecognized labels if the next row looked mostly like a sub-header row.
+        const recognizedCount = grid[i + 1]
+          .map(normalizeHeader)
+          .filter((c) => c && isSubHeaderCell(c)).length;
+        if (recognizedCount >= 2) {
+          const unrecognized: string[] = [];
+          const seen = new Set<string>();
+          for (const rawCell of grid[i + 1]) {
+            const trimmed = rawCell.trim();
+            const norm = normalizeHeader(trimmed);
+            if (norm && !isSubHeaderCell(norm) && !seen.has(norm)) {
+              seen.add(norm);
+              unrecognized.push(trimmed);
+            }
+          }
+          if (unrecognized.length > 0) {
+            rejectedSubHeadersByRow.set(i, unrecognized);
+          }
+        }
       }
     }
   }
@@ -380,7 +403,12 @@ function detectEvalHeaders(grid: readonly (readonly string[])[]): DetectedHeader
       countCategoryHits(grid[i]) >= 1 ||
       isSubHeaderRow(grid[i])
     ) {
-      return { headers: normalized, dataStartIdx: i + 1 };
+      const unrecognizedSubHeaders = rejectedSubHeadersByRow.get(i);
+      return {
+        headers: normalized,
+        dataStartIdx: i + 1,
+        ...(unrecognizedSubHeaders ? { unrecognizedSubHeaders } : {}),
+      };
     }
   }
 
@@ -782,6 +810,39 @@ export function parsePriorEvalSheet(
       generateId,
     },
   );
+
+  const mappedSkillColCount = [
+    colPowerH,
+    colContactH,
+    colInfieldF,
+    colOutfieldF,
+    colAccuracyT,
+    colPowerT,
+    colSpeedB,
+    colAggrB,
+    colSpeedP,
+    colStrikesP,
+  ].filter((c) => c !== -1).length;
+  const hasAnySkillRating = players.some(
+    (p) =>
+      p.powerH !== null ||
+      p.contactH !== null ||
+      p.infieldF !== null ||
+      p.outfieldF !== null ||
+      p.accuracyT !== null ||
+      p.powerT !== null ||
+      p.speedB !== null ||
+      p.aggrB !== null ||
+      p.speedP !== null ||
+      p.strikesP !== null,
+  );
+  if (players.length > 0 && (mappedSkillColCount === 0 || !hasAnySkillRating)) {
+    const detail =
+      detected.unrecognizedSubHeaders && detected.unrecognizedSubHeaders.length > 0
+        ? ` Unrecognized sub-header cells: ${detected.unrecognizedSubHeaders.map((s) => `"${s}"`).join(', ')}.`
+        : '';
+    warnings.push(`No skill ratings were found. Check the header rows.${detail}`);
+  }
 
   const rowMeta: PriorEvalRowMeta[] = players.map((player, idx) => ({
     playerId: player.id,

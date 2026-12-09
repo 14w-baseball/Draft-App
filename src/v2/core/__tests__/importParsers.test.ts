@@ -377,6 +377,76 @@ describe('parsePriorEvalSheet', () => {
     expect(result.players[1].contactH).toBeNull();
     expect(result.warnings).toHaveLength(2);
   });
+
+  it('warns loudly and names unrecognized sub-header cells when header fallback leaves no skill ratings mapped', () => {
+    const rows = [
+      [
+        'Player Name',
+        'Unavailable',
+        'Hitting',
+        '',
+        'Fielding',
+        '',
+        'Throwing',
+        '',
+        'Baserunning',
+        '',
+        'Pitching',
+        '',
+        '',
+        'Catching',
+      ],
+      [
+        '',
+        '',
+        'Power',
+        'Contact',
+        'Infield',
+        'Outfield',
+        'Accuracy',
+        'Power',
+        'Speed',
+        'Aggressiveness',
+        'Pitches?',
+        'Speed',
+        'Strikes',
+        'Catcher',
+      ],
+      [
+        'Sam Test',
+        '',
+        '3',
+        '4',
+        '3',
+        '2',
+        '4',
+        '3',
+        '3',
+        '4',
+        'Can Pitch',
+        '3',
+        '2',
+        'Yes',
+      ],
+    ];
+
+    const result = parsePriorEvalSheet(rows, { generateId: makeSequentialIdGen('p') });
+    expect(result.players).toHaveLength(1);
+    expect(result.players[0].powerH).toBeNull();
+    expect(
+      result.warnings.some(
+        (w) => w.includes('No skill ratings were found. Check the header rows.') && w.includes('"Pitches?"'),
+      ),
+    ).toBe(true);
+
+    // Also warns on a single-row sheet where no skill columns were mapped at all
+    const unmappedCsv = ['Player Name,Foo,Bar', 'Sam Test,3,4'].join('\n');
+    const unmapped = parsePriorEvalSheet(unmappedCsv, { generateId: makeSequentialIdGen('p') });
+    expect(unmapped.players).toHaveLength(1);
+    expect(
+      unmapped.warnings.some((w) => w.includes('No skill ratings were found. Check the header rows.')),
+    ).toBe(true);
+  });
 });
 
 describe('parseEnrollmentCsv (in-browser PII stripping)', () => {
