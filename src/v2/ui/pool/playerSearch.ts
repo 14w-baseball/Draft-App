@@ -1,4 +1,4 @@
-import { classifyPitcherStatus, type DayOfWeek, type Rating, type ScoredPlayer } from '../../core';
+import { classifyPitcherStatus, isNewToDivision, type DayOfWeek, type Rating, type ScoredPlayer } from '../../core';
 
 const DAY_PREFIX_MAP: ReadonlyArray<{ regex: RegExp; day: DayOfWeek }> = [
   { regex: /^mon(?:day)?s?$/, day: 'MON' },
@@ -15,7 +15,7 @@ const DAY_PREFIX_MAP: ReadonlyArray<{ regex: RegExp; day: DayOfWeek }> = [
  * - player name substring
  * - `pitcher` / `pitch` (eligible pitcher: not "Cannot Pitch" and rated/pitch-capable)
  * - `catcher` / `catch` (`isCatcher === true`)
- * - `new` (`newToDivision === true`)
+ * - `new` (`isNewToDivision`: marked new, or enrolled with no prior evals)
  * - day words (`mon`, `tue`, `wednesday`, …) meaning **free that day** (`!unavailableDays.includes(day)`)
  * Multiple space-separated tokens are ANDed together.
  */
@@ -33,7 +33,7 @@ export function matchesPlayerSearch(player: ScoredPlayer, rawQuery: string): boo
       return player.isCatcher;
     }
     if (word === 'new') {
-      return player.newToDivision;
+      return isNewToDivision(player);
     }
     for (const { regex, day } of DAY_PREFIX_MAP) {
       if (regex.test(word)) {

@@ -1,3 +1,4 @@
+import { draftPool } from './enrollment';
 import { SCORING_PROFILES, scorePool } from './scoring';
 import {
   BoardEntry,
@@ -264,10 +265,12 @@ export function resolveSiblingAutoSlots(input: SiblingAutoSlotInput): SiblingAut
  */
 export function deriveDraft(
   config: DivisionConfig,
-  players: readonly Player[],
+  allPlayers: readonly Player[],
   preDraftPicks: readonly PreDraftPick[],
   livePicks: readonly LivePick[],
 ): DerivedDraftState {
+  // Once enrollment is uploaded, only enrolled players are in the draft (M, PR C).
+  const players = draftPool(allPlayers);
   const profile = profileFor(config);
   const { players: pool, rawMin, rawMax } = scorePool(players, profile, config.teams.length);
   const scoreById = new Map<string, ScoredPlayer>(pool.map((p) => [p.id, p]));

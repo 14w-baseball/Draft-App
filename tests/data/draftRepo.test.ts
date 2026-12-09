@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadRoleChoices, stampSignedIn } from '../../src/v2/data/authRepo';
 import { Actor, createDraftCommands, DivisionData, DivisionSnapshot, subscribeDivision } from '../../src/v2/data/draftRepo';
 import { createLeagueCommands, LeagueSnapshot, subscribeLeague } from '../../src/v2/data/leagueRepo';
-import { computeAdjustmentForTargetRound, deriveDraft } from '../../src/v2/core';
+import { computeAdjustmentForTargetRound, deriveDraft, planEnrollment } from '../../src/v2/core';
 import { buildAaaFixture, MOCK_AAA_ID, MOCK_COACH, MOCK_COMMISSIONER, MOCK_SUPER_ADMIN } from '../../src/v2/state/mock/fixtures';
 import { as, setupEnv } from '../rules/helpers';
 import { ADMIN, BACKUP, COACH, COMMISH, DAY, NOW, seed } from './seed';
@@ -190,6 +190,29 @@ describe('board set up through the data layer', () => {
     await s.refresh();
     expect(s.data.preDraft.find((e) => e.playerId === kid.id)).toMatchObject({ teamId: 'team-2', round: 1, slotKey: '1-team-2' });
     expect(s.data.preDraft.some((e) => e.slotKey === '4-team-2')).toBe(false);
+  });
+
+  it('enrollment: not-enrolled players leave the pool, and a placed coach’s kid comes off the board', async () => {
+    await seed(env, 'review');
+    const s = await screen(COMMISH);
+    const derived = () => deriveDraft(s.data.config, s.data.players, s.data.preDraft, s.data.picks);
+    const kid = derived().pool.find((p) => !derived().takenPlayerIds.has(p.id))!;
+    expect((await s.cmd.placeCoachKids([{ playerId: kid.id, teamId: 'team-2' }])).ok).toBe(true);
+    await s.refresh();
+    expect(s.data.preDraft.some((e) => e.playerId === kid.id)).toBe(true);
+
+    const total = s.data.players.length;
+    const records = s.data.players
+      .filter((p) => p.id !== kid.id)
+      .map((p) => ({ name: p.name, division: 'aaa' as const, unavailableDays: [], availabilityRaw: 'None', isPlayUpRequest: false, newToDivision: false, specialNeeds: '' }));
+    const plan = planEnrollment(s.data.players, records, 'aaa');
+    expect((await s.cmd.importPlayers(plan.players)).ok).toBe(true);
+    await s.refresh();
+    expect(s.data.players).toHaveLength(total); // kept, just hidden
+    expect(s.data.players.find((p) => p.id === kid.id)?.enrolled).toBe(false);
+    expect(derived().pool).toHaveLength(total - 1);
+    expect(s.data.preDraft.some((e) => e.playerId === kid.id)).toBe(false);
+    expect(derived().integrityIssues).toEqual([]);
   });
 
   it('saveTeams syncs coach members and keeps the commissioner role', async () => {

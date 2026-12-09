@@ -174,7 +174,7 @@ export function buildDivisionCard(
     draftAt: d.config.draftAt ?? null,
     coachLockAt: d.config.coachLockAt ?? null,
     coachLockedEarly: d.config.coachLockedEarly === true,
-    rosterSize: d.players.length,
+    rosterSize: derived.pool.length,
     teamCount: d.config.teams.length,
     topOpenItem,
     commissioners: d.members
