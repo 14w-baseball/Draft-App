@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BRAND } from '../shared/theme';
 
 export interface RoundOrderLineProps {
@@ -14,34 +14,34 @@ export interface RoundOrderLineProps {
 
 const DEFAULT_VISIBLE_TEAMS = 5;
 const GAP_PX = 9;
-const CHAR_PX = 11.2;
+const HORIZONTAL_PADDING_PX = 32; // 16px left + 16px right
+const FALLBACK_CHAR_PX = 8.6;
 
-function estimatePillWidth(text: string, bold = false): number {
-  return Math.ceil(text.length * (bold ? CHAR_PX * 1.04 : CHAR_PX) + 28);
+function fallbackChipWidth(text: string, bold = false): number {
+  return Math.ceil(text.length * (bold ? FALLBACK_CHAR_PX * 1.04 : FALLBACK_CHAR_PX) + 24);
 }
 
-function fitVisibleTeamCount(
-  containerWidth: number,
-  prefix: string,
-  upcomingLabels: readonly string[],
+/**
+ * Pure width-fitter using real rendered DOM chip widths.
+ * Always keeps chip 0 ("on the clock") leftmost, then adds as many subsequent chips as fit
+ * alongside the `+N` overflow badge (when any chips remain hidden).
+ */
+export function fitMeasuredChips(
+  innerWidth: number,
+  prefixWidth: number,
+  chipWidths: readonly number[],
+  gapPx: number = GAP_PX,
 ): number {
-  if (upcomingLabels.length <= 1) return upcomingLabels.length;
-  if (containerWidth <= 0) return Math.min(upcomingLabels.length, DEFAULT_VISIBLE_TEAMS);
+  if (chipWidths.length <= 1) return chipWidths.length;
 
-  const innerWidth = Math.max(0, containerWidth - 32);
-  let used = Math.ceil(prefix.length * CHAR_PX * 1.04) + GAP_PX;
-
-  // On the clock chip is always shown leftmost.
-  used += estimatePillWidth(`▶ ${upcomingLabels[0]} · on the clock`, true);
+  let used = prefixWidth + gapPx + chipWidths[0];
   let count = 1;
 
-  for (let i = 1; i < upcomingLabels.length; i++) {
-    const text = i === 1 ? `${upcomingLabels[i]} · on deck` : upcomingLabels[i];
-    const pillW = estimatePillWidth(text, i === 1);
-    const remainingAfter = upcomingLabels.length - (i + 1);
-    const overflowReserve = remainingAfter > 0 ? GAP_PX + 42 : 0;
-    if (used + GAP_PX + pillW + overflowReserve > innerWidth) break;
-    used += GAP_PX + pillW;
+  for (let i = 1; i < chipWidths.length; i++) {
+    const remainingAfter = chipWidths.length - (i + 1);
+    const overflowReserve = remainingAfter > 0 ? gapPx + (remainingAfter >= 10 ? 44 : 32) : 0;
+    if (used + gapPx + chipWidths[i] + overflowReserve > innerWidth) break;
+    used += gapPx + chipWidths[i];
     count++;
   }
 
@@ -52,6 +52,8 @@ function fitVisibleTeamCount(
  * Single-line live draft order strip (Issue #49):
  * `R2 · pick 3/11` · `▶ Walsh · on the clock` (green) · `Lindgren/Brooks · on deck` · rest of round · `+N`.
  * Teams drop off after they pick so on deck slides left onto the clock.
+ * Measures real rendered chip widths synchronously in `useLayoutEffect` before paint so the bar
+ * fills all available horizontal space without leaving empty room behind `+N`.
  */
 export function RoundOrderLine({
   round,
@@ -61,30 +63,92 @@ export function RoundOrderLine({
   teamLabel,
 }: RoundOrderLineProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const prefixRef = useRef<HTMLElement | null>(null);
+  const chipRefs = useRef<Array<HTMLSpanElement | null>>([]);
+
   const [containerWidth, setContainerWidth] = useState(0);
+  const [fontVersion, setFontVersion] = useState(0);
+  const [measured, setMeasured] = useState<{ key: string; count: number } | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const measure = () => setContainerWidth(el.clientWidth);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
+    const updateWidth = () => setContainerWidth(el.clientWidth);
+    updateWidth();
+
+    let active = true;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (active) setFontVersion((v) => v + 1);
+      });
+    }
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        active = false;
+      };
+    }
+    const ro = new ResizeObserver(updateWidth);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      active = false;
+      ro.disconnect();
+    };
   }, []);
 
   const total = currentRoundOrder.length;
   const onClockId = upcomingTeamIds[0];
-  if (!onClockId || total === 0) return null;
-
-  const idxInRound = currentRoundOrder.indexOf(onClockId);
+  const idxInRound = onClockId ? currentRoundOrder.indexOf(onClockId) : -1;
   const pickInRound = idxInRound >= 0 ? idxInRound + 1 : total - upcomingTeamIds.length + 1;
   const prefix = `R${round} · pick ${pickInRound}/${total}`;
   const upcomingLabels = upcomingTeamIds.map((id) => teamLabel(id));
   const isLastPickOfRound = upcomingLabels.length === 1;
-  const visibleCount = fitVisibleTeamCount(containerWidth, prefix, upcomingLabels);
-  const hiddenCount = Math.max(0, upcomingLabels.length - visibleCount);
+  const labelsKey = upcomingLabels.join('\u0000');
+  const measureKey = `${prefix}|${labelsKey}|${containerWidth}|${fontVersion}`;
+  const isMeasuring = Boolean(onClockId && total > 0 && !isLastPickOfRound && measured?.key !== measureKey);
+
+  useLayoutEffect(() => {
+    if (!onClockId || total === 0 || isLastPickOfRound || !isMeasuring) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const width = el.clientWidth;
+    if (width !== containerWidth) {
+      setContainerWidth(width);
+      return;
+    }
+
+    if (width <= 0) {
+      setMeasured({ key: measureKey, count: Math.min(upcomingLabels.length, DEFAULT_VISIBLE_TEAMS) });
+      return;
+    }
+
+    const domPrefixW = prefixRef.current?.offsetWidth ?? 0;
+    const domChipWidths = upcomingLabels.map((_, i) => chipRefs.current[i]?.offsetWidth ?? 0);
+    const hasRealChipMetrics = domChipWidths[0] > 0;
+
+    const effectivePrefixW =
+      domPrefixW > 0 ? domPrefixW : Math.ceil(prefix.length * FALLBACK_CHAR_PX * 1.04);
+    const effectiveChipWidths = hasRealChipMetrics
+      ? domChipWidths
+      : upcomingLabels.map((label, i) => {
+          const text = i === 0 ? `▶ ${label} · on the clock` : i === 1 ? `${label} · on deck` : label;
+          return fallbackChipWidth(text, i <= 1);
+        });
+
+    const innerWidth = Math.max(0, width - HORIZONTAL_PADDING_PX);
+    const count = fitMeasuredChips(innerWidth, effectivePrefixW, effectiveChipWidths, GAP_PX);
+    setMeasured({ key: measureKey, count });
+  }, [onClockId, total, isLastPickOfRound, isMeasuring, containerWidth, measureKey, prefix, labelsKey]);
+
+  if (!onClockId || total === 0) return null;
+
+  const visibleCount = isLastPickOfRound
+    ? 1
+    : isMeasuring
+      ? upcomingLabels.length
+      : (measured?.count ?? Math.min(upcomingLabels.length, DEFAULT_VISIBLE_TEAMS));
+  const hiddenCount = isLastPickOfRound || isMeasuring ? 0 : Math.max(0, upcomingLabels.length - visibleCount);
 
   return (
     <div
@@ -94,6 +158,7 @@ export function RoundOrderLine({
       style={{
         flex: '1 1 560px',
         minWidth: 0,
+        boxSizing: 'border-box',
         display: 'flex',
         alignItems: 'center',
         gap: GAP_PX,
@@ -109,9 +174,14 @@ export function RoundOrderLine({
         overflow: 'hidden',
       }}
     >
-      <strong style={{ flexShrink: 0, color: BRAND.ink }}>{prefix}</strong>
+      <strong ref={prefixRef} style={{ flexShrink: 0, color: BRAND.ink }}>
+        {prefix}
+      </strong>
 
       <span
+        ref={(node) => {
+          chipRefs.current[0] = node;
+        }}
         data-testid="order-on-clock"
         style={{
           padding: '4px 12px',
@@ -143,6 +213,9 @@ export function RoundOrderLine({
         <>
           {visibleCount >= 2 && (
             <span
+              ref={(node) => {
+                chipRefs.current[1] = node;
+              }}
               data-testid="order-on-deck"
               style={{
                 padding: '4px 12px',
@@ -159,6 +232,9 @@ export function RoundOrderLine({
           {upcomingLabels.slice(2, visibleCount).map((label, i) => (
             <span
               key={`${upcomingTeamIds[i + 2]}-${i}`}
+              ref={(node) => {
+                chipRefs.current[i + 2] = node;
+              }}
               style={{
                 padding: '4px 12px',
                 borderRadius: 999,

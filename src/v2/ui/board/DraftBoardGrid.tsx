@@ -160,11 +160,13 @@ export function DraftBoardGrid({
               <span
                 key={`coaches-${col.team.id}`}
                 data-team-coaches={col.team.id}
+                title={lines.length > 0 ? lines.join(' / ') : undefined}
                 style={{
-                  padding: '5px 6px',
+                  padding: '4px 4px',
                   minHeight: 40,
                   boxSizing: 'border-box',
                   minWidth: 0,
+                  overflow: 'hidden',
                   background: headerCellBg(col.team.id),
                   borderLeft: '1px solid #BFC5CE',
                   display: 'flex',
@@ -172,17 +174,29 @@ export function DraftBoardGrid({
                   justifyContent: 'center',
                   alignItems: 'center',
                   textAlign: 'center',
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: 700,
                   color: BRAND.coachBlue,
-                  overflowWrap: 'anywhere',
                   lineHeight: 1.25,
                 }}
               >
                 {lines.length === 0 ? (
                   <span>—</span>
                 ) : (
-                  lines.map((line, idx) => <span key={`${col.team.id}-c-${idx}`}>{line}</span>)
+                  lines.map((line, idx) => (
+                    <span
+                      key={`${col.team.id}-c-${idx}`}
+                      style={{
+                        display: 'block',
+                        maxWidth: '100%',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {line}
+                    </span>
+                  ))
                 )}
               </span>
             );

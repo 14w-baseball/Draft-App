@@ -12,6 +12,7 @@ import {
   MOCK_SUPER_ADMIN,
 } from '../../state';
 import { LiveDraftScreen } from '../board/LiveDraftScreen';
+import { RoundOrderLine } from '../board/RoundOrderLine';
 import * as downloadFile from '../shared/downloadFile';
 
 afterEach(() => {
@@ -525,9 +526,18 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     const snap = () => backend.draftSnapshot(MOCK_AAA_ID);
     const board = screen.getByRole('region', { name: 'Draft board' });
 
-    // Coach headers: Team 1 has 2 lines, Team 2 has 1 line.
-    expect(board.querySelector('[data-team-coaches="team-1"]')!.children).toHaveLength(2);
-    expect(board.querySelector('[data-team-coaches="team-2"]')!.children).toHaveLength(1);
+    // Coach headers: Team 1 has 2 lines, Team 2 has 1 line; long names never split mid-word and expose full names via title.
+    const team1Header = board.querySelector('[data-team-coaches="team-1"]') as HTMLElement;
+    const team2Header = board.querySelector('[data-team-coaches="team-2"]') as HTMLElement;
+    expect(team1Header.children).toHaveLength(2);
+    expect(team2Header.children).toHaveLength(1);
+    expect(team1Header.getAttribute('title')).toContain('Subramanian');
+    expect(team1Header.style.overflowWrap).toBe('');
+    for (const child of Array.from(team1Header.children) as HTMLElement[]) {
+      expect(child.style.whiteSpace).toBe('nowrap');
+      expect(child.style.overflow).toBe('hidden');
+      expect(child.style.textOverflow).toBe('ellipsis');
+    }
 
     const r1Order = [...snap().derived!.currentRoundOrder];
     expect(r1Order).toHaveLength(3);
@@ -574,5 +584,85 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     expect(snap().derived!.currentRound).toBe(2);
     expect(board.querySelector('[data-round="1"] [data-round-pick]')).toBeNull();
     expect(board.querySelectorAll('[data-round="2"] [data-round-pick]')).toHaveLength(4);
+  });
+
+  it('grows the order line visible team count as the bar widens (measures real chip widths)', () => {
+    const teamIds = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'];
+    const names: Record<string, string> = {
+      t1: 'Carver/Doyle',
+      t2: 'Walsh',
+      t3: 'Lindgren/Brooks',
+      t4: 'Okafor/Reyes',
+      t5: 'Patel',
+      t6: 'Kim/Chen',
+      t7: 'Rivera',
+      t8: 'Nguyen',
+    };
+
+    let barWidth = 600;
+    let resizeCb: ResizeObserverCallback | null = null;
+    const origRO = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCb = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+    const clientWidthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('aria-label') === 'Draft order' ? barWidth : 0;
+    });
+    const offsetWidthSpy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      const text = this.textContent ?? '';
+      if (this.tagName === 'STRONG') return 120;
+      if (this.getAttribute('data-testid') === 'order-on-clock') return 260;
+      if (this.getAttribute('data-testid') === 'order-on-deck') return 160;
+      if (text.length > 0) return 100;
+      return 0;
+    });
+
+    try {
+      render(
+        <RoundOrderLine
+          round={1}
+          totalRounds={10}
+          currentRoundOrder={teamIds}
+          upcomingTeamIds={teamIds}
+          teamLabel={(id) => names[id]}
+        />,
+      );
+
+      const bar = screen.getByRole('region', { name: 'Draft order' });
+      // At 600px (568px inner): prefix(120) + 9 + clock(260) + 9 + deck(160) + 9 + overflow(32) = 599 > 568 -> 1 chip (+7)
+      // At 640px (608px inner): fits clock + deck (+6)
+      expect(within(bar).getByTestId('order-overflow').textContent).toBe('+7');
+
+      barWidth = 640;
+      act(() => resizeCb?.([], {} as ResizeObserver));
+      expect(within(bar).getByTestId('order-overflow').textContent).toBe('+6');
+      expect(within(bar).getByTestId('order-on-deck').textContent).toBe('Walsh · on deck');
+
+      // At 1000px (968px inner): fits clock + deck + 3 more trailing chips (+3)
+      barWidth = 1000;
+      act(() => resizeCb?.([], {} as ResizeObserver));
+      expect(within(bar).getByTestId('order-overflow').textContent).toBe('+3');
+      expect(bar.textContent).toContain('Lindgren/Brooks');
+      expect(bar.textContent).toContain('Okafor/Reyes');
+      expect(bar.textContent).toContain('Patel');
+      expect(bar.textContent).not.toContain('Kim/Chen');
+
+      // At 1400px (1368px inner): fits all 8 teams, no +N badge
+      barWidth = 1400;
+      act(() => resizeCb?.([], {} as ResizeObserver));
+      expect(within(bar).queryByTestId('order-overflow')).toBeNull();
+      expect(bar.textContent).toContain('Nguyen');
+    } finally {
+      clientWidthSpy.mockRestore();
+      offsetWidthSpy.mockRestore();
+      globalThis.ResizeObserver = origRO;
+    }
   });
 });
