@@ -32,4 +32,7 @@ export const BRAND = {
   ink: '#12161C',
   inkMuted: '#4B5563',
   inkSubtle: '#6B7280',
+  /** Available players panel: a subtle slate-blue so it reads apart from the white board (M). */
+  poolBg: '#EAF0F7',
+  poolBorder: '#D3DDEA',
 } as const;

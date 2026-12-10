@@ -267,6 +267,24 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const isLiveOrderBar = config.phase === 'drafting' && !isComplete && nextTurn !== null;
   // Before the draft, everyone sees Round 1's order (coach names) and numbered Round 1 cells (M).
   const isRoundOnePreview = isPreview && derived.currentRound === 1 && derived.currentRoundOrder.length > 0;
+  // Before the first pick, Initiate pre-draft and Start draft sit at the end of the Round 1 order
+  // line, so the board moves up (M). A stopped draft keeps its own bar with the note.
+  const preDraftInOrderLine = showPreDraftBar && isRoundOnePreview && !hasLivePicks;
+  const preDraftCount = Object.values(derived.board).filter((e) => e.source === 'pre_draft').length;
+  const initiatePreDraftBtn = (
+    <button type="button" onClick={() => setCoachKidsOpen(true)} style={smallActionBtnStyle}>
+      Initiate pre-draft ({preDraftCount} placed)
+    </button>
+  );
+  const startDraftBtn = (
+    <button
+      type="button"
+      onClick={() => setChecklistOpen(true)}
+      style={{ ...smallActionBtnStyle, background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}
+    >
+      Start draft ›
+    </button>
+  );
 
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
@@ -349,6 +367,14 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             currentRoundOrder={derived.currentRoundOrder}
             upcomingTeamIds={derived.currentRoundOrder}
             teamLabel={(teamId) => teamBannerName(columnByTeamId.get(teamId))}
+            actions={
+              preDraftInOrderLine ? (
+                <span role="group" aria-label="Before the draft" style={{ display: 'flex', gap: 8 }}>
+                  {initiatePreDraftBtn}
+                  {startDraftBtn}
+                </span>
+              ) : undefined
+            }
           />
         ) : (
           <>
@@ -469,7 +495,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         )}
       </header>
 
-      {showPreDraftBar && (
+      {showPreDraftBar && !preDraftInOrderLine && (
         <section
           aria-label="Before the draft"
           style={{
@@ -489,18 +515,8 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
               The draft is stopped. Start draft resumes from the saved picks.
             </span>
           )}
-          {!hasLivePicks && (
-            <button type="button" onClick={() => setCoachKidsOpen(true)} style={smallActionBtnStyle}>
-              Initiate pre-draft ({Object.values(derived.board).filter((e) => e.source === 'pre_draft').length} placed)
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setChecklistOpen(true)}
-            style={{ ...smallActionBtnStyle, background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}
-          >
-            Start draft ›
-          </button>
+          {!hasLivePicks && initiatePreDraftBtn}
+          {startDraftBtn}
         </section>
       )}
 
