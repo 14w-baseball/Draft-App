@@ -79,6 +79,7 @@ export function RoundOrderLine({
   const [containerWidth, setContainerWidth] = useState(0);
   const [fontVersion, setFontVersion] = useState(0);
   const [actionsWidth, setActionsWidth] = useState(0);
+  const hasActions = Boolean(actions);
   const [measured, setMeasured] = useState<{ key: string; count: number } | null>(null);
 
   useEffect(() => {
@@ -109,7 +110,8 @@ export function RoundOrderLine({
       active = false;
       ro.disconnect();
     };
-  }, []);
+    // Re-run when the buttons appear on a line already on screen, so their width is observed (agy #55).
+  }, [hasActions]);
 
   const total = currentRoundOrder.length;
   const onClockId = upcomingTeamIds[0];

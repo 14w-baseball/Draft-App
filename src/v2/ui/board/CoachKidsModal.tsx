@@ -22,10 +22,28 @@ export interface CoachKidsModalProps {
   onClose(): void;
 }
 
+/** Every team needs this many coach's kids on the board before the draft (M). */
+export const COACH_KIDS_PER_TEAM = 2;
+
+interface KidRow {
+  key: string;
+  playerId: string;
+  teamId: string;
+  /** 'placed' = already on the board; 'suggested' = found by coach name; 'added' = picked by hand. */
+  kind: 'placed' | 'suggested' | 'added';
+  slotKey?: string;
+  round: number;
+  isSibling: boolean;
+  /** Other teams this kid also matches (suggestions only). */
+  alsoTeams: string[];
+}
+
 /**
- * Board set up: coaches' kids (M). "Assign" places each ticked kid on their parent's team in
- * the round they project to. Their round then follows the ranking: moving a kid here re-ranks
- * them into that round (Player details shows the same move), and Undo there puts them back.
+ * Board set up: coaches' kids (M). One list, one card per team in board column order. Each card
+ * shows the kids found by the coach's last name or email (ticked = goes on the board on Save) and
+ * the kids already on the board, and highlights the team when it has fewer than
+ * {@link COACH_KIDS_PER_TEAM}. A kid matching more than one team starts unticked ("pick one").
+ * Kids follow the ranking: moving a placed kid's round re-ranks them there.
  */
 export function CoachKidsModal({
   config,
@@ -39,49 +57,84 @@ export function CoachKidsModal({
 }: CoachKidsModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [manualTeam, setManualTeam] = useState('');
-  const [manualPlayer, setManualPlayer] = useState('');
-  // Kids who can't make their team's practice day are flagged; assigning them needs a confirm (M).
+  // Kids who can't make their team's practice day are flagged; saving them needs a confirm (M).
   const [confirmConflicts, setConfirmConflicts] = useState(false);
+  /** The commissioner's tick changes, by row key; rows not here use their default. */
+  const [tickOverride, setTickOverride] = useState<Map<string, boolean>>(() => new Map());
+  const [added, setAdded] = useState<Array<{ teamId: string; playerId: string }>>([]);
+  const [addingFor, setAddingFor] = useState<string | null>(null);
+  const [addPlayer, setAddPlayer] = useState('');
 
   const poolById = useMemo(() => new Map(derived.pool.map((p) => [p.id, p])), [derived.pool]);
-  const placed = Object.values(derived.board)
-    .filter((e) => e.source === 'pre_draft')
-    .sort((a, b) => a.round - b.round || teamLabel(a.teamId).localeCompare(teamLabel(b.teamId)));
+  const projected = (playerId: string) => Math.min(config.rounds, poolById.get(playerId)?.fullPoolProjectedRound ?? config.rounds);
+  const teams = useMemo(() => [...config.teams].sort((a, b) => a.slotIndex - b.slotIndex), [config.teams]);
+  const teamById = new Map(config.teams.map((t) => [t.id, t]));
+
   const suggestions = useMemo(
     () =>
       suggestCoachKids(derived.pool, config.teams, config.rounds, derived.board, derived.takenPlayerIds).flatMap((s) =>
-        s.players.map((x) => ({
-          key: `${s.teamId}:${x.player.id}`,
-          teamId: s.teamId,
-          coachLabel: s.coachLabel,
-          player: x.player,
-          isSibling: x.isSiblingOfMatch,
-        })),
+        s.players.map((x) => ({ teamId: s.teamId, playerId: x.player.id, isSibling: x.isSiblingOfMatch })),
       ),
     [derived, config.teams, config.rounds],
   );
-  // A kid matching more than one team is ambiguous: left unticked, and only one team can be ticked.
   const teamsByPlayer = useMemo(() => {
     const m = new Map<string, string[]>();
-    for (const s of suggestions) m.set(s.player.id, [...(m.get(s.player.id) ?? []), s.teamId]);
+    for (const s of suggestions) m.set(s.playerId, [...(m.get(s.playerId) ?? []), s.teamId]);
     return m;
   }, [suggestions]);
-  // Ticked by default (unambiguous ones); the commissioner unticks wrong guesses.
-  const [unticked, setUnticked] = useState<Set<string>>(
-    () => new Set(suggestions.filter((s) => (teamsByPlayer.get(s.player.id)?.length ?? 0) > 1).map((s) => s.key)),
-  );
-  const [manual, setManual] = useState<Array<CoachKidPlacement & { key: string }>>([]);
-  const chosen: CoachKidPlacement[] = [
-    ...suggestions.filter((s) => !unticked.has(s.key)).map((s) => ({ playerId: s.player.id, teamId: s.teamId })),
-    ...manual,
-  ];
-  const projected = (playerId: string) => Math.min(config.rounds, poolById.get(playerId)?.fullPoolProjectedRound ?? config.rounds);
-  const unplacedPlayers = derived.pool
-    .filter((p) => !derived.takenPlayerIds.has(p.id) && !chosen.some((c) => c.playerId === p.id))
-    .sort((a, b) => a.name.localeCompare(b.name));
 
-  const teamById = new Map(config.teams.map((t) => [t.id, t]));
+  const rows: KidRow[] = [
+    ...Object.values(derived.board)
+      .filter((e) => e.source === 'pre_draft')
+      .map((e) => ({
+        key: `placed:${e.slotKey}`,
+        playerId: e.playerId,
+        teamId: e.teamId,
+        kind: 'placed' as const,
+        slotKey: e.slotKey,
+        round: e.round,
+        isSibling: false,
+        alsoTeams: [],
+      })),
+    ...suggestions.map((s) => ({
+      key: `suggested:${s.teamId}:${s.playerId}`,
+      playerId: s.playerId,
+      teamId: s.teamId,
+      kind: 'suggested' as const,
+      round: projected(s.playerId),
+      isSibling: s.isSibling,
+      alsoTeams: (teamsByPlayer.get(s.playerId) ?? []).filter((t) => t !== s.teamId),
+    })),
+    ...added.map((m) => ({
+      key: `added:${m.teamId}:${m.playerId}`,
+      playerId: m.playerId,
+      teamId: m.teamId,
+      kind: 'added' as const,
+      round: projected(m.playerId),
+      isSibling: false,
+      alsoTeams: [],
+    })),
+  ];
+  // Placed and hand-picked kids start ticked; a suggestion starts ticked only when it matches one team.
+  const defaultTicked = (r: KidRow) => r.kind !== 'suggested' || r.alsoTeams.length === 0;
+  const isTicked = (r: KidRow) => tickOverride.get(r.key) ?? defaultTicked(r);
+  const setTicked = (r: KidRow, on: boolean) =>
+    setTickOverride((prev) => {
+      const next = new Map(prev);
+      next.set(r.key, on);
+      // One team per kid: ticking this unticks the kid's other matches.
+      if (on) for (const o of rows) if (o.playerId === r.playerId && o.key !== r.key) next.set(o.key, false);
+      return next;
+    });
+
+  const toRemove = rows.filter((r) => r.kind === 'placed' && !isTicked(r));
+  const toPlace: CoachKidPlacement[] = rows
+    .filter((r) => r.kind !== 'placed' && isTicked(r))
+    .map((r) => ({ playerId: r.playerId, teamId: r.teamId }));
+  const dirty = toRemove.length > 0 || toPlace.length > 0;
+  const countFor = (teamId: string) => rows.filter((r) => r.teamId === teamId && isTicked(r)).length;
+  const shortTeams = teams.filter((t) => countFor(t.id) < COACH_KIDS_PER_TEAM);
+
   /** The team's practice day if this kid can't play it, else null. */
   const conflictDay = (playerId: string, teamId: string) => {
     const team = teamById.get(teamId);
@@ -89,38 +142,39 @@ export function CoachKidsModal({
     if (!team || !kid) return null;
     return getPracticeConflicts([team.practiceDay], kid.unavailableDays)[0] ?? null;
   };
-  const conflictFlag = (playerId: string, teamId: string) => {
-    const day = conflictDay(playerId, teamId);
-    return day ? (
-      <span style={{ color: BRAND.warnOrange, fontSize: 12, fontWeight: 700 }}>
-        {' '}
-        · ⚠ can’t play {formatDayShort(day)} ({teamLabel(teamId)} practices {formatDayShort(day)})
-      </span>
-    ) : null;
-  };
-  const chosenConflicts = chosen.filter((c) => conflictDay(c.playerId, c.teamId) !== null);
+  const placeConflicts = toPlace.filter((c) => conflictDay(c.playerId, c.teamId) !== null);
+  const pickable = derived.pool
+    .filter((p) => !derived.takenPlayerIds.has(p.id) && !rows.some((r) => r.playerId === p.id && isTicked(r)))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
-  const report = (res: CommandResult, done: string) => {
+  const report = (res: CommandResult) => {
     if (!res.ok) {
       setError(res.reason ?? 'Something went wrong.');
       return false;
     }
     setError(null);
-    setNote(res.warnings.length ? res.warnings.join(' ') : done);
+    if (res.warnings.length) setNote(res.warnings.join(' '));
     return true;
   };
 
-  async function assign(override = false) {
-    if (chosen.length === 0) return;
-    if (chosenConflicts.length > 0 && !override) {
+  async function save(override = false) {
+    if (!dirty) return;
+    if (placeConflicts.length > 0 && !override) {
       setConfirmConflicts(true);
       return;
     }
     setConfirmConflicts(false);
-    if (report(await placeCoachKids(chosen), `${chosen.length} placed.`)) {
-      setManual([]);
-      setUnticked(new Set());
+    setNote(null);
+    for (const r of toRemove) {
+      if (!report(await removePreDraft(r.slotKey!))) return;
+      // Off the board, the kid is suggested again by name: keep them unticked (agy #56).
+      setTickOverride((prev) => new Map(prev).set(`suggested:${r.teamId}:${r.playerId}`, false));
     }
+    if (toPlace.length > 0 && !report(await placeCoachKids(toPlace))) return;
+    // Keep the commissioner's "not this kid" unticks; drop the rest (they are on the board now).
+    setTickOverride((prev) => new Map([...prev].filter(([k, on]) => !on && k.startsWith('suggested:'))));
+    setAdded([]);
+    setNote((n) => n ?? 'Saved.');
   }
 
   async function moveTo(playerId: string, round: number) {
@@ -129,9 +183,12 @@ export function CoachKidsModal({
       setError(`Can't move to Round ${round}.`);
       return;
     }
-    report(await setPlayerAdjustment(playerId, adj === 0 ? null : adj, `Moved to Round ${round} (board set up)`), 'Moved. Rankings updated.');
+    if (report(await setPlayerAdjustment(playerId, adj === 0 ? null : adj, `Moved to Round ${round} (board set up)`))) {
+      setNote('Moved. Rankings updated.');
+    }
   }
 
+  const doneCount = teams.length - shortTeams.length;
   return (
     <div onClick={onClose} style={backdrop}>
       <div
@@ -147,9 +204,36 @@ export function CoachKidsModal({
             Close
           </button>
         </div>
-        <span style={{ fontSize: 13, color: BRAND.inkMuted, lineHeight: 1.5 }}>
-          Each kid goes on their parent’s team in the round they project to, and follows the ranking from then on. Moving
-          a kid to another round re-ranks them there; everyone in between shifts.
+
+        <div
+          role="status"
+          aria-label="Coach’s kids status"
+          style={{
+            ...box,
+            display: 'flex',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            fontSize: 14,
+            fontWeight: 700,
+            ...(shortTeams.length > 0
+              ? { background: BRAND.warnOrangeBg, border: '1px solid #FDE68A', color: BRAND.warnOrange }
+              : { background: BRAND.okBg, border: '1px solid #A7F3D0', color: BRAND.okGreen }),
+          }}
+        >
+          <span>
+            {dirty && <span style={{ color: BRAND.navyDark }}>Not saved yet · </span>}
+            {shortTeams.length > 0
+              ? `⚠ ${shortTeams.length} team${shortTeams.length === 1 ? ' is' : 's are'} missing coach’s kids`
+              : `✓ All ${teams.length} teams have their coach’s kids`}
+          </span>
+          <span style={{ color: BRAND.inkMuted, fontWeight: 600 }}>
+            {doneCount} of {teams.length} teams done
+          </span>
+        </div>
+        <span style={{ fontSize: 12.5, color: BRAND.inkMuted }}>
+          Ticked = on the board when you Save. Found by the coach’s last name or email: untick any that aren’t a coach’s
+          kid, tick a “pick one” kid on the right team, and add anyone missing.
         </span>
 
         {error && (
@@ -163,147 +247,196 @@ export function CoachKidsModal({
           </div>
         )}
 
-        <section aria-label="On the board" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span style={heading}>ON THE BOARD ({placed.length})</span>
-          {placed.length === 0 && <span style={{ fontSize: 13, color: BRAND.inkMuted }}>None yet.</span>}
-          {placed.map((e) => {
-            const name = poolById.get(e.playerId)?.name ?? e.playerId;
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 10, alignItems: 'start' }}>
+          {teams.map((t) => {
+            const label = teamLabel(t.id);
+            const teamRows = rows.filter((r) => r.teamId === t.id);
+            const count = countFor(t.id);
+            const missing = Math.max(0, COACH_KIDS_PER_TEAM - count);
+            const short = missing > 0;
             return (
-              <div key={e.slotKey} style={row}>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <strong>{name}</strong> · {teamLabel(e.teamId)}
-                  {conflictFlag(e.playerId, e.teamId)}
-                </span>
-                <select
-                  aria-label={`Round for ${name}`}
-                  value={String(e.round)}
-                  disabled={pending}
-                  onChange={(ev) => void moveTo(e.playerId, Number(ev.target.value))}
-                  style={select}
-                >
-                  {Array.from({ length: config.rounds }, (_, i) => i + 1).map((r) => (
-                    <option key={r} value={r}>
-                      R{r}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  aria-label={`Remove ${name} from the board`}
-                  disabled={pending}
-                  onClick={async () => report(await removePreDraft(e.slotKey), `${name} removed.`)}
-                  style={smallBtn}
-                >
-                  Remove
-                </button>
-              </div>
+              <section
+                key={t.id}
+                aria-label={label}
+                data-short={short ? 'true' : undefined}
+                style={{
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 2,
+                  ...(short
+                    ? { background: BRAND.warnOrangeBg, border: '1.5px solid #F59E0B' }
+                    : { background: BRAND.surface, border: `1px solid ${BRAND.border}` }),
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 2 }}>
+                  <strong style={{ fontSize: 15, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</strong>
+                  <span data-testid={`kid-count-${t.id}`} style={{ fontSize: 13, fontWeight: 700, color: short ? BRAND.warnOrange : BRAND.okGreen, flexShrink: 0 }}>
+                    {short ? `⚠ ${count} of ${COACH_KIDS_PER_TEAM}` : count > COACH_KIDS_PER_TEAM ? `✓ ${count}` : `✓ ${count} of ${COACH_KIDS_PER_TEAM}`}
+                  </span>
+                </div>
+
+                {teamRows.map((r) => {
+                  const name = poolById.get(r.playerId)?.name ?? r.playerId;
+                  const ticked = isTicked(r);
+                  const day = conflictDay(r.playerId, r.teamId);
+                  return (
+                    <div key={r.key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          aria-label={`${name} on ${label}`}
+                          checked={ticked}
+                          disabled={pending}
+                          onChange={(ev) => {
+                            if (r.kind === 'added' && !ev.target.checked) {
+                              setAdded((prev) => prev.filter((m) => !(m.teamId === r.teamId && m.playerId === r.playerId)));
+                            } else setTicked(r, ev.target.checked);
+                          }}
+                        />
+                        <span style={{ fontSize: 14, minWidth: 0, color: ticked ? BRAND.ink : BRAND.inkMuted, fontWeight: ticked ? 600 : 400 }}>
+                          {name}
+                          {r.isSibling && <span style={sibTag}>SIB</span>}
+                          {day && (
+                            <span style={{ color: BRAND.warnOrange, fontSize: 12, fontWeight: 700 }}>
+                              {' '}
+                              · ⚠ can’t play {formatDayShort(day)} ({label} practices {formatDayShort(day)})
+                            </span>
+                          )}
+                          {r.alsoTeams.length > 0 && (
+                            <span style={{ color: BRAND.warnOrange, fontSize: 12, fontWeight: 400 }}>
+                              {' '}
+                              · also {r.alsoTeams.map(teamLabel).join(', ')} — pick one
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                      {r.kind === 'placed' ? (
+                        <select
+                          aria-label={`Round for ${name}`}
+                          value={String(r.round)}
+                          disabled={pending || !ticked}
+                          onChange={(ev) => void moveTo(r.playerId, Number(ev.target.value))}
+                          style={select}
+                        >
+                          {Array.from({ length: config.rounds }, (_, i) => i + 1).map((n) => (
+                            <option key={n} value={n}>
+                              R{n}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span title="Projected round" style={{ fontSize: 13, fontWeight: 700, color: BRAND.inkMuted, width: 58, textAlign: 'center', flexShrink: 0 }}>
+                          R{r.round}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {addingFor === t.id ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                    <select
+                      aria-label={`Coach’s kid for ${label}`}
+                      value={addPlayer}
+                      onChange={(ev) => setAddPlayer(ev.target.value)}
+                      style={{ ...select, width: 'auto', flex: 1, minWidth: 0 }}
+                    >
+                      <option value="">Player…</option>
+                      {pickable.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!addPlayer}
+                      onClick={() => {
+                        const playerId = addPlayer;
+                        // Already listed on this team (an unticked suggestion): tick that row, no duplicate (agy #56).
+                        const existing = teamRows.find((r) => r.playerId === playerId);
+                        if (existing) {
+                          setTicked(existing, true);
+                          setAddPlayer('');
+                          setAddingFor(null);
+                          return;
+                        }
+                        // One team per kid: a hand pick unticks the kid anywhere else.
+                        setTickOverride((prev) => {
+                          const next = new Map(prev);
+                          for (const o of rows) if (o.playerId === playerId) next.set(o.key, false);
+                          return next;
+                        });
+                        setAdded((prev) => [...prev.filter((m) => m.playerId !== playerId), { teamId: t.id, playerId }]);
+                        setAddPlayer('');
+                        setAddingFor(null);
+                      }}
+                      style={smallBtn}
+                    >
+                      Add
+                    </button>
+                    <button type="button" aria-label="Cancel" onClick={() => setAddingFor(null)} style={smallBtn}>
+                      ✕
+                    </button>
+                  </div>
+                ) : short ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      marginTop: 4,
+                      padding: '4px 8px',
+                      borderRadius: 8,
+                      background: '#FEF3C7',
+                    }}
+                  >
+                    <span style={{ color: BRAND.warnOrange, fontWeight: 700, fontSize: 13 }}>⚠ {missing} missing</span>
+                    <button
+                      type="button"
+                      aria-label={`Add a coach’s kid to ${label}`}
+                      onClick={() => {
+                        setAddingFor(t.id);
+                        setAddPlayer('');
+                      }}
+                      style={{ ...smallBtn, minHeight: 28, fontSize: 12 }}
+                    >
+                      + Add kid
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`Add a coach’s kid to ${label}`}
+                    onClick={() => {
+                      setAddingFor(t.id);
+                      setAddPlayer('');
+                    }}
+                    style={{ ...linkBtn, alignSelf: 'flex-start', minHeight: 26, padding: 0, fontSize: 12 }}
+                  >
+                    + Add kid
+                  </button>
+                )}
+              </section>
             );
           })}
-        </section>
+        </div>
 
-        <section aria-label="Assign coaches’ kids" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span style={heading}>FOUND BY COACH NAME ({suggestions.length})</span>
-          <span style={{ fontSize: 12, color: BRAND.inkMuted }}>
-            Matched by the coach’s last name or email. Untick any that aren’t a coach’s kid.
-          </span>
-          {suggestions.length === 0 && <span style={{ fontSize: 13, color: BRAND.inkMuted }}>No new matches.</span>}
-          {suggestions.map((s) => (
-            <label key={s.key} style={{ ...row, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={!unticked.has(s.key)}
-                onChange={(ev) =>
-                  setUnticked((prev) => {
-                    const next = new Set(prev);
-                    if (ev.target.checked) {
-                      next.delete(s.key);
-                      // One team per kid: ticking this unticks the kid's other matches.
-                      for (const o of suggestions) if (o.player.id === s.player.id && o.key !== s.key) next.add(o.key);
-                    } else next.add(s.key);
-                    return next;
-                  })
-                }
-              />
-              <span style={{ flex: 1, minWidth: 0 }}>
-                Coach {s.coachLabel} ({teamLabel(s.teamId)}) → <strong>{s.player.name}</strong>
-                {s.isSibling ? ' (sibling)' : ''}
-                {conflictFlag(s.player.id, s.teamId)}
-                {(teamsByPlayer.get(s.player.id)?.length ?? 0) > 1 && (
-                  <span style={{ color: BRAND.warnOrange, fontSize: 12 }}>
-                    {' '}
-                    · also matches{' '}
-                    {teamsByPlayer
-                      .get(s.player.id)!
-                      .filter((t) => t !== s.teamId)
-                      .map(teamLabel)
-                      .join(', ')}{' '}
-                    — pick one
-                  </span>
-                )}
-              </span>
-              <span style={{ fontWeight: 700 }}>R{projected(s.player.id)}</span>
-            </label>
-          ))}
-
-          {manual.map((m) => (
-            <div key={m.key} style={row}>
-              <span style={{ flex: 1 }}>
-                {teamLabel(m.teamId)} → <strong>{poolById.get(m.playerId)?.name}</strong>
-                {conflictFlag(m.playerId, m.teamId)}
-              </span>
-              <span style={{ fontWeight: 700 }}>R{projected(m.playerId)}</span>
-              <button type="button" onClick={() => setManual((prev) => prev.filter((x) => x.key !== m.key))} style={smallBtn}>
-                ✕
-              </button>
-            </div>
-          ))}
-
-          <div style={{ ...row, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13, fontWeight: 600 }}>+ Add coach’s kid</span>
-            <select aria-label="Coach’s team" value={manualTeam} onChange={(ev) => setManualTeam(ev.target.value)} style={select}>
-              <option value="">Team…</option>
-              {[...config.teams]
-                .sort((a, b) => a.slotIndex - b.slotIndex)
-                .map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {teamLabel(t.id)}
-                  </option>
-                ))}
-            </select>
-            <select aria-label="Coach’s kid" value={manualPlayer} onChange={(ev) => setManualPlayer(ev.target.value)} style={{ ...select, maxWidth: 220 }}>
-              <option value="">Player…</option>
-              {unplacedPlayers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={!manualTeam || !manualPlayer}
-              onClick={() => {
-                setManual((prev) => [...prev, { key: `${manualTeam}:${manualPlayer}`, teamId: manualTeam, playerId: manualPlayer }]);
-                setManualPlayer('');
-              }}
-              style={smallBtn}
-            >
-              Add
-            </button>
-          </div>
-        </section>
-
-        {confirmConflicts && chosenConflicts.length > 0 && (
+        {confirmConflicts && placeConflicts.length > 0 && (
           <div role="alert" aria-label="Practice day conflicts" style={{ ...box, background: BRAND.warnOrangeBg, color: BRAND.warnOrange }}>
             <strong>
-              {chosenConflicts.length} kid{chosenConflicts.length === 1 ? ' can’t' : 's can’t'} make their team’s practice day:
+              {placeConflicts.length} kid{placeConflicts.length === 1 ? ' can’t' : 's can’t'} make their team’s practice day:
             </strong>{' '}
-            {chosenConflicts
+            {placeConflicts
               .map((c) => `${poolById.get(c.playerId)?.name ?? c.playerId} (${teamLabel(c.teamId)}, ${formatDayShort(conflictDay(c.playerId, c.teamId)!)})`)
               .join(', ')}
-            . Assign anyway?
+            . Save anyway?
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-              <button type="button" disabled={pending} onClick={() => void assign(true)} style={{ ...smallBtn, background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}>
-                Assign anyway
+              <button type="button" disabled={pending} onClick={() => void save(true)} style={{ ...smallBtn, background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}>
+                Save anyway
               </button>
               <button type="button" onClick={() => setConfirmConflicts(false)} style={smallBtn}>
                 Back
@@ -315,11 +448,11 @@ export function CoachKidsModal({
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
           <button
             type="button"
-            disabled={pending || chosen.length === 0}
-            onClick={() => void assign()}
-            style={{ ...smallBtn, minHeight: 40, padding: '0 16px', background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}
+            disabled={pending || !dirty}
+            onClick={() => void save()}
+            style={{ ...smallBtn, minHeight: 40, padding: '0 18px', background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF', opacity: pending || !dirty ? 0.6 : 1 }}
           >
-            Assign {chosen.length} coach{chosen.length === 1 ? '’s kid' : 'es’ kids'}
+            {dirty ? 'Save' : 'Saved'}
           </button>
         </div>
       </div>
@@ -339,7 +472,7 @@ const backdrop: React.CSSProperties = {
 };
 const panel: React.CSSProperties = {
   width: '100%',
-  maxWidth: 620,
+  maxWidth: 1180,
   maxHeight: '90vh',
   overflowY: 'auto',
   background: BRAND.surface,
@@ -351,13 +484,21 @@ const panel: React.CSSProperties = {
   boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
   color: BRAND.ink,
 };
-const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: BRAND.inkMuted, letterSpacing: '0.04em' };
-const row: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, padding: '4px 0' };
+const sibTag: React.CSSProperties = {
+  fontSize: 10,
+  fontWeight: 700,
+  color: '#9D174D',
+  background: '#FCE7F3',
+  borderRadius: 4,
+  padding: '1px 5px',
+  marginLeft: 6,
+};
 const box: React.CSSProperties = { borderRadius: 10, padding: '8px 12px', fontSize: 13 };
 const select: React.CSSProperties = {
   font: 'inherit',
   fontSize: 13,
-  height: 32,
+  height: 30,
+  width: 58,
   borderRadius: 8,
   border: `1px solid ${BRAND.borderStrong}`,
   background: BRAND.surface,
