@@ -586,6 +586,13 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     const pickedFirst = board.querySelector(`[data-slot="1-${r1Order[0]}"]`)!;
     expect(pickedFirst.textContent).toContain(p1.name);
     expect(within(pickedFirst as HTMLElement).getByTestId(`corner-pick-1-${r1Order[0]}`).textContent).toBe('1');
+    // Full player name, never cut (M): wraps to a second line instead of an ellipsis.
+    const nameEl = within(pickedFirst as HTMLElement).getByTestId(`cell-name-1-${r1Order[0]}`);
+    expect(nameEl.textContent).toBe(p1.name);
+    expect(nameEl.getAttribute('title')).toBe(p1.name);
+    expect(nameEl.style.whiteSpace).toBe('normal');
+    expect(nameEl.style.textOverflow).toBe('');
+    expect(nameEl.style.overflow).toBe('');
     const secondCell = board.querySelector(`[data-slot="1-${r1Order[1]}"]`) as HTMLElement;
     expect(secondCell.getAttribute('data-on-clock')).toBe('true');
     expect(secondCell.style.background).toBe('rgb(220, 252, 231)');

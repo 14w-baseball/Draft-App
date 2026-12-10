@@ -324,15 +324,21 @@ export function DraftBoardGrid({
                             {roundPickNum}
                           </span>
                         )}
+                        {/* Full name, never cut (M): first name on top, the rest below when it doesn't fit on one line. */}
                         <span
+                          data-testid={entry ? `cell-name-${slotKey}` : undefined}
+                          title={playerName || undefined}
                           style={{
                             fontSize: 12,
                             fontWeight: 600,
+                            lineHeight: 1.2,
                             color: BRAND.ink,
-                            paddingLeft: entry && roundPickNum !== null ? 14 : 0,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
+                            // The small pick number sits in the top-left corner; the name starts just below it.
+                            paddingTop: entry && roundPickNum !== null ? 9 : 0,
+                            whiteSpace: 'normal',
+                            overflowWrap: 'normal',
+                            wordBreak: 'normal',
+                            minWidth: 0,
                           }}
                         >
                           {isCoachKid ? `★ ${playerName}` : playerName}
