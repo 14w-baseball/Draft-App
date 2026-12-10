@@ -167,6 +167,8 @@ export function CoachKidsModal({
     setNote(null);
     for (const r of toRemove) {
       if (!report(await removePreDraft(r.slotKey!))) return;
+      // Off the board, the kid is suggested again by name: keep them unticked (agy #56).
+      setTickOverride((prev) => new Map(prev).set(`suggested:${r.teamId}:${r.playerId}`, false));
     }
     if (toPlace.length > 0 && !report(await placeCoachKids(toPlace))) return;
     // Keep the commissioner's "not this kid" unticks; drop the rest (they are on the board now).
@@ -353,6 +355,14 @@ export function CoachKidsModal({
                       disabled={!addPlayer}
                       onClick={() => {
                         const playerId = addPlayer;
+                        // Already listed on this team (an unticked suggestion): tick that row, no duplicate (agy #56).
+                        const existing = teamRows.find((r) => r.playerId === playerId);
+                        if (existing) {
+                          setTicked(existing, true);
+                          setAddPlayer('');
+                          setAddingFor(null);
+                          return;
+                        }
                         // One team per kid: a hand pick unticks the kid anywhere else.
                         setTickOverride((prev) => {
                           const next = new Map(prev);

@@ -117,6 +117,34 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     fireEvent.click(box(b.name));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.some((e) => e.playerId === b.id)).toBe(false));
+    // Off the board, Taylor is suggested again by name but stays unticked, with nothing left to save (agy #56).
+    await waitFor(() => expect(box(b.name).checked).toBe(false));
+    expect((within(dialog).getByRole('button', { name: 'Saved' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(team1).getAllByRole('checkbox', { name: `${b.name} on ${team1Label}` })).toHaveLength(1);
+  });
+
+  it('+ Add kid on a kid already listed (unticked) on that team ticks that row instead of adding a second one', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    div.preDraft = [];
+    const kid = div.players[20];
+    kid.name = 'Casey Subramanian';
+    kid.unavailableDays = [];
+    backend.tick();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Initiate pre-draft \(0 placed\)/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Pre-draft: coaches’ kids' });
+    const label = coachLabel(div, 'team-1');
+    const card = within(dialog).getByRole('region', { name: label });
+    const rowsFor = () => within(card).getAllByRole('checkbox', { name: `${kid.name} on ${label}` }) as HTMLInputElement[];
+    fireEvent.click(rowsFor()[0]);
+    expect(rowsFor()[0].checked).toBe(false);
+
+    fireEvent.click(within(card).getByRole('button', { name: `Add a coach’s kid to ${label}` }));
+    fireEvent.change(within(card).getByLabelText(`Coach’s kid for ${label}`), { target: { value: kid.id } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Add' }));
+    expect(rowsFor()).toHaveLength(1);
+    expect(rowsFor()[0].checked).toBe(true);
   });
 
   it('highlights a team with fewer than 2 coach’s kids, and + Add kid fills it by hand', async () => {
