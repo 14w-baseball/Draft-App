@@ -134,10 +134,16 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     .slice(1, 4)
     .map((id) => columnByTeamId.get(id))
     .filter((c): c is TeamColumn => !!c);
+  const hasLivePicks = (draft.backup?.picks.length ?? 0) > 0 || derived.canUndo;
   // Board preview (before Start draft): no one is on the clock or on deck yet (M).
-  const isPreview = config.phase !== 'drafting' && derived.phase !== 'complete';
+  // A draft stopped after live picks is paused, not a preview.
+  const isStopped = config.phase !== 'drafting' && derived.phase !== 'complete';
+  const isPreview = isStopped && !hasLivePicks;
+  const isPaused = isStopped && hasLivePicks;
   const onDeckText = isPreview
     ? 'No one is on deck until the draft starts'
+    : isPaused
+      ? 'Picks resume when the draft restarts'
     : onDeckCols.length > 0
       ? onDeckCols.map(teamBannerName).join(' → ')
       : '—';
@@ -252,8 +258,6 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   // Before the draft (or stopped): Start draft lives here, on the board (M). The tie-break
   // seed can be re-rolled only while no live pick exists.
   const showPreDraftBar = isCommissionerMode && (config.phase === 'setup' || config.phase === 'review');
-  const hasLivePicks = (draft.backup?.picks.length ?? 0) > 0 || derived.canUndo;
-
   const handleRerollSeed = async () => {
     setSeedNote(null);
     const res = await commands.rerollTieBreakSeed();
@@ -320,7 +324,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
               ? 'All picks recorded'
               : isPreview
                 ? 'Pre-draft'
-                : nextTurn && onClockCol
+                : !isPaused && nextTurn && onClockCol
                 ? `Round ${nextTurn.round} — ${teamBannerName(onClockCol)}`
                 : 'Draft paused'}
           </span>

@@ -313,7 +313,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     // Uploaded sheets: each sheet's file, size and how many players use its scores (M).
     const uploaded = screen.getByRole('region', { name: 'Uploaded sheets' });
     await waitFor(() =>
-      expect(within(uploaded).getByTestId('upload-2027_SPRING').textContent).toMatch(/Spring 2027 – pre-season.*evals\.csv · 1 players · .* · scores used for 1 player$/),
+      expect(within(uploaded).getByTestId('upload-2027_SPRING').textContent).toMatch(/Spring 2027 – pre-season.*evals\.csv · 1 player · .* · scores used for 1 player$/),
     );
     expect(within(uploaded).getByTestId('upload-2026_FALL').textContent).toMatch(/evals\.csv · 2 players/);
     expect(within(uploaded).getByTestId('upload-2026_SPRING').textContent).toMatch(/evals\.csv · 2 players · .* · scores used for 1 player$/);

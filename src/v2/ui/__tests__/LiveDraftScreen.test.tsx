@@ -9,6 +9,7 @@ import {
   MOCK_AAA_ID,
   MOCK_COACH,
   MOCK_COMMISSIONER,
+  MOCK_SUPER_ADMIN,
 } from '../../state';
 import { LiveDraftScreen } from '../board/LiveDraftScreen';
 import * as downloadFile from '../shared/downloadFile';
@@ -108,6 +109,20 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(screen.getByText('No one is on deck until the draft starts')).toBeTruthy();
     expect(screen.queryByText(/^Round \d+ — /)).toBeNull();
     expect(screen.queryAllByRole('button', { name: /\(practice day conflict\)/ })).toHaveLength(0);
+  });
+
+  it('says Draft paused, not Pre-draft, after an emergency stop with live picks', async () => {
+    // Once picks exist only a league admin can stop the draft.
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_SUPER_ADMIN });
+    const cmds = backend.draftCommands(MOCK_AAA_ID);
+    const first = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers.find((p) => !p.siblingGroupId)!;
+    await act(async () => {
+      expect((await cmds.makePick(first.id, { conflictOverride: true })).ok).toBe(true);
+      expect((await cmds.stopDraft()).ok).toBe(true);
+    });
+    expect(await screen.findByText('Draft paused')).toBeTruthy();
+    expect(screen.getByText('Picks resume when the draft restarts')).toBeTruthy();
+    expect(screen.queryByText('Pre-draft')).toBeNull();
   });
 });
 
