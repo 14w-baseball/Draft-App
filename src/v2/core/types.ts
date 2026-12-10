@@ -297,12 +297,20 @@ export interface RoundSuggestion {
   at: number;
 }
 
-/** The five commissioner stages shown on League HQ and the division screens (D20, D23). */
-export type DivisionStageKey = 'review' | 'board_setup' | 'open_to_coaches' | 'locked_for_coaches' | 'draft';
+/** The six stages shown on League HQ and the stage tracker on every division page (M). */
+export type DivisionStageKey =
+  | 'teams_setup'
+  | 'player_setup'
+  | 'board_setup'
+  | 'open_to_coaches'
+  | 'locked_for_coaches'
+  | 'draft';
 
 export interface DivisionStage {
   key: DivisionStageKey;
-  /** 1–5, for the progress bar. */
+  /** 1–6, for the progress bar. */
   step: number;
   label: string;
+  /** One word for tight spaces (League HQ cards). */
+  short: string;
 }

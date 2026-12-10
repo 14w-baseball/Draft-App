@@ -1,290 +1,17 @@
 import { useState, type FormEvent } from 'react';
 import {
-  DIVISION_STAGES,
   profileFor,
   validateStartDraft,
   type DerivedDraftState,
   type DivisionConfig,
-  type DivisionStage,
 } from '../../core';
 import {
-  formatCountdown,
-  formatDateTime,
   S5_BRAND,
-  STAGE_BADGE_COLORS,
   toDateTimeLocalValue,
 } from '../s5Tokens';
 
 // ---------------------------------------------------------------------------
-// 5-stage progress strip + commissioner stage controls (D20)
-// ---------------------------------------------------------------------------
-
-export interface StageWorkflowBarProps {
-  config: DivisionConfig;
-  derived: DerivedDraftState;
-  stage: DivisionStage;
-  isCommissioner: boolean;
-  isSuperAdmin: boolean;
-  canSuggest: boolean;
-  hasLivePicks: boolean;
-  now: number;
-  pending: boolean;
-  onSetPhase(phase: 'setup' | 'review'): Promise<void>;
-  onSetCoachesCanView(canView: boolean): Promise<void>;
-  onSetCoachLockedEarly(locked: boolean): Promise<void>;
-  onStopDraft(): Promise<void>;
-}
-
-export function StageWorkflowBar({
-  config,
-  stage,
-  isCommissioner,
-  isSuperAdmin,
-  canSuggest,
-  hasLivePicks,
-  now,
-  pending,
-  onSetPhase,
-  onSetCoachesCanView,
-  onSetCoachLockedEarly,
-  onStopDraft,
-}: StageWorkflowBarProps) {
-  const isLocked = stage.key === 'locked_for_coaches';
-  const isDrafting = config.phase === 'drafting';
-  const canStopDraft = isDrafting && (isSuperAdmin || (isCommissioner && !hasLivePicks));
-  const stageColors = STAGE_BADGE_COLORS[stage.key];
-
-  // Lock / countdown banner text matching docs/mocks/source/PlayerDetails.dc.html L169-175.
-  let bannerBg: string = S5_BRAND.navySoft;
-  let bannerBd: string = S5_BRAND.navyBorder;
-  let bannerFg: string = S5_BRAND.navyDark;
-  let bannerTitle = '';
-  let bannerText = '';
-
-  if (isDrafting) {
-    bannerBg = S5_BRAND.navySoft;
-    bannerBd = S5_BRAND.navyBorder;
-    bannerFg = S5_BRAND.navyDark;
-    bannerTitle = 'Live draft in progress.';
-    bannerText = 'Player ratings, adjustments and pre-draft slots are frozen.';
-  } else if (isCommissioner) {
-    if (hasLivePicks) {
-      bannerBg = S5_BRAND.warnOrangeBg;
-      bannerBd = S5_BRAND.warnOrangeBorder;
-      bannerFg = S5_BRAND.warnOrangeDark;
-      bannerTitle = 'Emergency stop (live picks exist).';
-      bannerText = 'Ratings and order stay frozen. Only name, availability, notes, special considerations, and field/pick projections can be edited.';
-    } else if (isLocked) {
-      bannerBg = S5_BRAND.warnOrangeBg;
-      bannerBd = S5_BRAND.warnOrangeBorder;
-      bannerFg = S5_BRAND.warnOrangeDark;
-      bannerTitle = config.coachLockedEarly
-        ? 'Locked early for coaches.'
-        : `Locked for coaches since ${formatDateTime(config.coachLockAt)}.`;
-      bannerText = `Coaches can view but no longer suggest changes. You and league admins can keep editing until you start the draft (${formatDateTime(config.draftAt)}).`;
-    } else if (config.draftAt && config.coachLockAt) {
-      const remaining = config.coachLockAt - now;
-      bannerTitle = `Draft: ${formatDateTime(config.draftAt)}.`;
-      bannerText = config.coachesCanView
-        ? `The board locks automatically ${formatDateTime(config.coachLockAt)}, in ${formatCountdown(remaining)}. Until then, coaches can view and suggest changes.`
-        : `Coaches do not have access yet. Board locks 24 h before the draft (${formatDateTime(config.coachLockAt)}).`;
-    }
-    // No draft night yet: the stage bar above says where things are; no banner (M).
-  } else {
-    // Coach view
-    if (canSuggest && config.coachLockAt) {
-      bannerBg = S5_BRAND.coachBlueBg;
-      bannerBd = S5_BRAND.coachBlueBorder;
-      bannerFg = '#1E3A8A';
-      bannerTitle = `Suggestions close in ${formatCountdown(config.coachLockAt - now)}`;
-      bannerText = `(${formatDateTime(config.coachLockAt)}, 24 hours before the draft). The commissioner decides on each suggestion.`;
-    } else {
-      bannerBg = '#F3F4F6';
-      bannerBd = '#D1D5DB';
-      bannerFg = '#374151';
-      bannerTitle = config.coachLockedEarly
-        ? 'Locked for coaches by the commissioner.'
-        : config.coachLockAt
-          ? `Locked for coaches since ${formatDateTime(config.coachLockAt)} (24 hours before the draft).`
-          : 'Player Details are view-only.';
-      bannerText = 'Coaches can still browse, search and switch views, but can’t suggest changes.';
-    }
-  }
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {/* 5-step stage bar + commissioner stage transition controls */}
-      {isCommissioner && (
-        <div
-          style={{
-            background: S5_BRAND.surface,
-            border: `1px solid ${S5_BRAND.border}`,
-            borderRadius: 12,
-            padding: '12px 16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  background: stageColors.bg,
-                  color: stageColors.fg,
-                }}
-              >
-                Stage {stage.step}/5 · {stage.label}
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {!isDrafting && !hasLivePicks && config.phase === 'setup' && (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => void onSetPhase('review')}
-                  style={stageActionBtnStyle}
-                >
-                  Move to Board set up ›
-                </button>
-              )}
-
-              {!isDrafting && !hasLivePicks && config.phase === 'review' && !config.coachesCanView && (
-                <>
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => void onSetPhase('setup')}
-                    style={stageSecondaryBtnStyle}
-                  >
-                    ‹ Back to Review
-                  </button>
-                  {!config.draftAt ? (
-                    <button type="button" disabled style={stageSecondaryBtnStyle} title="A league admin sets draft night for the season in League HQ.">
-                      Open to coaches (needs draft time from League HQ)
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => void onSetCoachesCanView(true)}
-                      style={stageActionBtnStyle}
-                    >
-                      Open to coaches ›
-                    </button>
-                  )}
-                </>
-              )}
-
-              {!isDrafting && !hasLivePicks && config.phase === 'review' && config.coachesCanView && (
-                <>
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => void onSetCoachesCanView(false)}
-                    style={stageSecondaryBtnStyle}
-                  >
-                    Hide from coaches
-                  </button>
-                  {config.coachLockedEarly && config.coachLockAt && now < config.coachLockAt && (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => void onSetCoachLockedEarly(false)}
-                      style={stageSecondaryBtnStyle}
-                    >
-                      Re-open coach suggestions
-                    </button>
-                  )}
-                </>
-              )}
-
-              {canStopDraft && (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => void onStopDraft()}
-                  style={{
-                    ...stageSecondaryBtnStyle,
-                    borderColor: S5_BRAND.warnOrangeBorder,
-                    background: S5_BRAND.warnOrangeBg,
-                    color: S5_BRAND.warnOrangeDark,
-                  }}
-                >
-                  {hasLivePicks ? 'Emergency stop draft' : 'Stop draft'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            aria-label="Division stage progress"
-            style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 6 }}
-          >
-            {DIVISION_STAGES.map((step) => {
-              const isCurrent = step.step === stage.step;
-              const isDone = step.step < stage.step;
-              return (
-                <span key={step.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span
-                    style={{
-                      height: 6,
-                      borderRadius: 999,
-                      background: isCurrent
-                        ? S5_BRAND.navy
-                        : isDone
-                          ? S5_BRAND.navyStepDone
-                          : S5_BRAND.headerRowGrey,
-                    }}
-                  />
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: isCurrent ? 700 : 500,
-                      color: isCurrent ? S5_BRAND.navyDark : S5_BRAND.inkSubtle,
-                    }}
-                  >
-                    {step.step}. {step.label}
-                  </span>
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Lock / countdown banner (PlayerDetails.dc.html L32) */}
-      {bannerTitle && (
-      <div
-        role="status"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          borderRadius: 12,
-          padding: '10px 14px',
-          fontSize: 14,
-          background: bannerBg,
-          border: `1px solid ${bannerBd}`,
-          color: bannerFg,
-        }}
-      >
-        <span>
-          <strong>{bannerTitle}</strong> {bannerText}
-        </span>
-      </div>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Draft Date & Time modal (D20)
+// Draft-night time picker and Start draft checklist modals
 // ---------------------------------------------------------------------------
 
 export interface DraftTimeModalProps {
@@ -425,8 +152,8 @@ export function StartDraftChecklistModal({
       ok: config.phase === 'review',
       label:
         config.phase === 'review'
-          ? 'Division is in Board set up / Review stage'
-          : 'Move from Stage 1 (Review) to Board set up before starting the draft',
+          ? 'Division has been opened to coaches (stage 4)'
+          : 'Open to coaches first: the Open to coaches › button on the stage tracker (stage 3)',
     },
     {
       ok: config.teams.length > 0 && config.rounds >= 1,
@@ -576,32 +303,6 @@ export function StartDraftChecklistModal({
     </div>
   );
 }
-
-const stageActionBtnStyle: React.CSSProperties = {
-  font: 'inherit',
-  fontSize: 12,
-  fontWeight: 700,
-  height: 32,
-  padding: '0 12px',
-  borderRadius: 8,
-  border: 'none',
-  background: S5_BRAND.navy,
-  color: '#FFFFFF',
-  cursor: 'pointer',
-};
-
-const stageSecondaryBtnStyle: React.CSSProperties = {
-  font: 'inherit',
-  fontSize: 12,
-  fontWeight: 600,
-  height: 32,
-  padding: '0 12px',
-  borderRadius: 8,
-  border: `1.5px solid ${S5_BRAND.borderStrong}`,
-  background: S5_BRAND.surface,
-  color: S5_BRAND.ink,
-  cursor: 'pointer',
-};
 
 const backdropStyle: React.CSSProperties = {
   position: 'fixed',

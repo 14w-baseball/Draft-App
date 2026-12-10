@@ -7,7 +7,7 @@ import {
   type SeasonType,
 } from '../../core';
 import { useAppHooks, type DivisionCard } from '../../state';
-import { DraftTimeModal } from '../review/StageWorkflowBar';
+import { DraftTimeModal } from '../review/DraftModals';
 import { formatCountdown, formatDateTime, S5_BRAND, STAGE_BADGE_COLORS } from '../s5Tokens';
 
 export interface LeagueHQScreenProps {
@@ -488,10 +488,10 @@ export function LeagueHQScreen({
                   </span>
                 </div>
 
-                {/* 5-step progress bar */}
+                {/* 6-step progress bar */}
                 <div
                   aria-label={`${card.divisionLabel} stage progress`}
-                  style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 4 }}
+                  style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 4 }}
                 >
                   {DIVISION_STAGES.map((step) => {
                     const isCurrent = step.step === stage.step;
@@ -510,13 +510,14 @@ export function LeagueHQScreen({
                           }}
                         />
                         <span
+                          title={step.label}
                           style={{
                             fontSize: 11,
                             fontWeight: isCurrent ? 700 : 500,
                             color: isCurrent ? S5_BRAND.navyDark : S5_BRAND.inkSubtle,
                           }}
                         >
-                          {step.label}
+                          {step.short}
                         </span>
                       </span>
                     );

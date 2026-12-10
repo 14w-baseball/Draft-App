@@ -1,6 +1,6 @@
 /**
  * Brand tokens (D25) and pure UI formatting helpers for S5 screens
- * (League HQ, Teams & Coaches Setup, Player Details & 5-Stage Prep).
+ * (League HQ, Teams & Coaches Setup, Player Details & the 6-stage tracker).
  *
  * Self-contained under `src/v2/ui/` so this PR stays conflict-free with S4.
  */
@@ -41,7 +41,8 @@ export const S5_BRAND = {
 } as const;
 
 export const STAGE_BADGE_COLORS: Readonly<Record<DivisionStageKey, { bg: string; fg: string }>> = {
-  review: { bg: '#F3F4F6', fg: '#374151' },
+  teams_setup: { bg: '#F3F4F6', fg: '#374151' },
+  player_setup: { bg: '#F3F4F6', fg: '#374151' },
   board_setup: { bg: '#E0EAFF', fg: '#1E3A8A' },
   open_to_coaches: { bg: '#DCE6F4', fg: '#152A4D' },
   locked_for_coaches: { bg: '#FFF7ED', fg: '#7A3A00' },
