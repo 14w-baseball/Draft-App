@@ -14,6 +14,7 @@ import type {
   SeasonType,
   Team,
   ValidationResult,
+  SetupStep,
 } from './types';
 
 /** What every command resolves to: blocking `reason` when `ok` is false, plus non-blocking warnings. */
@@ -104,6 +105,8 @@ export interface DraftCommands {
   /** Sets `draftAt` and `coachLockAt = draftAt - 24h`; `null` clears both (D20). */
   setDraftAt(draftAt: number | null): Promise<CommandResult>;
   setCoachLockedEarly(locked: boolean): Promise<CommandResult>;
+  /** Next ›: moves the tracker to set-up stage `step` once the stage before is done (M). */
+  setSetupStep(step: SetupStep): Promise<CommandResult>;
   /** Opening needs a draft date (the lock is 24h before it); it also moves `setup → review`. */
   setCoachesCanView(canView: boolean): Promise<CommandResult>;
 

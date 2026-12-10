@@ -122,7 +122,7 @@ export function buildDraftView(
     ...emptyDraftView(viewer, flags),
     config: d.config,
     derived,
-    stage: divisionStage(d.config, now, { pool: derived.pool, hasLivePicks: d.picks.length > 0 }),
+    stage: divisionStage(d.config, now, { hasLivePicks: d.picks.length > 0 }),
     columns: buildColumns(d.config),
     members,
     roundSuggestions,
@@ -171,7 +171,7 @@ export function buildDivisionCard(
     (openSuggestions ? `${openSuggestions} coach suggestion${openSuggestions === 1 ? '' : 's'} waiting` : null);
   return {
     ...card,
-    stage: divisionStage(d.config, now, { pool: derived.pool, hasLivePicks: (d.picks ?? []).length > 0 }),
+    stage: divisionStage(d.config, now, { hasLivePicks: (d.picks ?? []).length > 0 }),
     draftAt: d.config.draftAt ?? null,
     coachLockAt: d.config.coachLockAt ?? null,
     coachLockedEarly: d.config.coachLockedEarly === true,

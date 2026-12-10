@@ -1434,6 +1434,7 @@ function UploadedSheets({
   /** Opens the file picker for that row's sheet; absent when this viewer can't upload. */
   onUpload?: (key: string) => void;
 }) {
+  const [showAll, setShowAll] = useState(false);
   const when = (r: UploadRecord) => (r.at ? ` · ${formatDateTime(r.at)}` : '');
   const rows: Array<{ key: string; label: string; status: string; done: boolean }> = slots.map((s) => {
     const r = uploads[s.id];
@@ -1452,6 +1453,8 @@ function UploadedSheets({
     status: enr ? `${enr.fileName} · ${enrolledCount} enrolled${when(enr)}` : hasEnrollment ? `Uploaded · ${enrolledCount} enrolled` : 'Not uploaded yet',
   });
   const remaining = rows.filter((r) => !r.done).length;
+  // Once every sheet is in, the list folds to one line so the player table gets the space (M).
+  const folded = remaining === 0 && !showAll;
   return (
     <section
       aria-label="Sheets to upload"
@@ -1459,24 +1462,38 @@ function UploadedSheets({
         background: S5_BRAND.surface,
         border: `1px solid ${S5_BRAND.border}`,
         borderRadius: 12,
-        padding: '14px 18px',
+        padding: folded ? '6px 14px' : '12px 16px',
         display: 'flex',
         flexDirection: 'column',
-        gap: 8,
+        gap: 6,
         fontSize: 14,
       }}
     >
-      <span style={{ fontSize: 15, fontWeight: 700, color: S5_BRAND.ink }}>
-        {remaining === 0
-          ? 'All sheets uploaded — player details are ready.'
-          : 'Please upload the below to prepare the player details:'}
-      </span>
-      <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {remaining === 0 ? (
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700, color: '#15803D' }}>
+          ✓ {rows.length} of {rows.length} sheets uploaded
+          <button
+            type="button"
+            aria-expanded={!folded}
+            onClick={() => setShowAll(!showAll)}
+            style={{ font: 'inherit', fontSize: 13, fontWeight: 600, border: 'none', background: 'transparent', color: S5_BRAND.navy, cursor: 'pointer', padding: 0 }}
+          >
+            · {folded ? 'Show ▾' : 'Hide ▴'}
+          </button>
+        </span>
+      ) : (
+        <span style={{ fontSize: 15, fontWeight: 700, color: S5_BRAND.ink }}>
+          Please upload the below to prepare the player details:
+        </span>
+      )}
+      {/* A plain list: an <ol> adds its own "1." when copied, doubling the "1)" (M). */}
+      <div role="list" hidden={folded} style={{ display: folded ? 'none' : 'flex', flexDirection: 'column', gap: 4 }}>
         {rows.map((r, i) => (
-          <li
+          <div
+            role="listitem"
             key={r.key}
             data-testid={`upload-${r.key}`}
-            style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', minHeight: 32 }}
+            style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', minHeight: 30 }}
           >
             <span
               aria-label={r.done ? 'Uploaded' : 'Not uploaded'}
@@ -1523,10 +1540,10 @@ function UploadedSheets({
               </button>
             )}
             <span style={{ color: r.done ? S5_BRAND.navyDark : S5_BRAND.inkMuted, fontSize: 13 }}>{r.status}</span>
-          </li>
+          </div>
         ))}
-      </ol>
-      {olderSeasons.length > 0 && (
+      </div>
+      {!folded && olderSeasons.length > 0 && (
         <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
           Also in use from older sheets:{' '}
           {olderSeasons

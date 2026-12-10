@@ -1,4 +1,4 @@
-import { DivisionConfig, DivisionId, DivisionStage, DivisionStageKey, ScoredPlayer, SeasonType } from './types';
+import { DivisionConfig, DivisionId, DivisionStage, DivisionStageKey, ScoredPlayer, SeasonType, SetupStep } from './types';
 
 export const DIVISION_ORDER: readonly DivisionId[] = ['aa', 'aaa', 'majors', 'pony'];
 
@@ -70,22 +70,49 @@ export function playersReady(gaps: PlayerSetupGaps): boolean {
   return gaps.players > 0 && gaps.unscored === 0 && gaps.needsPitching === 0;
 }
 
+type SetupPool = readonly Pick<ScoredPlayer, 'rawOverall' | 'needsPitchingEval'>[];
+
+/** The set-up stage the commissioner has moved to with Next; older divisions: 1 in setup, 3 in review. */
+export function confirmedSetupStep(config: Pick<DivisionConfig, 'phase' | 'setupStep'>): SetupStep {
+  if (config.setupStep === 1 || config.setupStep === 2 || config.setupStep === 3) return config.setupStep;
+  return config.phase === 'review' ? 3 : 1;
+}
+
+/** Whether a set-up stage's work is done (its ✓ turns green); stage 3 has no data check. */
+export function setupStepDone(step: SetupStep, config: Pick<DivisionConfig, 'teams'>, pool: SetupPool): boolean {
+  if (step === 1) return teamsReady(config);
+  if (step === 2) return playersReady(playerSetupGaps(pool));
+  return false;
+}
+
+/** Why Next to `step` is refused, or null. Going back is always allowed. */
+export function setupStepBlocker(
+  step: SetupStep,
+  config: Pick<DivisionConfig, 'phase' | 'setupStep' | 'teams'>,
+  pool: SetupPool,
+): string | null {
+  const current = confirmedSetupStep(config);
+  if (step <= current) return null;
+  if (step > current + 1) return 'Finish the stages in order.';
+  if (step === 2 && !teamsReady(config)) return 'Every team needs at least one coach first (and at least 2 teams).';
+  if (step === 3 && !playersReady(playerSetupGaps(pool))) return 'Every player needs scores (and pitching, where needed) first.';
+  return null;
+}
+
 /**
  * Maps a division to its stage on the 6-step tracker (M).
  * Live (or stopped with live picks) → Draft. Opened to coaches → Open / Locked by the lock time.
- * Before that the first three stages follow the data: teams with coaches, then every player
- * scored, then the Draft board (pre-draft and preview) until it is opened to coaches.
+ * Before that, the set-up stage the commissioner moved to with Next (stays put until they do).
  */
 export function divisionStage(
-  config: Pick<DivisionConfig, 'phase' | 'coachesCanView' | 'coachLockAt' | 'coachLockedEarly' | 'teams'>,
+  config: Pick<DivisionConfig, 'phase' | 'coachesCanView' | 'coachLockAt' | 'coachLockedEarly' | 'setupStep'>,
   now: number,
-  setup: { pool: readonly Pick<ScoredPlayer, 'rawOverall' | 'needsPitchingEval'>[]; hasLivePicks: boolean },
+  setup: { hasLivePicks: boolean },
 ): DivisionStage {
   if (config.phase === 'drafting' || setup.hasLivePicks) return stage('draft');
   if (config.phase === 'review' && config.coachesCanView) {
     return stage(isCoachLocked(config, now) ? 'locked_for_coaches' : 'open_to_coaches');
   }
-  if (!teamsReady(config)) return stage('teams_setup');
-  if (!playersReady(playerSetupGaps(setup.pool))) return stage('player_setup');
-  return stage('board_setup');
+  const step = confirmedSetupStep(config);
+  return stage(step === 1 ? 'teams_setup' : step === 2 ? 'player_setup' : 'board_setup');
 }
