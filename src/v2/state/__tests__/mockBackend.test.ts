@@ -257,6 +257,8 @@ describe('mock setup commands', () => {
     expect(await cmd.setCoachesCanView(true)).toMatchObject({ ok: false, reason: 'Set the draft date and time first.' });
     await cmd.setDraftAt(NOW + 5 * 86_400_000);
     expect((await cmd.setCoachesCanView(true)).ok).toBe(true);
+    // Opening to coaches finishes set-up: the stored stage says 3 (agy #50).
+    expect(b.division(MOCK_AAA_ID)!.config.setupStep).toBe(3);
   });
 
   it('normalises coach emails and keeps member names fresh', async () => {

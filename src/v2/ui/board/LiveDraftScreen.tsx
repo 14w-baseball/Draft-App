@@ -19,6 +19,7 @@ import { ConflictConfirmModal } from './ConflictConfirmModal';
 import { DraftBoardGrid } from './DraftBoardGrid';
 import { ExportMenuModal } from './ExportMenuModal';
 import { TeamNamesModal } from './TeamNamesModal';
+import { SuggestRoundModal } from '../review/SuggestionsDrawer';
 
 export interface LiveDraftScreenProps {
   divisionId: string;
@@ -62,6 +63,8 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const draft = useDraft(divisionId);
 
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
+  // Coaches suggest a round straight from the board, as on Player details (M).
+  const [suggestPlayerId, setSuggestPlayerId] = useState<string | null>(null);
   const [selectedPickNumber, setSelectedPickNumber] = useState<number | null>(null);
   const [pendingConflict, setPendingConflict] = useState<PendingConflict | null>(null);
   const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
@@ -161,6 +164,10 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const conflictRefCol = isCommissionerMode ? (isPreview ? undefined : onClockCol) : coachCol;
   const conflictPracticeDay = conflictRefCol?.practiceDay ?? null;
 
+  const suggestPlayer =
+    suggestPlayerId !== null && draft.canSuggest
+      ? derived.availablePlayers.find((p) => p.id === suggestPlayerId) ?? null
+      : null;
   const selectedPlayer =
     selectedPlayerId !== null
       ? derived.availablePlayers.find((p) => p.id === selectedPlayerId) ?? null
@@ -602,10 +609,34 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           draftLabel={onClockCol ? `Draft to ${teamBannerName(onClockCol)}` : undefined}
           draftPending={status.makePick.pending}
           onDraft={handleDraftFromModal}
+          onSuggest={
+            !isCommissionerMode && draft.canSuggest
+              ? () => {
+                  setSuggestPlayerId(selectedPlayer.id);
+                  setSelectedPlayerId(null);
+                  setSelectedPickNumber(null);
+                }
+              : undefined
+          }
           onClose={() => {
             setSelectedPlayerId(null);
             setSelectedPickNumber(null);
           }}
+        />
+      )}
+
+      {/* Suggest round (coaches, while suggestions are open): same as Player details (M). */}
+      {suggestPlayer && (
+        <SuggestRoundModal
+          player={suggestPlayer}
+          rounds={config.rounds}
+          pending={status.submitRoundSuggestion.pending}
+          error={status.submitRoundSuggestion.error}
+          onSubmit={async (round, note) => {
+            const res = await commands.submitRoundSuggestion(suggestPlayer.id, round, note);
+            return res.ok;
+          }}
+          onClose={() => setSuggestPlayerId(null)}
         />
       )}
 

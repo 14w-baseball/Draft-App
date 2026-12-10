@@ -215,6 +215,15 @@ describe('board set up through the data layer', () => {
     expect(s.data.config.setupStep).toBe(3);
   });
 
+  it('Open to coaches from set-up stores stage 3 and moves to review (agy #50)', async () => {
+    await seed(env, 'setup');
+    const s = await screen(COMMISH);
+    expect((await s.cmd.setDraftAt(NOW + 5 * DAY)).ok).toBe(true);
+    expect((await s.cmd.setCoachesCanView(true)).ok).toBe(true);
+    await s.refresh();
+    expect(s.data.config).toMatchObject({ phase: 'review', coachesCanView: true, setupStep: 3 });
+  });
+
   it('coaches’ kids: Assign places many kids at once, within Firestore’s per-batch rule limits', async () => {
     await seed(env, 'review');
     const s = await screen(COMMISH);

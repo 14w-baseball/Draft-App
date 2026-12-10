@@ -543,7 +543,13 @@ export class MockBackend {
       setCoachesCanView: (canView) =>
         beforeDraft((d) => {
           if (canView && typeof d.config.draftAt !== 'number') return fail('Set the draft date and time first.');
-          d.config = { ...d.config, coachesCanView: canView, phase: canView && d.config.phase === 'setup' ? 'review' : d.config.phase };
+          d.config = {
+            ...d.config,
+            coachesCanView: canView,
+            // Opening to coaches finishes set-up, so the stored stage says 3 (agy #50).
+            ...(canView ? { setupStep: 3 as const } : {}),
+            phase: canView && d.config.phase === 'setup' ? 'review' : d.config.phase,
+          };
           return ok();
         }),
 

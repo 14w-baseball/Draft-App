@@ -376,6 +376,8 @@ export function TeamsSetupScreen({
     setTeams([...config.teams].sort((a, b) => a.slotIndex - b.slotIndex));
     setRounds(config.rounds);
     setStashedTeams([]);
+    setTeamCountText(null);
+    setRoundsText(null);
     setDirty(false);
     setFeedback(null);
   };

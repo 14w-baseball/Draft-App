@@ -454,3 +454,42 @@ describe('LiveDraftScreen — before the draft (M: Start draft and tie-break see
     expect(screen.queryByRole('region', { name: 'Before the draft' })).toBeNull();
   });
 });
+
+describe('LiveDraftScreen — coaches suggest from the board (M)', () => {
+  it('a coach opens a player and suggests a round, into the commissioner’s inbox; nothing after the lock', async () => {
+    const NOW = Date.UTC(2027, 2, 1, 17, 0);
+    let now = NOW;
+    const backend = createMockBackend({
+      now: () => now,
+      signedInAs: MOCK_COACH,
+      divisions: [buildAaaFixture({ now: NOW, phase: 'review', teamCount: 4, rounds: 17 })],
+    });
+    render(
+      <AppHooksProvider hooks={createMockHooks(backend)}>
+        <LiveDraftScreen divisionId={MOCK_AAA_ID} mode="coach" />
+      </AppHooksProvider>,
+    );
+    const player = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers[0];
+    const before = backend.draftSnapshot(MOCK_AAA_ID).roundSuggestions.length;
+
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^Open details for ${player.name}`) })[0]);
+    const details = screen.getByRole('dialog', { name: `Player details: ${player.name}` });
+    expect(within(details).queryByRole('button', { name: /^Draft to / })).toBeNull();
+    fireEvent.click(within(details).getByRole('button', { name: 'Suggest round' }));
+
+    const suggest = screen.getByRole('dialog', { name: `Suggest round for ${player.name}` });
+    fireEvent.click(within(suggest).getByRole('button', { name: /Send|Submit|Suggest/ }));
+    await waitFor(() => expect(backend.draftSnapshot(MOCK_AAA_ID).roundSuggestions).toHaveLength(before + 1));
+    expect(backend.draftSnapshot(MOCK_AAA_ID).roundSuggestions.at(-1)).toMatchObject({ playerId: player.id });
+
+    // After the lock the board is view only: the card has no Suggest round.
+    act(() => {
+      now = backend.division(MOCK_AAA_ID)!.config.coachLockAt!;
+      backend.tick();
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Suggest round for ${player.name}` })).toBeNull());
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^Open details for ${player.name}`) })[0]);
+    const after = screen.getByRole('dialog', { name: `Player details: ${player.name}` });
+    expect(within(after).queryByRole('button', { name: 'Suggest round' })).toBeNull();
+  });
+});

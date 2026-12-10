@@ -494,6 +494,8 @@ export function createDraftCommands(
         if (canView && typeof d.config.draftAt !== 'number') return fail('Set the draft date and time first.');
         await updateDivision(d, {
           coachesCanView: canView,
+          // Opening to coaches finishes set-up, so the stored stage says 3 (agy #50).
+          ...(canView ? { setupStep: 3 } : {}),
           ...(canView && d.config.phase === 'setup' ? { phase: 'review' } : {}),
         });
         return ok();
