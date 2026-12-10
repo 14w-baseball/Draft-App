@@ -9,6 +9,7 @@ import {
 } from '../../core';
 import { type TeamColumn, useAppHooks } from '../../state';
 import { AvailablePlayersPanel } from '../pool/AvailablePlayersPanel';
+import { useFillViewport } from './useFillViewport';
 import { buildConflictText, PlayerDetailsModal } from '../pool/PlayerDetailsModal';
 import { IntegrityBanner } from '../shared/IntegrityBanner';
 import { StartDraftChecklistModal } from '../review/StageWorkflowBar';
@@ -64,7 +65,6 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const [selectedPickNumber, setSelectedPickNumber] = useState<number | null>(null);
   const [pendingConflict, setPendingConflict] = useState<PendingConflict | null>(null);
   const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
-  const [projectorMode, setProjectorMode] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [teamNamesOpen, setTeamNamesOpen] = useState(false);
   const [checklistOpen, setChecklistOpen] = useState(false);
@@ -94,6 +94,9 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     for (const p of draft.derived?.pool ?? []) map.set(p.id, p.name);
     return map;
   }, [draft.derived?.pool]);
+
+  // The board fills the window: the page does not scroll, only the player cards do (M).
+  const [fillRef, fillHeight] = useFillViewport<HTMLDivElement>();
 
   if (draft.loading) {
     return (
@@ -268,8 +271,10 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
 
   return (
     <div
+      ref={fillRef}
+      data-testid="draft-board-screen"
       style={{
-        minHeight: '100vh',
+        ...(fillHeight !== null ? { height: fillHeight, overflow: 'hidden' } : { minHeight: '100vh' }),
         boxSizing: 'border-box',
         background: BRAND.pageBg,
         fontFamily: 'Inter, system-ui, sans-serif',
@@ -384,19 +389,6 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
               {status.undoLastPick.pending ? 'Undoing…' : '↶ Undo last pick'}
             </button>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                aria-pressed={projectorMode}
-                onClick={() => setProjectorMode((p) => !p)}
-                style={{
-                  ...smallActionBtnStyle,
-                  background: projectorMode ? BRAND.navySoft : BRAND.surface,
-                  borderColor: projectorMode ? BRAND.navy : BRAND.borderStrong,
-                  color: projectorMode ? BRAND.navy : BRAND.ink,
-                }}
-              >
-                {projectorMode ? 'Exit projector' : 'Projector'}
-              </button>
               <button type="button" onClick={() => setExportOpen(true)} style={smallActionBtnStyle}>
                 Export
               </button>
@@ -583,21 +575,19 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           tintHighlightedColumn={!isCommissionerMode}
         />
 
-        {!projectorMode && (
-          <AvailablePlayersPanel
-            players={derived.availablePlayers}
-            allPlayers={derived.pool}
-            profile={profile}
-            conflictPracticeDay={conflictPracticeDay}
-            readOnly={!isCommissionerMode}
-            onSelectPlayer={(p) => {
-              setSelectedPlayerId(p.id);
-              setSelectedPickNumber(nextTurn?.nextPickNumber ?? null);
-              setDismissedError(null);
-            }}
-            onOpenPlayerDetails={onOpenPlayerDetails}
-          />
-        )}
+        <AvailablePlayersPanel
+          players={derived.availablePlayers}
+          allPlayers={derived.pool}
+          profile={profile}
+          conflictPracticeDay={conflictPracticeDay}
+          readOnly={!isCommissionerMode}
+          onSelectPlayer={(p) => {
+            setSelectedPlayerId(p.id);
+            setSelectedPickNumber(nextTurn?.nextPickNumber ?? null);
+            setDismissedError(null);
+          }}
+          onOpenPlayerDetails={onOpenPlayerDetails}
+        />
       </main>
 
       {/* Player Details Modal */}

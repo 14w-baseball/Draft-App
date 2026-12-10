@@ -102,6 +102,14 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
 });
 
 describe('LiveDraftScreen — board preview (M)', () => {
+  it('fits the board to the window so only the player cards scroll', async () => {
+    renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const screenEl = await screen.findByTestId('draft-board-screen');
+    // jsdom: a 1024×768 window with the board at the top.
+    await waitFor(() => expect(screenEl.style.height).toBe(`${window.innerHeight}px`));
+    expect(screenEl.style.overflow).toBe('hidden');
+  });
+
   it('says Pre-draft with no one on deck until the draft starts, and shows no practice-day hints', async () => {
     renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     expect(await screen.findByText(/^BOARD PREVIEW · AAA SPRING DRAFT$/)).toBeTruthy();
