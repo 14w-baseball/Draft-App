@@ -107,7 +107,11 @@ function commissionerPlan(p: StageTrackerProps, now: number): Plan {
       };
     case 'locked_for_coaches':
       return {
-        status: config.draftAt ? `Draft: ${formatDateTime(config.draftAt)} · in ${formatCountdown(config.draftAt - now)}` : 'Draft time not set',
+        status: !config.draftAt
+          ? 'Draft time not set'
+          : now >= config.draftAt
+            ? `Draft time: ${formatDateTime(config.draftAt)}`
+            : `Draft: ${formatDateTime(config.draftAt)} · in ${formatCountdown(config.draftAt - now)}`,
         todo:
           (config.coachLockedEarly ? 'Locked early. ' : '') +
           'Coaches can view but no longer suggest. Resolve open suggestions on Player details, then Start draft on the Draft board on draft night.',
@@ -129,8 +133,16 @@ function commissionerPlan(p: StageTrackerProps, now: number): Plan {
 
 /** What a coach sees: no buttons, just where things stand. */
 function coachPlan(p: StageTrackerProps, now: number): Plan {
-  const { config, stage } = p;
-  if (stage.key === 'draft') return { status: 'Live draft', todo: 'The draft is live: watch the board.', tone: 'info' };
+  const { config, derived, stage, hasLivePicks } = p;
+  if (stage.key === 'draft') {
+    if (derived.phase === 'complete') {
+      return { status: 'Draft complete', todo: 'Draft complete: every pick is in. The final teams are on the Draft board.', tone: 'info' };
+    }
+    if (config.phase !== 'drafting' && hasLivePicks) {
+      return { status: 'Draft paused', todo: 'Draft paused by the commissioner. The board keeps the picks made so far until the draft restarts.', tone: 'warn' };
+    }
+    return { status: 'Live draft', todo: 'The draft is live: watch the board.', tone: 'info' };
+  }
   if (stage.key === 'open_to_coaches' && config.coachLockAt) {
     return {
       status: '',

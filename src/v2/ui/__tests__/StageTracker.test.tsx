@@ -140,6 +140,33 @@ describe('StageTracker (6 stages, M)', () => {
     expect(todo()).toMatch(/^Locked for coaches since /);
   });
 
+  it('stage 5 past draft time shows the draft time without a countdown', () => {
+    const draftAt = buildAaaFixture({ now: NOW }).config.draftAt!;
+    renderTracker({ phase: 'review', coachesCanView: true, now: draftAt + 60_000 });
+    expect(pill()).toBe('Stage 5/6 · Locked for coaches');
+    expect(screen.getByText(/^Draft time: /)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('in now');
+  });
+
+  it('coaches see Draft paused after an emergency stop, and Draft complete once every pick is in', async () => {
+    const { backend } = renderTracker({ signedInAs: MOCK_SUPER_ADMIN, canManage: false, phase: 'review', coachesCanView: true });
+    const cmd = backend.draftCommands(MOCK_AAA_ID);
+    await cmd.startDraft();
+    await waitFor(() => expect(todo()).toBe('The draft is live: watch the board.'));
+    await cmd.makePick(backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers[0].id, { conflictOverride: true });
+    await cmd.stopDraft();
+    await waitFor(() => expect(screen.getByText('Draft paused')).toBeTruthy());
+    expect(todo()).toMatch(/^Draft paused by the commissioner/);
+
+    await cmd.startDraft();
+    while (backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers.length > 0) {
+      const res = await cmd.makePick(backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers[0].id, { conflictOverride: true });
+      expect(res.ok).toBe(true);
+    }
+    await waitFor(() => expect(screen.getByText('Draft complete')).toBeTruthy());
+    expect(todo()).toMatch(/^Draft complete: every pick is in/);
+  });
+
   it('stage 6: live draft, then an emergency stop with live picks stays on Draft', async () => {
     const { backend } = renderTracker({ signedInAs: MOCK_SUPER_ADMIN, phase: 'review', coachesCanView: true });
     const cmd = backend.draftCommands(MOCK_AAA_ID);
