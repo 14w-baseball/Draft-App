@@ -162,7 +162,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const conflictPracticeDay = conflictRefCol?.practiceDay ?? null;
 
   const suggestPlayer =
-    suggestPlayerId !== null && draft.canSuggest
+    suggestPlayerId !== null && !isCommissionerMode && draft.canSuggest
       ? derived.availablePlayers.find((p) => p.id === suggestPlayerId) ?? null
       : null;
   const selectedPlayer =
@@ -271,6 +271,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
   const undoDisabled = !derived.canUndo || status.undoLastPick.pending;
+  const showUndo = config.phase === 'drafting' || hasLivePicks || isComplete;
   /** Undo last pick, Export, Team names and the connection dot: one line in the tab row (M). */
   const boardActions = (inTabRow: boolean) => {
     const btn = inTabRow ? tabRowBtnStyle : smallActionBtnStyle;
@@ -278,16 +279,19 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
       <div
         role="group"
         aria-label="Draft board actions"
-        style={{ display: 'flex', alignItems: 'center', gap: inTabRow ? 6 : 8, flexWrap: 'wrap' }}
+        style={{ display: 'flex', alignItems: 'center', gap: inTabRow ? 6 : 8, flexWrap: inTabRow ? 'nowrap' : 'wrap' }}
       >
-        <button
-          type="button"
-          disabled={undoDisabled}
-          onClick={() => setUndoConfirmOpen(true)}
-          style={{ ...btn, cursor: undoDisabled ? 'not-allowed' : 'pointer', opacity: undoDisabled ? 0.5 : 1 }}
-        >
-          {status.undoLastPick.pending ? 'Undoing…' : '↶ Undo last pick'}
-        </button>
+        {/* Nothing to undo before the first live pick, so the button waits until then (agy #52). */}
+        {showUndo && (
+          <button
+            type="button"
+            disabled={undoDisabled}
+            onClick={() => setUndoConfirmOpen(true)}
+            style={{ ...btn, cursor: undoDisabled ? 'not-allowed' : 'pointer', opacity: undoDisabled ? 0.5 : 1 }}
+          >
+            {status.undoLastPick.pending ? 'Undoing…' : '↶ Undo last pick'}
+          </button>
+        )}
         <button type="button" onClick={() => setExportOpen(true)} style={btn}>
           Export
         </button>
@@ -301,9 +305,12 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         >
           Team names
         </button>
-        <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor, whiteSpace: 'nowrap' }}>
-          {connectionLabel}
-        </span>
+        {/* Before the draft the dot shows only when there is news (offline, syncing), to keep the tab row on one line (agy #52). */}
+        {(showUndo || !inTabRow || draft.offline || draft.hasPendingWrites) && (
+          <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor, whiteSpace: 'nowrap' }}>
+            {connectionLabel}
+          </span>
+        )}
       </div>
     );
   };

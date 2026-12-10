@@ -90,10 +90,10 @@ describe('AppShell', () => {
     window.history.replaceState(null, '', `/v2.html#/d/${MOCK_AAA_ID}/board`);
     renderShell(createMockBackend({ now: () => NOW, divisions: [buildAaaFixture({ now: NOW })], signedInAs: MOCK_SUPER_ADMIN }));
     expect(screen.getByRole('button', { name: 'Draft board' }).getAttribute('aria-current')).toBe('page');
-    // Undo last pick, Export and Team names sit in the tab row, once (M).
+    // Export and Team names sit in the tab row, once (M); Undo last pick joins them once picks exist (agy #52).
     const actions = screen.getByRole('group', { name: 'Draft board actions' });
     expect(actions.closest('nav[aria-label="Division"]')).toBeTruthy();
-    expect(within(actions).getByRole('button', { name: /Undo last pick/ })).toBeTruthy();
+    expect(within(actions).queryByRole('button', { name: /Undo last pick/ })).toBeNull();
     expect(within(actions).getByRole('button', { name: 'Export' })).toBeTruthy();
     expect(within(actions).getByRole('button', { name: 'Team names' })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Export' })).toHaveLength(1);

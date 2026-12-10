@@ -143,7 +143,7 @@ function DivisionView({
         ))}
         <div
           ref={setTabRowSlot}
-          style={{ display: 'flex', alignItems: 'center', gap: 6, alignSelf: 'center', marginLeft: 12, paddingBottom: 4 }}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, alignSelf: 'center', marginLeft: 12, paddingBottom: 4, flexShrink: 0 }}
         />
         <DivisionStageTracker divisionId={divisionId} canManage={manage} onGoTo={onTab} />
       </nav>
