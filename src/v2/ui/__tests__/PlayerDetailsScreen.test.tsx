@@ -310,8 +310,14 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(players.find((p) => p.name === 'New Kid')).toMatchObject({ powerH: 3, evalSeasonId: '2026_FALL' });
     expect(players.find((p) => p.name === 'Gap Year')).toMatchObject({ powerH: 2, evalSeasonId: '2026_SPRING' });
 
-    // Where scores come from, newest first, plus a short source tag on each row.
-    await waitFor(() => expect(screen.getByLabelText('Scores from').textContent).toMatch(/^Scores from: Pre '27 · 1 {2}· {2}Fall '26 · \d+/));
+    // Uploaded sheets: each sheet's file, size and how many players use its scores (M).
+    const uploaded = screen.getByRole('region', { name: 'Uploaded sheets' });
+    await waitFor(() =>
+      expect(within(uploaded).getByTestId('upload-2027_SPRING').textContent).toMatch(/Spring 2027 – pre-season.*evals\.csv · 1 players · .* · scores used for 1 player$/),
+    );
+    expect(within(uploaded).getByTestId('upload-2026_FALL').textContent).toMatch(/evals\.csv · 2 players/);
+    expect(within(uploaded).getByTestId('upload-2026_SPRING').textContent).toMatch(/evals\.csv · 2 players · .* · scores used for 1 player$/);
+    expect(backend.division(MOCK_AAA_ID)!.config.uploads?.['2027_SPRING']).toMatchObject({ fileName: 'evals.csv', count: 1 });
     const row = screen.getByTestId(`player-row-${existing.id}`);
     expect(within(row).getByText("Pre '27").getAttribute('title')).toBe('Spring 2027 – pre-season evals');
   });
@@ -348,6 +354,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
       'Jon,Testkid,AAA,Active,,,family@example.com',
     ].map((r) => r.split(','));
 
+    expect(screen.getByTestId('upload-enrollment').textContent).toMatch(/Not uploaded$/);
     fireEvent.change(screen.getByLabelText('Upload enrollment spreadsheet'), { target: { files: [new File(['x'], 'enrollment.csv')] } });
     const preview = await screen.findByRole('region', { name: 'Enrollment preview' });
     expect(within(preview).getByLabelText('Enrollment summary').textContent).toContain(`${total - 1} enrolled in AAA · ${total - 2} matched by name · 1 new (no evals)`);
@@ -357,6 +364,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     fireEvent.click(within(preview).getByRole('button', { name: 'Apply enrollment' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Enrollment preview' })).toBeNull());
     expect(backend.division(MOCK_AAA_ID)!.players.find((p) => p.id === kept.id)?.notes).toBe('Edited while previewing');
+    await waitFor(() => expect(screen.getByTestId('upload-enrollment').textContent).toContain(`enrollment.csv · ${total - 1} enrolled`));
 
     const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
     expect(pool()).toHaveLength(total - 1);

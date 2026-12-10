@@ -137,9 +137,23 @@ export interface DivisionConfig {
   tradesOpen?: boolean;
   /** Seeds deterministic tie-breaks; re-rollable before Start draft (D1). */
   tieBreakSeed: string;
+  /**
+   * The last upload of each sheet (M): keyed by eval season id (e.g. "2027_SPRING") or
+   * `"enrollment"`. File name and counts only, never the sheet's contents.
+   */
+  uploads?: Record<string, UploadRecord>;
   playersFrozenAt?: number | null;
   seasonEnd?: number | null;
   expireAt?: number | null;
+}
+
+/** One sheet upload shown on Player details (M). */
+export interface UploadRecord {
+  fileName: string;
+  /** Players in the sheet (evals) or enrolled in this division (enrollment). */
+  count: number;
+  at: number;
+  by: string;
 }
 
 /**

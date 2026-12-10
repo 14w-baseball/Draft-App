@@ -494,6 +494,13 @@ export function createDraftCommands(
         return ok(await syncCoachKids(d, after));
       }),
 
+    recordUpload: (key, fileName, count) =>
+      beforeDraft(async (d) => {
+        if (!/^[A-Za-z0-9_]{1,40}$/.test(key)) return fail('Unknown sheet.');
+        await updateDivision(d, { [`uploads.${key}`]: { fileName: fileName.slice(0, 200), count, at: now(), by: actor.email } });
+        return ok();
+      }),
+
     updatePlayer: (playerId, patch: PlayerPatch) =>
       run(true, async (d) => {
         if (!d.players.some((p) => p.id === playerId)) return fail('Unknown player.');
