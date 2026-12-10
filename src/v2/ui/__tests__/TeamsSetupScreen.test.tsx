@@ -128,6 +128,64 @@ describe('TeamsSetupScreen (D17)', () => {
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.teams).toHaveLength(2));
   });
 
+  it('lets the admin type freely in Number of teams and Rounds without losing teams (agy #44)', async () => {
+    const { backend } = renderSetup({ teamCount: 12 });
+    const teamsBox = screen.getByLabelText<HTMLInputElement>('Number of teams');
+    const team3Email = () => screen.getByLabelText<HTMLInputElement>('Team 3 coach 1 email').value;
+    const keepEmail = team3Email();
+    expect(keepEmail).not.toBe('');
+
+    // Clearing the box, or passing through "1" on the way to "10", removes nothing.
+    fireEvent.change(teamsBox, { target: { value: '' } });
+    fireEvent.change(teamsBox, { target: { value: '1' } });
+    expect(screen.getAllByRole('row')).toHaveLength(13);
+    expect(team3Email()).toBe(keepEmail);
+    fireEvent.change(teamsBox, { target: { value: '10' } });
+    expect(screen.queryByRole('row', { name: 'Team 11' })).toBeNull();
+    const team12Email = backend.division(MOCK_AAA_ID)!.config.teams[11].coaches[0]?.email ?? '';
+
+    // Going back up restores Teams 11-12 as they were, not blank teams.
+    fireEvent.change(teamsBox, { target: { value: '12' } });
+    expect(screen.getByLabelText<HTMLInputElement>('Team 12 coach 1 email').value).toBe(team12Email);
+    fireEvent.blur(teamsBox);
+    expect(teamsBox.value).toBe('12');
+
+    // Rounds: clear, then type 8 -> 8 (not 18).
+    const roundsBox = screen.getByLabelText<HTMLInputElement>('Rounds');
+    fireEvent.change(roundsBox, { target: { value: '' } });
+    fireEvent.change(roundsBox, { target: { value: '8' } });
+    expect(roundsBox.value).toBe('8');
+    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.rounds).toBe(8));
+    expect(backend.division(MOCK_AAA_ID)!.config.teams).toHaveLength(12);
+  });
+
+  it('loads an imported team with 3 coaches unsaved, so the extra coach can be removed (agy #44)', async () => {
+    const { backend } = renderSetup({ teamCount: 2 });
+    const csv = [
+      'Team #,Practice day,Coach first name,Coach last name,Coach email',
+      '1,Fri,Ana,Alpha,ana.alpha@example.com',
+      '1,Fri,Ben,Bravo,ben.bravo@example.com',
+      '1,Fri,Cal,Charlie,cal.charlie@example.com',
+      '2,Wed,Dee,Delta,dee.delta@example.com',
+    ].join('\n');
+    fireEvent.change(screen.getByLabelText('Import teams spreadsheet'), {
+      target: { files: [new File([csv], 'Three.csv', { type: 'text/csv' })] },
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply import' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Apply import' }));
+
+    await waitFor(() => expect(screen.getByText(/Team 1 has 3 coaches/)).toBeTruthy());
+    expect(backend.division(MOCK_AAA_ID)!.config.teams[0].coaches.some((c) => c.lastName === 'Charlie')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '✕ Cal Charlie' }));
+    expect(screen.queryByRole('button', { name: '✕ Cal Charlie' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    await waitFor(() =>
+      expect(backend.division(MOCK_AAA_ID)!.config.teams[0].coaches.map((c) => c.lastName)).toEqual(['Alpha', 'Bravo']),
+    );
+  });
+
   it('imports the league’s .xlsx layout: one row per team, head and co-coach side by side', async () => {
     // Synthetic coaches; phones are in the sheet but never stored.
     const rows = [

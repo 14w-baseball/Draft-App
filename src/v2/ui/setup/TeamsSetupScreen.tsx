@@ -157,6 +157,13 @@ export function TeamsSetupScreen({
 
   const [teams, setTeams] = useState<Team[]>([]);
   const [rounds, setRounds] = useState(10);
+  // What the admin is typing in the two number boxes; applied only when it is a whole number
+  // in range, so clearing a box or typing "1" on the way to "12" changes nothing (agy #44).
+  const [teamCountText, setTeamCountText] = useState<string | null>(null);
+  const [roundsText, setRoundsText] = useState<string | null>(null);
+  // Teams taken off the end by lowering the count, kept until save so raising it again
+  // brings them back with their coaches and practice days.
+  const [stashedTeams, setStashedTeams] = useState<Team[]>([]);
   const [dirty, setDirty] = useState(false);
 
   const [importPreview, setImportPreview] = useState<TeamsImportPreview | null>(null);
@@ -170,6 +177,7 @@ export function TeamsSetupScreen({
     setImportPreview(null);
     setLastImport(null);
     setFeedback(null);
+    setStashedTeams([]);
   }, [divisionId]);
 
   useEffect(() => {
@@ -209,20 +217,35 @@ export function TeamsSetupScreen({
 
   const totalCoaches = teams.reduce((sum, t) => sum + filledCoaches(t).length, 0);
 
-  /** More teams are added at the end; fewer removes the highest-numbered teams. */
-  function setTeamCount(n: number) {
+  /** Whole number in [min, max] or null. */
+  const parseCount = (text: string, min: number, max: number): number | null => {
+    if (!/^\d+$/.test(text.trim())) return null;
+    const n = Number(text);
+    return n >= min && n <= max ? n : null;
+  };
+
+  /**
+   * More teams brings back any stashed ones first, then appends blank teams; fewer moves the
+   * highest-numbered teams to the stash. Nothing is lost until Save.
+   */
+  function setTeamCount(count: number) {
+    if (count === teams.length) return;
     setFeedback(null);
-    const count = Math.min(MAX_TEAMS, Math.max(2, Math.floor(n) || 2));
-    setTeams((prev) => {
-      if (count <= prev.length) return prev.slice(0, count);
-      const next = [...prev];
-      let slot = prev.reduce((m, t) => Math.max(m, t.slotIndex), 0);
+    if (count < teams.length) {
+      setStashedTeams((st) => [...teams.slice(count), ...st]);
+      setTeams(teams.slice(0, count));
+    } else {
+      const need = count - teams.length;
+      const restored = stashedTeams.slice(0, need);
+      const next = [...teams, ...restored];
+      let slot = [...next, ...stashedTeams].reduce((m, t) => Math.max(m, t.slotIndex), 0);
       while (next.length < count) {
         slot += 1;
         next.push({ id: crypto.randomUUID(), slotIndex: slot, practiceDay: 'MON', coaches: [] });
       }
-      return next;
-    });
+      setStashedTeams(stashedTeams.slice(restored.length));
+      setTeams(next);
+    }
     setDirty(true);
   }
 
@@ -284,6 +307,7 @@ export function TeamsSetupScreen({
       return;
     }
     setTeams(cleaned);
+    setStashedTeams([]);
     setDirty(false);
     const coachCount = cleaned.reduce((sum, t) => sum + t.coaches.length, 0);
     setFeedback({ kind: 'ok', text: `Saved ${cleaned.length} teams, ${rounds} rounds and ${coachCount} coaches.` });
@@ -327,6 +351,16 @@ export function TeamsSetupScreen({
     setFeedback(null);
     const prevTeams = config.teams;
     const prevRounds = config.rounds;
+    const limit = tooManyCoachesReason(importPreview.teams);
+    if (limit) {
+      // Load it unsaved so the extra coach can be removed right here, then saved (agy #44).
+      setTeams(importPreview.teams);
+      setStashedTeams([]);
+      setDirty(true);
+      setImportPreview(null);
+      setFeedback({ kind: 'error', text: `${limit} Remove the extra coach below, then save.` });
+      return;
+    }
     const res = await commands.saveTeams({ teams: importPreview.teams, rounds });
     if (!res.ok) {
       setFeedback({ kind: 'error', text: res.reason ?? 'Could not import teams.' });
@@ -404,8 +438,13 @@ export function TeamsSetupScreen({
               min={2}
               max={MAX_TEAMS}
               disabled={isFrozen}
-              value={teams.length}
-              onChange={(ev) => setTeamCount(Number(ev.target.value))}
+              value={teamCountText ?? String(teams.length)}
+              onChange={(ev) => {
+                setTeamCountText(ev.target.value);
+                const n = parseCount(ev.target.value, 2, MAX_TEAMS);
+                if (n !== null) setTeamCount(n);
+              }}
+              onBlur={() => setTeamCountText(null)}
               style={settingInputStyle}
             />
           </label>
@@ -417,11 +456,16 @@ export function TeamsSetupScreen({
               min={1}
               max={MAX_ROUNDS}
               disabled={isFrozen}
-              value={rounds}
+              value={roundsText ?? String(rounds)}
               onChange={(ev) => {
-                setRounds(Math.min(MAX_ROUNDS, Math.max(1, Math.floor(Number(ev.target.value)) || 1)));
-                setDirty(true);
+                setRoundsText(ev.target.value);
+                const n = parseCount(ev.target.value, 1, MAX_ROUNDS);
+                if (n !== null && n !== rounds) {
+                  setRounds(n);
+                  setDirty(true);
+                }
               }}
+              onBlur={() => setRoundsText(null)}
               style={settingInputStyle}
             />
           </label>
@@ -586,6 +630,7 @@ export function TeamsSetupScreen({
                 onClick={() => {
                   setTeams([...config.teams].sort((a, b) => a.slotIndex - b.slotIndex));
                   setRounds(config.rounds);
+                  setStashedTeams([]);
                   setDirty(false);
                 }}
                 style={smallSecondaryBtnStyle}
