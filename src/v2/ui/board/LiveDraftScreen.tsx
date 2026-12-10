@@ -9,6 +9,7 @@ import {
 } from '../../core';
 import { type TeamColumn, useAppHooks } from '../../state';
 import { AvailablePlayersPanel } from '../pool/AvailablePlayersPanel';
+import { useFillViewport } from './useFillViewport';
 import { buildConflictText, PlayerDetailsModal } from '../pool/PlayerDetailsModal';
 import { IntegrityBanner } from '../shared/IntegrityBanner';
 import { StartDraftChecklistModal } from '../review/StageWorkflowBar';
@@ -94,6 +95,9 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     for (const p of draft.derived?.pool ?? []) map.set(p.id, p.name);
     return map;
   }, [draft.derived?.pool]);
+
+  // The board fills the window: the page does not scroll, only the player cards do (M).
+  const [fillRef, fillHeight] = useFillViewport<HTMLDivElement>();
 
   if (draft.loading) {
     return (
@@ -264,8 +268,10 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
 
   return (
     <div
+      ref={fillRef}
+      data-testid="draft-board-screen"
       style={{
-        minHeight: '100vh',
+        ...(fillHeight !== null ? { height: fillHeight, overflow: 'hidden' } : { minHeight: '100vh' }),
         boxSizing: 'border-box',
         background: BRAND.pageBg,
         fontFamily: 'Inter, system-ui, sans-serif',
