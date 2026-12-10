@@ -53,6 +53,17 @@ export interface TeamsInput {
   rounds: number;
 }
 
+/** Each team has at most two coaches (M). */
+export const MAX_COACHES_PER_TEAM = 2;
+/** The most rounds the setup screen offers. */
+export const MAX_ROUNDS = 30;
+
+/** Why a team list can't be saved for its coach count, or null. */
+export function tooManyCoachesReason(teams: readonly Team[]): string | null {
+  const t = teams.find((x) => x.coaches.length > MAX_COACHES_PER_TEAM);
+  return t ? `Team ${t.slotIndex} has ${t.coaches.length} coaches; a team can have at most ${MAX_COACHES_PER_TEAM}.` : null;
+}
+
 export interface MakePickOptions {
   /** The commissioner confirmed a practice-day conflict for this turn. */
   conflictOverride?: boolean;

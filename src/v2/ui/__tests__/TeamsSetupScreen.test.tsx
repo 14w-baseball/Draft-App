@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   AppHooksProvider,
@@ -41,40 +41,64 @@ function renderSetup(
 }
 
 describe('TeamsSetupScreen (D17)', () => {
-  it('adds a team, assigns practice day + coach, saves, syncs members', async () => {
+  it('sets the number of teams, fills two coach slots, saves, syncs members', async () => {
     const { backend } = renderSetup({ teamCount: 2 });
 
     expect(screen.getByRole('heading', { name: 'Teams & coaches' })).toBeTruthy();
-    expect(screen.getByPlaceholderText('Team 1')).toBeTruthy();
     expect(screen.getByText('Subramanian/Jones')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '+ Add team' })).toBeNull();
 
-    // Add Team 3
-    fireEvent.click(screen.getByRole('button', { name: '+ Add team' }));
-    expect(screen.getByPlaceholderText('Team 3')).toBeTruthy();
+    // Three teams: Team 3 appears with two empty coach slots.
+    fireEvent.change(screen.getByLabelText('Number of teams'), { target: { value: '3' } });
+    expect(screen.getByRole('row', { name: 'Team 3' })).toBeTruthy();
+    expect(screen.getByLabelText('Team 3 coach 2 email')).toBeTruthy();
+    expect(screen.queryByLabelText('Team 3 coach 3 email')).toBeNull();
 
-    // Change Team 3 practice day to THU
     fireEvent.change(screen.getByLabelText('Team 3 practice day'), { target: { value: 'THU' } });
-
-    // Add a coach to Team 3: the fields are already on every row, no extra click.
-    fireEvent.change(screen.getByLabelText('Team 3 coach first name'), { target: { value: 'Jamie' } });
-    fireEvent.change(screen.getByLabelText('Team 3 coach last name'), { target: { value: 'Rivera' } });
-    fireEvent.change(screen.getByLabelText('Team 3 coach email'), { target: { value: 'Jamie.Rivera@Example.com' } });
-    fireEvent.click(within(screen.getByRole('form', { name: 'Add a coach to Team 3' })).getByRole('button', { name: 'Add' }));
-
+    fireEvent.change(screen.getByLabelText('Team 3 coach 1 first name'), { target: { value: 'Jamie' } });
+    fireEvent.change(screen.getByLabelText('Team 3 coach 1 last name'), { target: { value: 'Rivera' } });
+    fireEvent.change(screen.getByLabelText('Team 3 coach 1 email'), { target: { value: 'Jamie.Rivera@Example.com' } });
     expect(screen.getByText('Rivera')).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>('Team 3 coach email').value).toBe('');
 
-    // Save changes
+    fireEvent.change(screen.getByLabelText('Rounds'), { target: { value: '12' } });
+
     fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
-    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Saved 3 teams'));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Saved 3 teams, 12 rounds'));
 
     const div = backend.division(MOCK_AAA_ID)!;
     expect(div.config.teams).toHaveLength(3);
+    expect(div.config.rounds).toBe(12);
     expect(div.config.teams[2].practiceDay).toBe('THU');
+    expect(div.config.teams[2].coaches).toEqual([{ firstName: 'Jamie', lastName: 'Rivera', email: 'jamie.rivera@example.com' }]);
     expect(div.members.some((m) => m.email === 'jamie.rivera@example.com' && m.roles.includes('coach'))).toBe(true);
+
+    // Fewer teams removes the highest-numbered team on save.
+    await waitFor(() => expect(screen.queryByText('You have unsaved changes to Teams & coaches.')).toBeNull());
+    fireEvent.change(screen.getByLabelText('Number of teams'), { target: { value: '2' } });
+    expect(screen.queryByRole('row', { name: 'Team 3' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.teams).toHaveLength(2));
 
     // The tie-break seed lives on the Draft board now (M), not here.
     expect(screen.queryByRole('button', { name: 'Re-roll tie-break seed' })).toBeNull();
+  });
+
+  it('blocks a coach without a valid email, and allows at most two coaches per team', async () => {
+    const { backend } = renderSetup({ teamCount: 2 });
+    fireEvent.change(screen.getByLabelText('Team 2 coach 2 last name'), { target: { value: 'Nobody' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Team 2: enter a valid email');
+
+    const res = await backend.draftCommands(MOCK_AAA_ID).saveTeams({
+      teams: backend.division(MOCK_AAA_ID)!.config.teams.map((t, i) =>
+        i === 0
+          ? { ...t, coaches: [1, 2, 3].map((n) => ({ firstName: 'C', lastName: `L${n}`, email: `c${n}@example.com` })) }
+          : t,
+      ),
+      rounds: 10,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.ok ? '' : res.reason).toContain('at most 2');
   });
 
   it('imports teams from CSV with preview and supports Undo import (D17)', async () => {
