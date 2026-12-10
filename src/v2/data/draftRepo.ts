@@ -22,6 +22,7 @@ import {
 } from 'firebase/firestore';
 import {
   coachesCanSuggest,
+  tooManyCoachesReason,
   coachKidMoves,
   CoachKidPlacement,
   computeCoachLockAt,
@@ -383,6 +384,8 @@ export function createDraftCommands(
     saveTeams: (input: TeamsInput) =>
       beforeDraft(async (d) => {
         if (!Number.isInteger(input.rounds) || input.rounds < 1) return fail('Rounds must be a whole number of at least 1.');
+        const coachLimit = tooManyCoachesReason(input.teams);
+        if (coachLimit) return fail(coachLimit);
         const ids = new Set(input.teams.map((t) => t.id));
         if (ids.size !== input.teams.length) return fail('Two teams share an ID.');
         const teams = input.teams.map((t) => ({
