@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AppHooksProvider,
@@ -90,6 +90,13 @@ describe('AppShell', () => {
     window.history.replaceState(null, '', `/v2.html#/d/${MOCK_AAA_ID}/board`);
     renderShell(createMockBackend({ now: () => NOW, divisions: [buildAaaFixture({ now: NOW })], signedInAs: MOCK_SUPER_ADMIN }));
     expect(screen.getByRole('button', { name: 'Draft board' }).getAttribute('aria-current')).toBe('page');
+    // Export and Team names sit in the tab row, once (M); Undo last pick joins them once picks exist (agy #52).
+    const actions = screen.getByRole('group', { name: 'Draft board actions' });
+    expect(actions.closest('nav[aria-label="Division"]')).toBeTruthy();
+    expect(within(actions).queryByRole('button', { name: /Undo last pick/ })).toBeNull();
+    expect(within(actions).getByRole('button', { name: 'Export' })).toBeTruthy();
+    expect(within(actions).getByRole('button', { name: 'Team names' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Export' })).toHaveLength(1);
   });
 
   it('coach: only their division, Player details + Draft board, and a hash for elsewhere is ignored', () => {

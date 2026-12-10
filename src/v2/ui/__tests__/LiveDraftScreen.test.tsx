@@ -112,13 +112,29 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(screenEl.style.overflow).toBe('hidden');
   });
 
-  it('says Pre-draft with no one on deck until the draft starts, and shows no practice-day hints', async () => {
-    renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
-    expect(await screen.findByText(/^BOARD PREVIEW · AAA SPRING DRAFT$/)).toBeTruthy();
-    expect(screen.getByText('Pre-draft')).toBeTruthy();
-    expect(screen.getByText('No one is on deck until the draft starts')).toBeTruthy();
-    expect(screen.queryByText(/^Round \d+ — /)).toBeNull();
+  it('before the draft shows Round 1’s order and numbered Round 1 cells, with no one on the clock (M)', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const line = await screen.findByRole('region', { name: 'Round 1 order' });
+    expect(line.textContent).toMatch(/^Round 1 order/);
+    expect(within(line).queryByTestId('order-on-clock')).toBeNull();
+    expect(line.textContent).not.toMatch(/on the clock|on deck/);
+    const snap = backend.draftSnapshot(MOCK_AAA_ID);
+    const order = snap.derived!.currentRoundOrder;
+    const firstCoaches = snap.columns.find((c) => c.team.id === order[0])!.coachLastNames;
+    expect(line.textContent).toContain(firstCoaches);
+    // Round 1 cells numbered 1, 2, 3… in that order; no green next-pick cell yet.
+    order.forEach((teamId, i) =>
+      expect(document.querySelector(`[data-slot="1-${teamId}"]`)?.getAttribute('data-round-pick')).toBe(String(i + 1)),
+    );
+    expect(document.querySelector('[data-on-clock="true"]')).toBeNull();
+    expect(screen.queryByText('Pre-draft')).toBeNull();
     expect(screen.queryAllByRole('button', { name: /\(practice day conflict\)/ })).toHaveLength(0);
+  });
+
+  it('coaches see the same Round 1 order before the draft (M)', async () => {
+    renderLiveDraft({ signedInAs: MOCK_COACH, mode: 'coach', phase: 'review' });
+    expect(await screen.findByRole('region', { name: 'Round 1 order' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Draft board actions' })).toBeNull();
   });
 
   it('says Draft paused, not Pre-draft, after an emergency stop with live picks', async () => {
@@ -664,5 +680,44 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
       offsetWidthSpy.mockRestore();
       globalThis.ResizeObserver = origRO;
     }
+  });
+});
+
+describe('LiveDraftScreen — coaches suggest from the board (M)', () => {
+  it('a coach opens a player and suggests a round, into the commissioner’s inbox; nothing after the lock', async () => {
+    const NOW = Date.UTC(2027, 2, 1, 17, 0);
+    let now = NOW;
+    const backend = createMockBackend({
+      now: () => now,
+      signedInAs: MOCK_COACH,
+      divisions: [buildAaaFixture({ now: NOW, phase: 'review', teamCount: 4, rounds: 17 })],
+    });
+    render(
+      <AppHooksProvider hooks={createMockHooks(backend)}>
+        <LiveDraftScreen divisionId={MOCK_AAA_ID} mode="coach" />
+      </AppHooksProvider>,
+    );
+    const player = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers[0];
+    const before = backend.draftSnapshot(MOCK_AAA_ID).roundSuggestions.length;
+
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^Open details for ${player.name}`) })[0]);
+    const details = screen.getByRole('dialog', { name: `Player details: ${player.name}` });
+    expect(within(details).queryByRole('button', { name: /^Draft to / })).toBeNull();
+    fireEvent.click(within(details).getByRole('button', { name: 'Suggest round' }));
+
+    const suggest = screen.getByRole('dialog', { name: `Suggest round for ${player.name}` });
+    fireEvent.click(within(suggest).getByRole('button', { name: /Send|Submit|Suggest/ }));
+    await waitFor(() => expect(backend.draftSnapshot(MOCK_AAA_ID).roundSuggestions).toHaveLength(before + 1));
+    expect(backend.draftSnapshot(MOCK_AAA_ID).roundSuggestions.at(-1)).toMatchObject({ playerId: player.id });
+
+    // After the lock the board is view only: the card has no Suggest round.
+    act(() => {
+      now = backend.division(MOCK_AAA_ID)!.config.coachLockAt!;
+      backend.tick();
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Suggest round for ${player.name}` })).toBeNull());
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^Open details for ${player.name}`) })[0]);
+    const after = screen.getByRole('dialog', { name: `Player details: ${player.name}` });
+    expect(within(after).queryByRole('button', { name: 'Suggest round' })).toBeNull();
   });
 });

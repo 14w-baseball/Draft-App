@@ -25,6 +25,8 @@ export interface PlayerDetailsModalProps {
   draftLabel?: string;
   draftPending?: boolean;
   onDraft?: () => void;
+  /** Coaches only, while suggestions are open: opens Suggest round for this player (M). */
+  onSuggest?: () => void;
   onClose: () => void;
 }
 
@@ -78,6 +80,7 @@ export function PlayerDetailsModal({
   draftLabel,
   draftPending = false,
   onDraft,
+  onSuggest,
   onClose,
 }: PlayerDetailsModalProps) {
   useEffect(() => {
@@ -406,6 +409,26 @@ export function PlayerDetailsModal({
               }}
             >
               {draftPending ? 'Drafting…' : draftLabel ?? 'Draft player'}
+            </button>
+          )}
+          {onSuggest && (
+            <button
+              type="button"
+              onClick={onSuggest}
+              style={{
+                font: 'inherit',
+                flex: 1,
+                minHeight: 44,
+                borderRadius: 8,
+                border: 'none',
+                background: BRAND.navy,
+                color: '#FFFFFF',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Suggest round
             </button>
           )}
         </div>
