@@ -8,18 +8,32 @@ export interface DraftBoardGridProps {
   board: Readonly<Record<string, BoardEntry>>;
   playerNameById: ReadonlyMap<string, string>;
   currentRound: number | null;
+  /** Teams picking live in `currentRound`, in 1-based pick order (empty outside live draft). */
+  currentRoundOrder?: readonly string[];
   nextTurn: NextTurn | null;
-  /** Column to highlight (on-the-clock team for commissioner, own team for coach per D22). */
+  /** Column to highlight (coach view own team column per D22). */
   highlightedTeamId: string | null;
   /** When true (coach view), also lightly tints the coach's own column cells. */
   tintHighlightedColumn?: boolean;
 }
 
+function coachHeaderLines(col: TeamColumn): string[] {
+  const fromTeam = col.team.coaches.map((c) => c.lastName.trim()).filter(Boolean);
+  if (fromTeam.length > 0) return fromTeam;
+  return col.coachLastNames
+    ? col.coachLastNames
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+}
+
 /**
- * Spreadsheet-style Live Draft Board Grid (`A · Grid` from `docs/mocks/DraftBoard.png` & `CoachView.png`):
+ * Spreadsheet-style Live Draft Board Grid (`docs/mocks/redesign/draft-board-live.png`):
  * - Teams as columns, rounds as rows
- * - Header rows top-to-bottom: "Practice" + uppercase day -> Team N (or team name) -> coaches' last names (blue on grey)
- * - Board cells display PLAYER NAMES ONLY (zero scores, pick numbers, tags, or team totals/averages; D17)
+ * - Header rows top-to-bottom: "Practice" + uppercase day -> Team N (or team name) -> centered 1- or 2-line coach last names
+ * - Current round row shows live pick numbers 1..N (empty pill, corner number once picked, green on next pick; no number on ★ coach's kids)
+ * - Finished and future rounds display player names only (zero scores, pick numbers, or team totals; D17)
  */
 export function DraftBoardGrid({
   columns,
@@ -27,6 +41,7 @@ export function DraftBoardGrid({
   board,
   playerNameById,
   currentRound,
+  currentRoundOrder = [],
   nextTurn,
   highlightedTeamId,
   tintHighlightedColumn = false,
@@ -35,6 +50,10 @@ export function DraftBoardGrid({
 
   const headerCellBg = (teamId: string) =>
     teamId === highlightedTeamId ? BRAND.navyHighlight : 'transparent';
+
+  const roundPickNumByTeam = new Map<string, number>(
+    currentRoundOrder.map((teamId, idx) => [teamId, idx + 1]),
+  );
 
   return (
     <div
@@ -124,7 +143,7 @@ export function DraftBoardGrid({
           ))}
         </div>
 
-        {/* Header Row 3: Coaches' last names in blue on light-grey row */}
+        {/* Header Row 3: Coaches' last names centered on 1 or 2 lines, uniform row height */}
         <div
           style={{
             display: 'grid',
@@ -135,30 +154,42 @@ export function DraftBoardGrid({
           }}
         >
           <span />
-          {columns.map((col) => (
-            <span
-              key={`coaches-${col.team.id}`}
-              style={{
-                padding: '6px 6px',
-                minWidth: 0,
-                background: headerCellBg(col.team.id),
-                borderLeft: '1px solid #BFC5CE',
-                display: 'flex',
-                alignItems: 'center',
-                textAlign: 'left',
-                fontSize: 13,
-                fontWeight: 700,
-                color: BRAND.coachBlue,
-                overflowWrap: 'anywhere',
-                lineHeight: 1.2,
-              }}
-            >
-              {col.coachLastNames || '—'}
-            </span>
-          ))}
+          {columns.map((col) => {
+            const lines = coachHeaderLines(col);
+            return (
+              <span
+                key={`coaches-${col.team.id}`}
+                data-team-coaches={col.team.id}
+                style={{
+                  padding: '5px 6px',
+                  minHeight: 40,
+                  boxSizing: 'border-box',
+                  minWidth: 0,
+                  background: headerCellBg(col.team.id),
+                  borderLeft: '1px solid #BFC5CE',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  color: BRAND.coachBlue,
+                  overflowWrap: 'anywhere',
+                  lineHeight: 1.25,
+                }}
+              >
+                {lines.length === 0 ? (
+                  <span>—</span>
+                ) : (
+                  lines.map((line, idx) => <span key={`${col.team.id}-c-${idx}`}>{line}</span>)
+                )}
+              </span>
+            );
+          })}
         </div>
 
-        {/* Round rows (R1..RN) — player names only */}
+        {/* Round rows (R1..RN) */}
         {Array.from({ length: rounds }, (_, idx) => idx + 1).map((round) => {
           const isCurrentRound = currentRound === round && nextTurn !== null;
           return (
@@ -178,13 +209,11 @@ export function DraftBoardGrid({
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'center',
+                  alignItems: 'center',
                   padding: '4px 0',
                 }}
               >
                 <span style={{ fontSize: 13, fontWeight: 700 }}>R{round}</span>
-                {isCurrentRound && (
-                  <span style={{ fontSize: 9, fontWeight: 700, color: BRAND.navyDark }}>LIVE</span>
-                )}
               </span>
 
               {columns.map((col) => {
@@ -194,44 +223,107 @@ export function DraftBoardGrid({
                   !entry && nextTurn !== null && nextTurn.round === round && nextTurn.teamId === col.team.id;
                 const playerName = entry ? (playerNameById.get(entry.playerId) ?? entry.playerId) : '';
                 const isCoachKid = entry?.source === 'pre_draft';
+                const roundPickNum =
+                  isCurrentRound && !isCoachKid && entry?.linkedToPick === undefined
+                    ? (roundPickNumByTeam.get(col.team.id) ?? null)
+                    : null;
                 const cellBg = isOnClockCell
-                  ? '#F1F5FB'
+                  ? '#DCFCE7'
                   : isCoachKid
                     ? '#EEF3FF'
-                  : tintHighlightedColumn && col.team.id === highlightedTeamId
-                    ? BRAND.navyTint
-                    : 'transparent';
+                    : tintHighlightedColumn && col.team.id === highlightedTeamId
+                      ? BRAND.navyTint
+                      : 'transparent';
 
                 return (
                   <span
                     key={slotKey}
                     data-slot={slotKey}
-                    title={isCoachKid ? `Coach’s kid · follows the ranking` : undefined}
+                    data-on-clock={isOnClockCell ? 'true' : undefined}
+                    data-round-pick={roundPickNum !== null ? String(roundPickNum) : undefined}
+                    title={isCoachKid ? 'Coach’s kid · follows the ranking' : undefined}
                     style={{
+                      position: 'relative',
                       padding: '4px 6px',
                       minHeight: 34,
                       minWidth: 0,
                       boxSizing: 'border-box',
                       display: 'flex',
                       alignItems: 'center',
+                      justifyContent: isOnClockCell || (!entry && roundPickNum !== null) ? 'center' : 'flex-start',
                       borderLeft: `1px solid ${BRAND.border}`,
                       background: cellBg,
-                      outline: isOnClockCell ? `1.5px dashed ${BRAND.navy}` : 'none',
-                      outlineOffset: -2,
+                      boxShadow: isOnClockCell ? 'inset 0 0 0 2px #16A34A' : 'none',
                     }}
                   >
-                    <span
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: isOnClockCell ? BRAND.navyDark : BRAND.ink,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {isOnClockCell ? 'On clock' : isCoachKid ? `★ ${playerName}` : playerName}
-                    </span>
+                    {isOnClockCell ? (
+                      <span
+                        aria-label={roundPickNum !== null ? `Pick ${roundPickNum}, on the clock` : 'On the clock'}
+                        style={{
+                          display: 'inline-flex',
+                          width: 22,
+                          height: 22,
+                          borderRadius: '50%',
+                          background: '#16A34A',
+                          color: '#FFFFFF',
+                          fontSize: 11,
+                          fontWeight: 800,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {roundPickNum ?? '•'}
+                      </span>
+                    ) : !entry && roundPickNum !== null ? (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          width: 20,
+                          height: 20,
+                          borderRadius: '50%',
+                          background: '#EEF1F6',
+                          color: '#5B6577',
+                          fontSize: 11,
+                          fontWeight: 800,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {roundPickNum}
+                      </span>
+                    ) : (
+                      <>
+                        {entry && roundPickNum !== null && (
+                          <span
+                            data-testid={`corner-pick-${slotKey}`}
+                            style={{
+                              position: 'absolute',
+                              top: 2,
+                              left: 4,
+                              fontSize: 10,
+                              fontWeight: 800,
+                              color: '#8A93A3',
+                              lineHeight: 1,
+                            }}
+                          >
+                            {roundPickNum}
+                          </span>
+                        )}
+                        <span
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: BRAND.ink,
+                            paddingLeft: entry && roundPickNum !== null ? 14 : 0,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {isCoachKid ? `★ ${playerName}` : playerName}
+                        </span>
+                      </>
+                    )}
                   </span>
                 );
               })}
