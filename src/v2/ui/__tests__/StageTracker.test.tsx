@@ -51,6 +51,13 @@ function renderTracker(opts: {
   return { backend, onGoTo };
 }
 
+/** Clicks a tracker button once it is enabled (the previous command may still be settling). */
+async function clickWhenReady(name: string) {
+  const button = await screen.findByRole('button', { name });
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+}
+
 const pill = () => screen.getByText(/^Stage \d\/6 · /).textContent;
 const todo = () => screen.getByRole('status').textContent ?? '';
 const currentStep = () => within(screen.getByRole('list', { name: 'Division stage progress' })).getAllByRole('listitem').findIndex((li) => li.getAttribute('aria-current') === 'step') + 1;
@@ -97,15 +104,15 @@ describe('StageTracker (6 stages, M)', () => {
     const { backend } = renderTracker({ phase: 'review', coachesCanView: true });
     expect(pill()).toBe('Stage 4/6 · Open to coaches');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Lock now' }));
+    await clickWhenReady('Lock now');
     await waitFor(() => expect(pill()).toBe('Stage 5/6 · Locked for coaches'));
     expect(backend.division(MOCK_AAA_ID)!.config.coachLockedEarly).toBe(true);
     expect(todo()).toMatch(/Locked early\./);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Re-open suggestions' }));
+    await clickWhenReady('Re-open suggestions');
     await waitFor(() => expect(pill()).toBe('Stage 4/6 · Open to coaches'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide from coaches' }));
+    await clickWhenReady('Hide from coaches');
     await waitFor(() => expect(pill()).toBe('Stage 3/6 · Draft board set up'));
     expect(backend.division(MOCK_AAA_ID)!.config.coachesCanView).toBe(false);
   });
