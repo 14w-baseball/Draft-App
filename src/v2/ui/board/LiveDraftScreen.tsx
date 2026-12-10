@@ -134,15 +134,22 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     .slice(1, 4)
     .map((id) => columnByTeamId.get(id))
     .filter((c): c is TeamColumn => !!c);
-  const onDeckText = onDeckCols.length > 0 ? onDeckCols.map(teamBannerName).join(' → ') : '—';
+  // Board preview (before Start draft): no one is on the clock or on deck yet (M).
+  const isPreview = config.phase !== 'drafting' && derived.phase !== 'complete';
+  const onDeckText = isPreview
+    ? 'No one is on deck until the draft starts'
+    : onDeckCols.length > 0
+      ? onDeckCols.map(teamBannerName).join(' → ')
+      : '—';
 
   const divisionTitle = `${DIVISION_LABELS[config.division]} ${config.seasonType}`;
   const isComplete = derived.phase === 'complete';
   const hasIntegrityIssues = derived.integrityIssues.length > 0;
 
   // Commissioner highlights on-the-clock column; Coach highlights own team column (D22).
-  const highlightedTeamId = isCommissionerMode ? (nextTurn?.teamId ?? null) : (viewer.teamId ?? null);
-  const conflictRefCol = isCommissionerMode ? onClockCol : coachCol;
+  const highlightedTeamId = isCommissionerMode ? (isPreview ? null : nextTurn?.teamId ?? null) : (viewer.teamId ?? null);
+  // In the preview no team is on the clock, so the commissioner sees no practice-day hints yet.
+  const conflictRefCol = isCommissionerMode ? (isPreview ? undefined : onClockCol) : coachCol;
   const conflictPracticeDay = conflictRefCol?.practiceDay ?? null;
 
   const selectedPlayer =
@@ -311,7 +318,9 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           >
             {isComplete
               ? 'All picks recorded'
-              : nextTurn && onClockCol
+              : isPreview
+                ? 'Pre-draft'
+                : nextTurn && onClockCol
                 ? `Round ${nextTurn.round} — ${teamBannerName(onClockCol)}`
                 : 'Draft paused'}
           </span>
@@ -469,7 +478,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           )}
           {!hasLivePicks && (
             <button type="button" onClick={() => setCoachKidsOpen(true)} style={smallActionBtnStyle}>
-              Coaches’ kids ({Object.values(derived.board).filter((e) => e.source === 'pre_draft').length} placed)
+              Initiate pre-draft ({Object.values(derived.board).filter((e) => e.source === 'pre_draft').length} placed)
             </button>
           )}
           <button

@@ -61,15 +61,23 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     b.name = 'Taylor Subramanian';
     b.siblingGroupId = 'fam-sub';
     c.name = 'Casey Subramanian';
+    // Team 1 practices Monday and Jordan can't play Mondays: flagged, and assigning needs an override.
+    a.unavailableDays = [div.config.teams.find((t) => t.id === 'team-1')!.practiceDay];
+    b.unavailableDays = [];
     backend.tick();
 
-    fireEvent.click(await screen.findByRole('button', { name: /Coaches’ kids \(0 placed\)/ }));
-    const dialog = screen.getByRole('dialog', { name: 'Coaches’ kids' });
+    fireEvent.click(await screen.findByRole('button', { name: /Initiate pre-draft \(0 placed\)/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Pre-draft: coaches’ kids' });
+    expect(within(dialog).getByText(a.name).closest('label')!.textContent).toMatch(/⚠ can’t play \w+ \(Team 1 practices/);
     for (const n of [a.name, b.name, c.name]) expect(within(dialog).getByText(n)).toBeTruthy();
     const ticked = within(dialog).getAllByRole('checkbox').filter((b) => (b as HTMLInputElement).checked).length;
     expect((within(dialog).getByText(c.name).closest('label')!.querySelector('input') as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(dialog).getByText(c.name).closest('label')!.querySelector('input')!);
     fireEvent.click(within(dialog).getByRole('button', { name: `Assign ${ticked - 1} coaches’ kids` }));
+    const conflicts = within(dialog).getByRole('alert', { name: 'Practice day conflicts' });
+    expect(conflicts.textContent).toContain(a.name);
+    expect(backend.division(MOCK_AAA_ID)!.preDraft).toHaveLength(0); // nothing placed until confirmed
+    fireEvent.click(within(conflicts).getByRole('button', { name: 'Assign anyway' }));
 
     const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft).toHaveLength(ticked - 1));
@@ -89,6 +97,17 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     await waitFor(() => expect(removeB.disabled).toBe(false));
     fireEvent.click(removeB);
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.some((e) => e.playerId === b.id)).toBe(false));
+  });
+});
+
+describe('LiveDraftScreen — board preview (M)', () => {
+  it('says Pre-draft with no one on deck until the draft starts, and shows no practice-day hints', async () => {
+    renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    expect(await screen.findByText(/^BOARD PREVIEW · AAA SPRING DRAFT$/)).toBeTruthy();
+    expect(screen.getByText('Pre-draft')).toBeTruthy();
+    expect(screen.getByText('No one is on deck until the draft starts')).toBeTruthy();
+    expect(screen.queryByText(/^Round \d+ — /)).toBeNull();
+    expect(screen.queryAllByRole('button', { name: /\(practice day conflict\)/ })).toHaveLength(0);
   });
 });
 
