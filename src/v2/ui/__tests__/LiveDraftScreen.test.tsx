@@ -53,7 +53,10 @@ function renderLiveDraft(opts: {
 }
 
 describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
-  it('finds coaches’ kids by last name, lets the commissioner untick, places them at their projected round, and moves one', async () => {
+  const coachLabel = (div: { config: { teams: Array<{ id: string; coaches: Array<{ lastName: string }> }> } }, teamId: string) =>
+    div.config.teams.find((t) => t.id === teamId)!.coaches.map((c) => c.lastName).join('/');
+
+  it('lists every team in board order with its found kids ticked, saves in one go after the practice-day confirm, moves one, and removes one by unticking', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     const div = backend.division(MOCK_AAA_ID)!;
     div.preDraft = [];
@@ -64,42 +67,95 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     b.name = 'Taylor Subramanian';
     b.siblingGroupId = 'fam-sub';
     c.name = 'Casey Subramanian';
-    // Team 1 practices Monday and Jordan can't play Mondays: flagged, and assigning needs an override.
+    // Team 1 practices Monday and Jordan can't play Mondays: flagged, and saving needs an override.
     a.unavailableDays = [div.config.teams.find((t) => t.id === 'team-1')!.practiceDay];
     b.unavailableDays = [];
     backend.tick();
 
     fireEvent.click(await screen.findByRole('button', { name: /Initiate pre-draft \(0 placed\)/ }));
     const dialog = screen.getByRole('dialog', { name: 'Pre-draft: coaches’ kids' });
-    expect(within(dialog).getByText(a.name).closest('label')!.textContent).toMatch(/⚠ can’t play \w+ \(Team 1 practices/);
-    for (const n of [a.name, b.name, c.name]) expect(within(dialog).getByText(n)).toBeTruthy();
-    const ticked = within(dialog).getAllByRole('checkbox').filter((b) => (b as HTMLInputElement).checked).length;
-    expect((within(dialog).getByText(c.name).closest('label')!.querySelector('input') as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(within(dialog).getByText(c.name).closest('label')!.querySelector('input')!);
-    fireEvent.click(within(dialog).getByRole('button', { name: `Assign ${ticked - 1} coaches’ kids` }));
+    // One card per team, in board column order, named by the coaches (no "Team N").
+    const cards = within(dialog).getAllByRole('region');
+    const ordered = [...div.config.teams].sort((x, y) => x.slotIndex - y.slotIndex).map((t) => coachLabel(div, t.id));
+    expect(cards.map((el) => el.getAttribute('aria-label'))).toEqual(ordered);
+    const team1Label = coachLabel(div, 'team-1');
+    const team1 = within(dialog).getByRole('region', { name: team1Label });
+    expect(within(team1).getByText(a.name).closest('label')!.textContent).toMatch(/⚠ can’t play \w+ \(.+ practices/);
+    const box = (name: string) => within(team1).getByRole('checkbox', { name: `${name} on ${team1Label}` }) as HTMLInputElement;
+    for (const n of [a.name, b.name, c.name]) expect(box(n).checked).toBe(true);
+    expect(within(dialog).getByRole('status', { name: 'Coach’s kids status' }).textContent).toMatch(/Not saved yet/);
+
+    fireEvent.click(box(c.name));
+    expect(box(c.name).checked).toBe(false);
+    const toPlace = within(dialog)
+      .getAllByRole('checkbox')
+      .filter((el) => (el as HTMLInputElement).checked).length;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     const conflicts = within(dialog).getByRole('alert', { name: 'Practice day conflicts' });
     expect(conflicts.textContent).toContain(a.name);
     expect(backend.division(MOCK_AAA_ID)!.preDraft).toHaveLength(0); // nothing placed until confirmed
-    fireEvent.click(within(conflicts).getByRole('button', { name: 'Assign anyway' }));
+    fireEvent.click(within(conflicts).getByRole('button', { name: 'Save anyway' }));
 
     const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
-    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft).toHaveLength(ticked - 1));
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft).toHaveLength(toPlace));
     const placed = backend.division(MOCK_AAA_ID)!.preDraft;
     expect(placed.filter((e) => [a.id, b.id].includes(e.playerId)).map((e) => e.teamId)).toEqual(['team-1', 'team-1']);
     expect(placed.some((e) => e.playerId === c.id)).toBe(false);
-    const placedA = backend.division(MOCK_AAA_ID)!.preDraft.find((e) => e.playerId === a.id)!;
-    expect(placedA.round).toBe(pool().find((p) => p.id === a.id)!.fullPoolProjectedRound);
+    expect(placed.find((e) => e.playerId === a.id)!.round).toBe(pool().find((p) => p.id === a.id)!.fullPoolProjectedRound);
+    // The wrong guess stays unticked after saving, so there is nothing left to save.
+    await waitFor(() => expect((within(dialog).getByRole('button', { name: 'Saved' }) as HTMLButtonElement).disabled).toBe(true));
+    expect(box(c.name).checked).toBe(false);
 
     // Move Jordan to the last round: re-ranks them, and the placement follows.
     const last = div.config.rounds;
-    fireEvent.change(within(dialog).getByLabelText(`Round for ${a.name}`), { target: { value: String(last) } });
+    fireEvent.change(within(team1).getByLabelText(`Round for ${a.name}`), { target: { value: String(last) } });
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.find((e) => e.playerId === a.id)?.round).toBe(last));
     expect(backend.division(MOCK_AAA_ID)!.players.find((p) => p.id === a.id)?.adjustmentReason).toMatch(/board set up/);
 
-    const removeB = within(dialog).getByRole('button', { name: `Remove ${b.name} from the board` }) as HTMLButtonElement;
-    await waitFor(() => expect(removeB.disabled).toBe(false));
-    fireEvent.click(removeB);
+    // Unticking a kid on the board and saving takes them off.
+    await waitFor(() => expect(box(b.name).disabled).toBe(false));
+    fireEvent.click(box(b.name));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.some((e) => e.playerId === b.id)).toBe(false));
+  });
+
+  it('highlights a team with fewer than 2 coach’s kids, and + Add kid fills it by hand', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    div.preDraft = [];
+    backend.tick();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Initiate pre-draft \(0 placed\)/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Pre-draft: coaches’ kids' });
+    const label = coachLabel(div, 'team-4');
+    const card = within(dialog).getByRole('region', { name: label });
+    // Clear whatever the app found for this team so it starts short.
+    for (const el of within(card).queryAllByRole('checkbox')) if ((el as HTMLInputElement).checked) fireEvent.click(el);
+    expect(card.getAttribute('data-short')).toBe('true');
+    expect(within(card).getByTestId('kid-count-team-4').textContent).toBe('⚠ 0 of 2');
+    expect(within(card).getByText('⚠ 2 missing')).toBeTruthy();
+    expect(within(dialog).getByRole('status', { name: 'Coach’s kids status' }).textContent).toMatch(/missing coach’s kids/);
+
+    const free = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.filter((p) => !p.siblingGroupId).slice(-2);
+    for (const p of free) {
+      fireEvent.click(within(card).getByRole('button', { name: `Add a coach’s kid to ${label}` }));
+      fireEvent.change(within(card).getByLabelText(`Coach’s kid for ${label}`), { target: { value: p.id } });
+      fireEvent.click(within(card).getByRole('button', { name: 'Add' }));
+    }
+    expect(card.getAttribute('data-short')).toBeNull();
+    expect(within(card).getByTestId('kid-count-team-4').textContent).toBe('✓ 2 of 2');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    const confirm = within(dialog).queryByRole('button', { name: 'Save anyway' });
+    if (confirm) fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(
+        backend
+          .division(MOCK_AAA_ID)!
+          .preDraft.filter((e) => free.some((p) => p.id === e.playerId))
+          .map((e) => e.teamId),
+      ).toEqual(['team-4', 'team-4']),
+    );
   });
 });
 

@@ -776,7 +776,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         <CoachKidsModal
           config={config}
           derived={derived}
-          teamLabel={(teamId) => columns.find((c) => c.team.id === teamId)?.displayName ?? teamId}
+          teamLabel={(teamId) => teamBannerName(columnByTeamId.get(teamId))}
           pending={status.placeCoachKids.pending || status.removePreDraft.pending || status.setPlayerAdjustment.pending}
           placeCoachKids={commands.placeCoachKids}
           removePreDraft={commands.removePreDraft}
