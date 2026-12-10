@@ -126,7 +126,7 @@ function DivisionView({
 
   return (
     <>
-      <nav aria-label="Division" style={{ display: 'flex', gap: 4, padding: '8px 16px 0', borderBottom: `1px solid ${BRAND.border}`, background: BRAND.surface, overflowX: 'auto' }}>
+      <nav aria-label="Division" style={{ display: 'flex', alignItems: 'flex-end', gap: 4, padding: '8px 16px 0', borderBottom: `1px solid ${BRAND.border}`, background: BRAND.surface, overflowX: 'auto' }}>
         {tabs.map((t) => (
           <button
             key={t}
@@ -138,8 +138,8 @@ function DivisionView({
             {TAB_LABEL[t]}
           </button>
         ))}
+        <DivisionStageTracker divisionId={divisionId} canManage={manage} onGoTo={onTab} />
       </nav>
-      <DivisionStageTracker divisionId={divisionId} canManage={manage} tabs={tabs} onGoTo={onTab} />
       {testTools && manage && <TestRosterButton divisionId={divisionId} />}
       {current === 'teams' && (
         <TeamsSetupScreen divisionId={divisionId} onBack={() => onTab('players')} readSpreadsheet={readSpreadsheet} />

@@ -29,7 +29,7 @@ function staticStore<S, C>(snapshot: S, commands: C) {
 const DRAFT_NAMES: Record<keyof DraftCommands, true> = {
   makePick: true, undoLastPick: true, startDraft: true, stopDraft: true, updateTeamNames: true, setPhase: true,
   saveTeams: true, assignPreDraft: true, placeCoachKids: true, removePreDraft: true, rerollTieBreakSeed: true, setDraftAt: true,
-  setCoachLockedEarly: true, setCoachesCanView: true, importPlayers: true, recordUpload: true, updatePlayer: true, deletePlayer: true,
+  setCoachLockedEarly: true, setSetupStep: true, setCoachesCanView: true, importPlayers: true, recordUpload: true, updatePlayer: true, deletePlayer: true,
   setPlayerAdjustment: true, submitRoundSuggestion: true, deleteRoundSuggestion: true, resolveRoundSuggestion: true,
 };
 const LEAGUE_NAMES: Record<keyof LeagueCommands, true> = {

@@ -203,6 +203,18 @@ describe('board set up through the data layer', () => {
     expect(s.data.preDraft.some((e) => e.slotKey === '4-team-2')).toBe(false);
   });
 
+  it('Next: set-up stage moves 1 → 2 → 3 only once the stage before is done (M)', async () => {
+    await seed(env, 'setup');
+    const s = await screen(COMMISH);
+    expect((await s.cmd.setSetupStep(3)).ok).toBe(false); // one stage at a time
+    expect((await s.cmd.setSetupStep(2)).ok).toBe(true);
+    await s.refresh();
+    expect(s.data.config.setupStep).toBe(2);
+    expect((await s.cmd.setSetupStep(3)).ok).toBe(true);
+    await s.refresh();
+    expect(s.data.config.setupStep).toBe(3);
+  });
+
   it('enrollment: not-enrolled players leave the pool, and a placed coach’s kid comes off the board', async () => {
     await seed(env, 'review');
     const s = await screen(COMMISH);

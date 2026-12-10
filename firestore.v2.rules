@@ -172,6 +172,8 @@ service cloud.firestore {
             && !hasLivePicks(divisionId)
             && request.resource.data.rounds is int
             && request.resource.data.rounds >= 1
+            // Set-up stage confirmed with Next (M): 1 Teams & coaches, 2 Player details, 3 Draft board.
+            && (!('setupStep' in request.resource.data) || request.resource.data.setupStep in [1, 2, 3])
           ) ||
           // Start draft (also resumes after an emergency stop): phase + freeze time only (D10).
           (

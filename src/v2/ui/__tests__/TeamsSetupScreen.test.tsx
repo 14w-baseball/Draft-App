@@ -45,7 +45,7 @@ describe('TeamsSetupScreen (D17)', () => {
     const { backend } = renderSetup({ teamCount: 2 });
 
     expect(screen.getByRole('heading', { name: 'Teams & coaches' })).toBeTruthy();
-    expect(screen.getByText('Subramanian/Jones')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Team 1 coach 1 last name').value).toBe('Subramanian');
     expect(screen.queryByRole('button', { name: '+ Add team' })).toBeNull();
 
     // Three teams: Team 3 appears with two empty coach slots.
@@ -58,11 +58,10 @@ describe('TeamsSetupScreen (D17)', () => {
     fireEvent.change(screen.getByLabelText('Team 3 coach 1 first name'), { target: { value: 'Jamie' } });
     fireEvent.change(screen.getByLabelText('Team 3 coach 1 last name'), { target: { value: 'Rivera' } });
     fireEvent.change(screen.getByLabelText('Team 3 coach 1 email'), { target: { value: 'Jamie.Rivera@Example.com' } });
-    expect(screen.getByText('Rivera')).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Rounds'), { target: { value: '12' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Saved 3 teams, 12 rounds'));
 
     const div = backend.division(MOCK_AAA_ID)!;
@@ -73,10 +72,10 @@ describe('TeamsSetupScreen (D17)', () => {
     expect(div.members.some((m) => m.email === 'jamie.rivera@example.com' && m.roles.includes('coach'))).toBe(true);
 
     // Fewer teams removes the highest-numbered team on save.
-    await waitFor(() => expect(screen.queryByText('You have unsaved changes to Teams & coaches.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
     fireEvent.change(screen.getByLabelText('Number of teams'), { target: { value: '2' } });
     expect(screen.queryByRole('row', { name: 'Team 3' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.teams).toHaveLength(2));
 
     // The tie-break seed lives on the Draft board now (M), not here.
@@ -86,7 +85,7 @@ describe('TeamsSetupScreen (D17)', () => {
   it('blocks a coach without a valid email, and allows at most two coaches per team', async () => {
     const { backend } = renderSetup({ teamCount: 2 });
     fireEvent.change(screen.getByLabelText('Team 2 coach 2 last name'), { target: { value: 'Nobody' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Team 2: enter a valid email');
 
     const res = await backend.draftCommands(MOCK_AAA_ID).saveTeams({
@@ -155,7 +154,7 @@ describe('TeamsSetupScreen (D17)', () => {
     fireEvent.change(roundsBox, { target: { value: '' } });
     fireEvent.change(roundsBox, { target: { value: '8' } });
     expect(roundsBox.value).toBe('8');
-    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.rounds).toBe(8));
     expect(backend.division(MOCK_AAA_ID)!.config.teams).toHaveLength(12);
   });
@@ -180,7 +179,7 @@ describe('TeamsSetupScreen (D17)', () => {
     fireEvent.click(screen.getByRole('button', { name: '✕ Cal Charlie' }));
     expect(screen.queryByRole('button', { name: '✕ Cal Charlie' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save teams & coaches' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(backend.division(MOCK_AAA_ID)!.config.teams[0].coaches.map((c) => c.lastName)).toEqual(['Alpha', 'Bravo']),
     );

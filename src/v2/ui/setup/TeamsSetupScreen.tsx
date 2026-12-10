@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   ALL_DAYS,
-  DIVISION_LABELS,
   MAX_COACHES_PER_TEAM,
   MAX_ROUNDS,
   MAX_TEAMS,
@@ -9,7 +8,6 @@ import {
   parseTeamsCoachesSheet,
   type Coach,
   type DayOfWeek,
-  type DivisionMember,
   type Team,
   tooManyCoachesReason,
 } from '../../core';
@@ -115,26 +113,6 @@ function parseSimpleTeamsCsv(text: string, existing: readonly Team[]): TeamsImpo
   return { teams, warnings };
 }
 
-function teamAccessSummary(
-  team: Team,
-  memberByEmail: ReadonlyMap<string, DivisionMember>,
-): { label: string; color: string } {
-  if (team.coaches.length === 0) return { label: 'Not invited', color: S5_BRAND.warnOrange };
-  let invited = 0;
-  let signedIn = 0;
-  for (const c of team.coaches) {
-    const m = memberByEmail.get(c.email.trim().toLowerCase());
-    if (m) {
-      invited++;
-      if (typeof m.signedInAt === 'number') signedIn++;
-    }
-  }
-  if (invited === 0) return { label: 'Not invited', color: S5_BRAND.warnOrange };
-  if (signedIn === team.coaches.length) return { label: '✓ Signed in', color: S5_BRAND.okGreen };
-  if (signedIn > 0) return { label: `${signedIn}/${team.coaches.length} signed in`, color: S5_BRAND.okGreen };
-  return { label: 'Not signed in yet', color: S5_BRAND.inkMuted };
-}
-
 const EMPTY_COACH: Coach = { firstName: '', lastName: '', email: '' };
 const isBlankCoach = (c: Coach) => !c.firstName.trim() && !c.lastName.trim() && !c.email.trim();
 /** The coaches a team really has: blank slots on screen are not coaches. */
@@ -186,11 +164,6 @@ export function TeamsSetupScreen({
     setTeams(sorted);
     setRounds(draft.config.rounds);
   }, [draft.config, dirty]);
-
-  const memberByEmail = useMemo(
-    () => new Map(draft.members.map((m) => [m.email.toLowerCase(), m])),
-    [draft.members],
-  );
 
   if (draft.loading) {
     return (
@@ -368,6 +341,7 @@ export function TeamsSetupScreen({
     }
     const coachCount = importPreview.teams.reduce((s, t) => s + t.coaches.length, 0);
     setTeams(importPreview.teams);
+    setStashedTeams([]);
     setDirty(false);
     setLastImport({
       fileName: importPreview.fileName ?? 'spreadsheet',
@@ -392,46 +366,33 @@ export function TeamsSetupScreen({
     }
     setTeams(lastImport.previousTeams);
     setRounds(lastImport.previousRounds);
+    setStashedTeams([]);
     setDirty(false);
     setLastImport(null);
     setFeedback({ kind: 'ok', text: 'Reverted imported teams.' });
   }
 
+  const discard = () => {
+    setTeams([...config.teams].sort((a, b) => a.slotIndex - b.slotIndex));
+    setRounds(config.rounds);
+    setStashedTeams([]);
+    setDirty(false);
+    setFeedback(null);
+  };
+
   return (
     <div style={pageStyle}>
-      <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {/* Header */}
-        <header style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {onBack && (
-            <button type="button" onClick={onBack} style={backLinkStyle}>
-              ‹ Back
-            </button>
-          )}
-          <span style={{ fontSize: 13, fontWeight: 700, color: S5_BRAND.navy, letterSpacing: '0.04em' }}>
-            {DIVISION_LABELS[config.division]} · {config.seasonType} · SETUP
-          </span>
-          <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700 }}>Teams &amp; coaches</h1>
-          <span style={{ fontSize: 15, color: S5_BRAND.inkMuted }}>
-            {teams.length} teams · {rounds} rounds · {totalCoaches} coaches · up to {MAX_COACHES_PER_TEAM} coaches per team
-          </span>
-        </header>
-
-        {/* Division settings: teams and rounds can change any time before the draft starts (M). */}
-        <section
-          aria-label="Division settings"
-          style={{
-            background: S5_BRAND.surface,
-            border: `1px solid ${S5_BRAND.border}`,
-            borderRadius: 14,
-            padding: '16px 20px',
-            display: 'flex',
-            alignItems: 'flex-end',
-            gap: 20,
-            flexWrap: 'wrap',
-          }}
-        >
+      <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {onBack && (
+          <button type="button" onClick={onBack} style={backLinkStyle}>
+            ‹ Back
+          </button>
+        )}
+        {/* One header line: title, teams, rounds, import, save (M). */}
+        <header aria-label="Division settings" style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>Teams &amp; coaches</h1>
           <label style={settingLabelStyle}>
-            Number of teams
+            Teams
             <input
               type="number"
               aria-label="Number of teams"
@@ -449,7 +410,7 @@ export function TeamsSetupScreen({
             />
           </label>
           <label style={settingLabelStyle}>
-            Rounds (players per team)
+            Rounds
             <input
               type="number"
               aria-label="Rounds"
@@ -469,8 +430,21 @@ export function TeamsSetupScreen({
               style={settingInputStyle}
             />
           </label>
-          {!isFrozen && (
-            <>
+          <span style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>{totalCoaches} coaches</span>
+          {isFrozen ? (
+            <span style={{ marginLeft: 'auto', fontSize: 13, color: S5_BRAND.warnOrangeDark, fontWeight: 600 }}>
+              {viewer.canManage ? 'Teams & coaches are frozen once the draft starts.' : 'View only.'}
+            </span>
+          ) : (
+            <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+              {dirty && (
+                <>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: S5_BRAND.warnOrangeDark }}>Unsaved changes</span>
+                  <button type="button" onClick={discard} style={smallSecondaryBtnStyle}>
+                    Discard
+                  </button>
+                </>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -479,26 +453,20 @@ export function TeamsSetupScreen({
                 onChange={(ev) => void handleFileChange(ev)}
                 style={{ display: 'none' }}
               />
-              <button type="button" onClick={() => fileInputRef.current?.click()} style={secondaryButtonStyle}>
+              <button type="button" onClick={() => fileInputRef.current?.click()} style={smallSecondaryBtnStyle}>
                 Import from spreadsheet
               </button>
-            </>
+              <button
+                type="button"
+                disabled={!dirty || status.saveTeams.pending}
+                onClick={() => void handleSave()}
+                style={{ ...smallPrimaryBtnStyle, opacity: dirty ? 1 : 0.45, cursor: dirty ? 'pointer' : 'default' }}
+              >
+                {status.saveTeams.pending ? 'Saving…' : 'Save'}
+              </button>
+            </div>
           )}
-          <span style={{ fontSize: 13, color: S5_BRAND.inkMuted, flex: '1 1 260px', lineHeight: 1.45 }}>
-            {isFrozen
-              ? 'Locked while the draft is running.'
-              : 'Change these any time before the draft starts. Fewer teams removes the highest-numbered teams when you save.'}
-          </span>
-        </section>
-
-        {/* Frozen notice */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 12, color: S5_BRAND.inkMuted }}>
-          {isFrozen && (
-            <span style={{ color: S5_BRAND.warnOrangeDark, fontWeight: 600 }}>
-              {viewer.canManage ? 'Teams & coaches are frozen once the draft starts.' : 'View only.'}
-            </span>
-          )}
-        </div>
+        </header>
 
         {/* Import preview confirmation box */}
         {importPreview && (
@@ -508,11 +476,11 @@ export function TeamsSetupScreen({
             style={{
               background: S5_BRAND.navySoft,
               border: `1px solid ${S5_BRAND.navyBorder}`,
-              borderRadius: 12,
-              padding: '12px 16px',
+              borderRadius: 10,
+              padding: '8px 12px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 8,
+              gap: 6,
               color: S5_BRAND.navyDark,
               fontSize: 13,
             }}
@@ -531,11 +499,7 @@ export function TeamsSetupScreen({
                 >
                   Apply import
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setImportPreview(null)}
-                  style={smallSecondaryBtnStyle}
-                >
+                <button type="button" onClick={() => setImportPreview(null)} style={smallSecondaryBtnStyle}>
                   Cancel
                 </button>
               </div>
@@ -550,14 +514,14 @@ export function TeamsSetupScreen({
           </div>
         )}
 
-        {/* Post-import summary + Undo banner (TeamsSetup.dc.html L30-33) */}
+        {/* Post-import summary + Undo */}
         {lastImport && (
           <div
             style={{
               background: S5_BRAND.navySoft,
               border: `1px solid ${S5_BRAND.navyBorder}`,
-              borderRadius: 12,
-              padding: '10px 14px',
+              borderRadius: 10,
+              padding: '6px 12px',
               fontSize: 13,
               color: S5_BRAND.navyDark,
               display: 'flex',
@@ -570,7 +534,7 @@ export function TeamsSetupScreen({
               <strong>
                 Imported {lastImport.teamCount} teams from {lastImport.fileName}
               </strong>{' '}
-              — {lastImport.coachCount} coaches, {lastImport.teamCount} practice days. Review below; from now on, edit here (no re-sync needed).
+              — {lastImport.coachCount} coaches.
             </span>
             <button
               type="button"
@@ -590,7 +554,6 @@ export function TeamsSetupScreen({
           </div>
         )}
 
-        {/* Feedback / error banner */}
         {feedback && (
           <div
             role={feedback.kind === 'error' ? 'alert' : 'status'}
@@ -599,7 +562,7 @@ export function TeamsSetupScreen({
               border: `1px solid ${feedback.kind === 'error' ? S5_BRAND.warnRedBorder : '#A7F3D0'}`,
               color: feedback.kind === 'error' ? S5_BRAND.warnRed : S5_BRAND.okGreen,
               borderRadius: 10,
-              padding: '10px 14px',
+              padding: '6px 12px',
               fontSize: 13,
               fontWeight: 600,
             }}
@@ -608,72 +571,26 @@ export function TeamsSetupScreen({
           </div>
         )}
 
-        {/* Unsaved changes bar */}
-        {dirty && !isFrozen && (
-          <div
-            style={{
-              background: S5_BRAND.warnOrangeBg,
-              border: `1px solid ${S5_BRAND.warnOrangeBorder}`,
-              borderRadius: 12,
-              padding: '10px 14px',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              fontSize: 13,
-              color: S5_BRAND.warnOrangeDark,
-            }}
-          >
-            <span>You have unsaved changes to Teams &amp; coaches.</span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  setTeams([...config.teams].sort((a, b) => a.slotIndex - b.slotIndex));
-                  setRounds(config.rounds);
-                  setStashedTeams([]);
-                  setDirty(false);
-                }}
-                style={smallSecondaryBtnStyle}
-              >
-                Discard
-              </button>
-              <button
-                type="button"
-                disabled={status.saveTeams.pending}
-                onClick={() => void handleSave()}
-                style={smallPrimaryBtnStyle}
-              >
-                {status.saveTeams.pending ? 'Saving…' : 'Save teams & coaches'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Teams table: one row per team, two coach slots (M). */}
+        {/* Teams table: one line per team, two coach slots (M). */}
         <div
           role="table"
           aria-label="Teams"
           style={{
             background: S5_BRAND.surface,
             border: `1px solid ${S5_BRAND.border}`,
-            borderRadius: 14,
+            borderRadius: 10,
             overflowX: 'auto',
           }}
         >
           <div role="row" style={{ ...teamGridStyle, ...tableHeadStyle }}>
             <span role="columnheader">Team</span>
-            <span role="columnheader">Practice day</span>
-            <span role="columnheader">Coach 1</span>
-            <span role="columnheader">Coach 2</span>
-            <span role="columnheader">Board shows</span>
+            <span role="columnheader">Practice</span>
+            <span role="columnheader">Coach 1 — first · last · email</span>
+            <span role="columnheader">Coach 2 — first · last · email</span>
           </div>
 
           {teams.map((team, rowIdx) => {
-            const coaches = filledCoaches(team);
-            const boardLabel = coaches.map((c) => c.lastName.trim()).filter(Boolean).join('/') || '—';
-            const access = teamAccessSummary({ ...team, coaches }, memberByEmail);
             const extras = team.coaches.slice(MAX_COACHES_PER_TEAM);
-
             return (
               <div
                 key={team.id}
@@ -681,12 +598,12 @@ export function TeamsSetupScreen({
                 aria-label={`Team ${team.slotIndex}`}
                 style={{
                   ...teamGridStyle,
-                  padding: '16px 20px',
+                  padding: '4px 12px',
                   background: rowIdx % 2 ? S5_BRAND.surfaceMuted : S5_BRAND.surface,
                   borderTop: `1px solid ${S5_BRAND.rowDivider}`,
                 }}
               >
-                <span style={{ fontSize: 18, fontWeight: 700, paddingTop: 8 }}>Team {team.slotIndex}</span>
+                <span style={{ fontSize: 15, fontWeight: 700 }}>{team.slotIndex}</span>
 
                 <select
                   aria-label={`Team ${team.slotIndex} practice day`}
@@ -706,10 +623,10 @@ export function TeamsSetupScreen({
                   const c = team.coaches[slot] ?? EMPTY_COACH;
                   const label = `Team ${team.slotIndex} coach ${slot + 1}`;
                   return (
-                    <div key={slot} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6, minWidth: 0 }}>
+                    <div key={slot} style={coachCellStyle}>
                       <input
                         type="text"
-                        placeholder="First name"
+                        placeholder="First"
                         aria-label={`${label} first name`}
                         disabled={isFrozen}
                         value={c.firstName}
@@ -718,11 +635,20 @@ export function TeamsSetupScreen({
                       />
                       <input
                         type="text"
-                        placeholder="Last name"
+                        placeholder="Last"
                         aria-label={`${label} last name`}
                         disabled={isFrozen}
                         value={c.lastName}
                         onChange={(ev) => setCoachField(team.id, slot, 'lastName', ev.target.value)}
+                        style={fieldStyle}
+                      />
+                      <input
+                        type="email"
+                        placeholder="Email"
+                        aria-label={`${label} email`}
+                        disabled={isFrozen}
+                        value={c.email}
+                        onChange={(ev) => setCoachField(team.id, slot, 'email', ev.target.value)}
                         style={fieldStyle}
                       />
                       {!isFrozen && !isBlankCoach(c) ? (
@@ -736,40 +662,14 @@ export function TeamsSetupScreen({
                           ✕
                         </button>
                       ) : (
-                        <span style={{ width: 36 }} />
+                        <span />
                       )}
-                      <input
-                        type="email"
-                        placeholder="Email"
-                        aria-label={`${label} email`}
-                        disabled={isFrozen}
-                        value={c.email}
-                        onChange={(ev) => setCoachField(team.id, slot, 'email', ev.target.value)}
-                        style={{ ...fieldStyle, gridColumn: '1 / 3' }}
-                      />
                     </div>
                   );
                 })}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-                  <span
-                    style={{
-                      fontSize: 15,
-                      fontWeight: 700,
-                      color: S5_BRAND.coachBlue,
-                      background: S5_BRAND.headerRowGrey,
-                      borderRadius: 8,
-                      padding: '9px 12px',
-                      overflowWrap: 'anywhere',
-                    }}
-                  >
-                    {boardLabel}
-                  </span>
-                  <span style={{ fontSize: 13, fontWeight: 600, color: access.color }}>{access.label}</span>
-                </div>
-
                 {extras.length > 0 && (
-                  <div role="alert" style={{ gridColumn: '1 / -1', fontSize: 14, color: S5_BRAND.warnRed, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div role="alert" style={{ gridColumn: '1 / -1', fontSize: 13, color: S5_BRAND.warnRed, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', paddingBottom: 4 }}>
                     <strong>Only {MAX_COACHES_PER_TEAM} coaches per team.</strong> Remove:
                     {extras.map((c, i) => (
                       <button
@@ -788,10 +688,6 @@ export function TeamsSetupScreen({
             );
           })}
         </div>
-
-        <p style={{ margin: 0, fontSize: 13, color: S5_BRAND.inkMuted, lineHeight: 1.5 }}>
-          The board shows coaches’ last names (“Subramanian/Jones”). Each email gets coach access to this division. Team names are picked after the draft. Spreadsheet columns for import: Team #, Practice day, Coach first name, Coach last name, Coach email (one row per coach).
-        </p>
       </div>
     </div>
   );
@@ -802,7 +698,7 @@ const pageStyle: React.CSSProperties = {
   background: S5_BRAND.pageBg,
   color: S5_BRAND.ink,
   fontFamily: 'Inter, system-ui, sans-serif',
-  padding: '28px 32px',
+  padding: '14px 24px',
   boxSizing: 'border-box',
 };
 
@@ -826,19 +722,6 @@ const backLinkStyle: React.CSSProperties = {
   padding: 0,
   cursor: 'pointer',
   alignSelf: 'flex-start',
-};
-
-const secondaryButtonStyle: React.CSSProperties = {
-  font: 'inherit',
-  fontSize: 13,
-  fontWeight: 600,
-  minHeight: 40,
-  padding: '0 14px',
-  borderRadius: 10,
-  border: `1.5px solid ${S5_BRAND.borderStrong}`,
-  background: S5_BRAND.surface,
-  color: S5_BRAND.ink,
-  cursor: 'pointer',
 };
 
 const smallPrimaryBtnStyle: React.CSSProperties = {
@@ -869,9 +752,9 @@ const smallSecondaryBtnStyle: React.CSSProperties = {
 
 const iconRemoveBtnStyle: React.CSSProperties = {
   font: 'inherit',
-  fontSize: 13,
-  width: 36,
-  height: 40,
+  fontSize: 12,
+  width: 26,
+  height: 30,
   borderRadius: 8,
   border: 'none',
   background: '#F3F4F6',
@@ -882,29 +765,36 @@ const iconRemoveBtnStyle: React.CSSProperties = {
 
 const teamGridStyle: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: '96px 110px minmax(260px, 1fr) minmax(260px, 1fr) 190px',
-  gap: 16,
-  alignItems: 'start',
-  minWidth: 980,
+  gridTemplateColumns: '44px 84px minmax(380px, 1fr) minmax(380px, 1fr)',
+  gap: 12,
+  alignItems: 'center',
+  minWidth: 940,
+};
+
+const coachCellStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '1fr 1.2fr 2fr 26px',
+  gap: 4,
+  minWidth: 0,
 };
 
 const tableHeadStyle: React.CSSProperties = {
-  padding: '12px 20px',
+  padding: '6px 12px',
   background: S5_BRAND.surfaceMuted,
-  fontSize: 12,
+  fontSize: 11,
   fontWeight: 700,
   color: S5_BRAND.inkMuted,
-  letterSpacing: '0.05em',
+  letterSpacing: '0.04em',
   textTransform: 'uppercase',
 };
 
 const fieldStyle: React.CSSProperties = {
   font: 'inherit',
-  fontSize: 15,
-  height: 40,
-  padding: '0 12px',
+  fontSize: 13,
+  height: 30,
+  padding: '0 8px',
   border: `1.5px solid ${S5_BRAND.borderStrong}`,
-  borderRadius: 8,
+  borderRadius: 6,
   background: S5_BRAND.surface,
   color: S5_BRAND.ink,
   boxSizing: 'border-box',
@@ -913,7 +803,7 @@ const fieldStyle: React.CSSProperties = {
 
 const settingLabelStyle: React.CSSProperties = {
   display: 'flex',
-  flexDirection: 'column',
+  alignItems: 'center',
   gap: 6,
   fontSize: 13,
   fontWeight: 700,
@@ -922,8 +812,8 @@ const settingLabelStyle: React.CSSProperties = {
 
 const settingInputStyle: React.CSSProperties = {
   ...fieldStyle,
-  width: 110,
-  fontSize: 18,
+  width: 56,
+  fontSize: 14,
   fontWeight: 700,
   textAlign: 'center',
 };

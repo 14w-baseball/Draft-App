@@ -31,7 +31,12 @@ function renderShell(backend: MockBackend, testTools = false) {
   );
 }
 
-const tabNames = () => screen.queryAllByRole('button').filter((b) => b.closest('nav[aria-label="Division"]')).map((b) => b.textContent);
+const TAB_NAMES = ['Teams & coaches', 'Player details', 'Draft board'];
+const tabNames = () =>
+  screen
+    .queryAllByRole('button')
+    .filter((b) => b.closest('nav[aria-label="Division"]') && TAB_NAMES.includes(b.textContent ?? ''))
+    .map((b) => b.textContent);
 
 describe('route (URL hash)', () => {
   it('round-trips and rejects junk', () => {

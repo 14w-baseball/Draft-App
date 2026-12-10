@@ -36,6 +36,7 @@ import {
   Player,
   PreDraftPick,
   RoundSuggestion,
+  setupStepBlocker,
   validateStartDraft,
 } from '../core';
 import type { CommandResult, DraftCommands, PlayerPatch, TeamsInput } from '../core';
@@ -470,6 +471,14 @@ export function createDraftCommands(
     setCoachLockedEarly: (locked) =>
       beforeDraft(async (d) => {
         await updateDivision(d, { coachLockedEarly: locked });
+        return ok();
+      }),
+
+    setSetupStep: (step) =>
+      beforeDraft(async (d) => {
+        const blocker = setupStepBlocker(step, d.config, derive(d).pool);
+        if (blocker) return fail(blocker);
+        await updateDivision(d, { setupStep: step });
         return ok();
       }),
 

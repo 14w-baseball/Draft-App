@@ -215,6 +215,16 @@ describe('division config and phase changes (D10, D17, D20)', () => {
     await assertSucceeds(updateDoc(doc(db, D), { draftAt: null, coachLockAt: null }));
   });
 
+  it('set-up stage (Next): commissioners store 1, 2 or 3 before the draft; coaches cannot (M)', async () => {
+    await seed(env, { phase: 'setup' });
+    const db = as(env, COMMISH);
+    await assertSucceeds(updateDoc(doc(db, D), { setupStep: 2 }));
+    await assertSucceeds(updateDoc(doc(db, D), { setupStep: 3 }));
+    await assertFails(updateDoc(doc(db, D), { setupStep: 4 }));
+    await assertFails(updateDoc(doc(db, D), { setupStep: '2' }));
+    await assertFails(updateDoc(doc(as(env, COACH), D), { setupStep: 1 }));
+  });
+
   it('review → drafting changes only phase and playersFrozenAt', async () => {
     await seed(env);
     const db = as(env, COMMISH);

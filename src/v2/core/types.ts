@@ -114,6 +114,9 @@ export interface ScoredPlayer extends Player {
   needsPitchingEval: boolean;
 }
 
+/** The three set-up stages a commissioner steps through with Next (M). */
+export type SetupStep = 1 | 2 | 3;
+
 export interface DivisionConfig {
   id: string; // e.g. "2027_SPRING_aaa"
   seasonYear: number;
@@ -134,6 +137,11 @@ export interface DivisionConfig {
   coachLockAt?: number | null;
   /** "Lock now" pressed by a commissioner (D20). */
   coachLockedEarly?: boolean;
+  /**
+   * Set-up stage the commissioner has moved to with Next (M): 1 Teams & coaches, 2 Player
+   * details, 3 Draft board. Missing on older divisions: 1 in `setup`, 3 in `review`.
+   */
+  setupStep?: SetupStep;
   tradesOpen?: boolean;
   /** Seeds deterministic tie-breaks; re-rollable before Start draft (D1). */
   tieBreakSeed: string;
