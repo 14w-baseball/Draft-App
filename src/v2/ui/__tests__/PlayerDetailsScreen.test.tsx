@@ -158,9 +158,9 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     for (const gone of ['Pitchers', 'Catchers', 'Coach flags']) expect(labels.some((l) => l.startsWith(gone))).toBe(false);
   });
 
-  it('has no Export CSV, Teams & coaches or Start draft buttons (they live on the tabs / Draft board)', () => {
+  it('has no Export CSV, Teams & coaches, Start draft or Back to draft board buttons (they live on the tabs / Draft board)', () => {
     renderDetails();
-    for (const name of ['Export CSV', 'Teams & coaches', 'Start draft ›']) expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of ['Export CSV', 'Teams & coaches', 'Start draft ›', '‹ Back to draft board']) expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
   it('lets a coach submit & remove a 2-tap round suggestion before lock, and becomes view-only after lock (D20)', async () => {
