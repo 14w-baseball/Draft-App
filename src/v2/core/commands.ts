@@ -99,6 +99,8 @@ export interface DraftCommands {
   // Players (commissioner / super admin, before live picks)
   /** Upserts by `player.id`: same ID replaces, new ID adds; players not listed are kept. */
   importPlayers(players: Player[]): Promise<CommandResult>;
+  /** Records an applied sheet upload for Player details (M); `key` is an eval season id or "enrollment". */
+  recordUpload(key: string, fileName: string, count: number): Promise<CommandResult>;
   updatePlayer(playerId: string, patch: PlayerPatch): Promise<CommandResult>;
   deletePlayer(playerId: string): Promise<CommandResult>;
   /** Drag-to-rerank / Move to Round (D13); `null` clears the adjustment (Undo). */

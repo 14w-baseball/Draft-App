@@ -176,6 +176,17 @@ describe('board set up through the data layer', () => {
     expect(s.data.config.tieBreakSeed).not.toBe('mock-seed-1');
   });
 
+  it('records sheet uploads on the division (file name and counts only)', async () => {
+    await seed(env, 'review');
+    const s = await screen(COMMISH);
+    expect((await s.cmd.recordUpload('2027_SPRING', 'evals-pre.xlsx', 18)).ok).toBe(true);
+    expect((await s.cmd.recordUpload('enrollment', 'enrollment.csv', 64)).ok).toBe(true);
+    expect((await s.cmd.recordUpload('bad key!', 'x.csv', 1)).ok).toBe(false);
+    await s.refresh();
+    expect(s.data.config.uploads?.['2027_SPRING']).toMatchObject({ fileName: 'evals-pre.xlsx', count: 18, by: COMMISH.email });
+    expect(s.data.config.uploads?.enrollment).toMatchObject({ fileName: 'enrollment.csv', count: 64 });
+  });
+
   it('coaches’ kids: placed at their projected round, then follow a re-rank (two commits the rules allow)', async () => {
     await seed(env, 'review');
     const s = await screen(COMMISH);

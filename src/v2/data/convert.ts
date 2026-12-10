@@ -15,6 +15,7 @@ import {
   PreDraftPick,
   RoundSuggestion,
   SeasonType,
+  UploadRecord,
 } from '../core';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
@@ -78,10 +79,22 @@ export function divisionFromDoc(id: string, d: DocumentData): DivisionConfig {
     coachLockedEarly: d.coachLockedEarly === true,
     tradesOpen: d.tradesOpen === true,
     tieBreakSeed: typeof d.tieBreakSeed === 'string' ? d.tieBreakSeed : '',
+    uploads: uploadsFromDoc(d.uploads),
     playersFrozenAt: typeof d.playersFrozenAt === 'number' ? d.playersFrozenAt : null,
     seasonEnd: toMillis(d.seasonEnd),
     expireAt: toMillis(d.expireAt),
   }) as DivisionConfig;
+}
+
+function uploadsFromDoc(raw: unknown): DivisionConfig['uploads'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, UploadRecord> = {};
+  for (const [key, v] of Object.entries(raw as Record<string, unknown>)) {
+    const r = v as Partial<UploadRecord> | null;
+    if (!r || typeof r.fileName !== 'string' || typeof r.count !== 'number') continue;
+    out[key] = { fileName: r.fileName, count: r.count, at: toMillis(r.at) ?? 0, by: typeof r.by === 'string' ? r.by : '' };
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** The full stored division doc (used on create). */

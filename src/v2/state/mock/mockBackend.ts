@@ -499,6 +499,16 @@ export class MockBackend {
           return ok();
         }),
 
+      recordUpload: (key, fileName, count) =>
+        beforeDraft((d, v) => {
+          if (!/^[A-Za-z0-9_]{1,40}$/.test(key)) return fail('Unknown sheet.');
+          d.config = {
+            ...d.config,
+            uploads: { ...d.config.uploads, [key]: { fileName: fileName.slice(0, 200), count, at: this.now(), by: v.email } },
+          };
+          return ok();
+        }),
+
       rerollTieBreakSeed: () =>
         beforeDraft((d) => {
           d.config = { ...d.config, tieBreakSeed: `seed-${this.now().toString(36)}-${++this.idCounter}` };

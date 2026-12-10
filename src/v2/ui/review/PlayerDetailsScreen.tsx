@@ -26,9 +26,10 @@ import {
   type Rating,
   type RoundSuggestion,
   type ScoredPlayer,
+  type UploadRecord,
 } from '../../core';
 import { useAppHooks } from '../../state';
-import { S5_BRAND } from '../s5Tokens';
+import { formatDateTime, S5_BRAND } from '../s5Tokens';
 import { PlayerEditModal } from './PlayerEditModal';
 import {
   StageWorkflowBar,
@@ -363,6 +364,8 @@ export function PlayerDetailsScreen({
         return;
       }
     }
+    // Only the file name and count are kept, for the Uploaded sheets panel.
+    void commands.recordUpload('enrollment', enrollmentPreview!.fileName, enrollmentPlan.enrolled);
     setEnrollmentPreview(null);
   }
 
@@ -400,6 +403,7 @@ export function PlayerDetailsScreen({
         return;
       }
     }
+    if (importPreview) void commands.recordUpload(importPreview.seasonId, importPreview.fileName, importPreview.players.length);
     setImportPreview(null);
   }
 
@@ -561,6 +565,18 @@ export function PlayerDetailsScreen({
             if (!res.ok) setActionError(res.reason ?? 'Could not stop draft.');
           }}
         />
+
+        {isCommish && (
+          <UploadedSheets
+            slots={seasonChoices}
+            uploads={config.uploads ?? {}}
+            scoresUsed={scoresFrom}
+            olderSeasons={scoresFromList.filter(([id]) => !seasonChoices.some((c) => c.id === id))}
+            currentSeasonId={currentSeasonId}
+            hasEnrollment={hasEnrollment}
+            enrolledCount={pool.length}
+          />
+        )}
 
         {/* Error banner */}
         {actionError && (
@@ -743,13 +759,6 @@ export function PlayerDetailsScreen({
               >
                 Check names ({openNameChecks.length})
               </button>
-            )}
-            {scoresFromList.length > 0 && (
-              <span aria-label="Scores from" style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
-                Scores from:{' '}
-                {scoresFromList.map(([id, n]) => `${evalSourceShort(id, currentSeasonId)} · ${n}`).join('  ·  ')}
-                {hasEnrollment && ` — ${pool.length} enrolled`}
-              </span>
             )}
             {notEnrolledCount > 0 && (
               <span style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
@@ -1479,4 +1488,69 @@ const RATING_FIELDS = ['powerH', 'contactH', 'infieldF', 'outfieldF', 'accuracyT
 /** True when the sheet gave this player at least one 1–5 skill rating. */
 function hasAnyRating(p: Player): boolean {
   return RATING_FIELDS.some((k) => typeof p[k] === 'number' && (p[k] as number) > 0);
+}
+
+/** What's been uploaded for this division (M): the three eval sheets and the enrollment. */
+function UploadedSheets({
+  slots,
+  uploads,
+  scoresUsed,
+  olderSeasons,
+  currentSeasonId,
+  hasEnrollment,
+  enrolledCount,
+}: {
+  slots: readonly { id: string; label: string }[];
+  uploads: Record<string, UploadRecord>;
+  scoresUsed: ReadonlyMap<string, number>;
+  olderSeasons: ReadonlyArray<readonly [string, number]>;
+  currentSeasonId: string;
+  hasEnrollment: boolean;
+  enrolledCount: number;
+}) {
+  const when = (r: UploadRecord) => (r.at ? ` · ${formatDateTime(r.at)}` : '');
+  const rows: Array<{ key: string; label: string; status: string; done: boolean }> = slots.map((s) => {
+    const r = uploads[s.id];
+    const used = scoresUsed.get(s.id) ?? 0;
+    const usedText = `scores used for ${used} player${used === 1 ? '' : 's'}`;
+    if (r) return { key: s.id, label: s.label, done: true, status: `${r.fileName} · ${r.count} players${when(r)} · ${usedText}` };
+    if (used > 0) return { key: s.id, label: s.label, done: true, status: `Uploaded · ${usedText}` };
+    return { key: s.id, label: s.label, done: false, status: 'Not uploaded' };
+  });
+  for (const [id, used] of olderSeasons) {
+    rows.push({ key: id, label: `${evalSourceShort(id, currentSeasonId)} (older sheet)`, done: true, status: `scores used for ${used} player${used === 1 ? '' : 's'}` });
+  }
+  const enr = uploads.enrollment;
+  rows.push({
+    key: 'enrollment',
+    label: 'Enrollment',
+    done: !!enr || hasEnrollment,
+    status: enr ? `${enr.fileName} · ${enrolledCount} enrolled${when(enr)}` : hasEnrollment ? `Uploaded · ${enrolledCount} enrolled` : 'Not uploaded',
+  });
+  return (
+    <section
+      aria-label="Uploaded sheets"
+      style={{
+        background: S5_BRAND.surface,
+        border: `1px solid ${S5_BRAND.border}`,
+        borderRadius: 12,
+        padding: '10px 16px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+        fontSize: 13,
+      }}
+    >
+      <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', color: S5_BRAND.inkMuted }}>UPLOADED SHEETS</span>
+      {rows.map((r) => (
+        <div key={r.key} data-testid={`upload-${r.key}`} style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+          <span aria-hidden style={{ width: 14, color: r.done ? '#15803D' : S5_BRAND.inkMuted, fontWeight: 700 }}>
+            {r.done ? '✓' : '○'}
+          </span>
+          <strong style={{ minWidth: 210 }}>{r.label}</strong>
+          <span style={{ color: r.done ? S5_BRAND.navyDark : S5_BRAND.inkMuted }}>{r.status}</span>
+        </div>
+      ))}
+    </section>
+  );
 }
