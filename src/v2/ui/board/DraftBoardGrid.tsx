@@ -336,7 +336,8 @@ export function DraftBoardGrid({
                             // The small pick number sits in the top-left corner; the name starts just below it.
                             paddingTop: entry && roundPickNum !== null ? 9 : 0,
                             whiteSpace: 'normal',
-                            overflowWrap: 'normal',
+                            // Wraps at spaces; only a single name too long for the column breaks mid-word (agy #54).
+                            overflowWrap: 'break-word',
                             wordBreak: 'normal',
                             minWidth: 0,
                           }}

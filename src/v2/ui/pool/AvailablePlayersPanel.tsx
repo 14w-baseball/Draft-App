@@ -105,8 +105,8 @@ export function AvailablePlayersPanel({
         flex: '0 0 360px',
         minWidth: 300,
         minHeight: 0,
-        background: BRAND.surface,
-        border: `1px solid ${BRAND.border}`,
+        background: BRAND.poolBg,
+        border: `1px solid ${BRAND.poolBorder}`,
         borderRadius: 14,
         display: 'flex',
         flexDirection: 'column',
@@ -119,7 +119,7 @@ export function AvailablePlayersPanel({
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
-          borderBottom: `1px solid ${BRAND.border}`,
+          borderBottom: `1px solid ${BRAND.poolBorder}`,
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -205,7 +205,7 @@ export function AvailablePlayersPanel({
           flex: 1,
           overflowY: 'auto',
           padding: 8,
-          background: '#F8FAFC',
+          background: BRAND.poolBg,
           display: 'flex',
           flexDirection: 'column',
           gap: 6,
@@ -239,7 +239,7 @@ export function AvailablePlayersPanel({
                   width: '100%',
                   boxSizing: 'border-box',
                   background: BRAND.surface,
-                  border: `1px solid ${hasConflict ? '#EF4444' : '#E2E8F0'}`,
+                  border: `1px solid ${hasConflict ? '#EF4444' : BRAND.poolBorder}`,
                   borderRadius: 6,
                   boxShadow: hasConflict
                     ? '0 0 10px rgba(239, 68, 68, 0.15)'
@@ -449,7 +449,7 @@ export function AvailablePlayersPanel({
                     alignItems: 'center',
                     padding: '6px 8px',
                     background: BRAND.surface,
-                    border: `1px solid ${hasConflict ? '#EF4444' : '#E2E8F0'}`,
+                    border: `1px solid ${hasConflict ? '#EF4444' : BRAND.poolBorder}`,
                     borderRadius: 6,
                     cursor: 'pointer',
                   }}

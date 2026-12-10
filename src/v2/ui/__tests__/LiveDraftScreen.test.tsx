@@ -443,7 +443,10 @@ describe('LiveDraftScreen — before the draft (M: Initiate pre-draft and Start 
   it('shows only Initiate pre-draft and Start draft (no Re-roll seed or preview boilerplate), blocks Start draft while pitching is missing, and starts once resolved', async () => {
     const onOpenDetails = vi.fn();
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review', onOpenPlayerDetails: onOpenDetails });
-    const bar = screen.getByRole('region', { name: 'Before the draft' });
+    // The buttons sit at the end of the Round 1 order line; no separate card above the board (M).
+    const orderLine = screen.getByRole('region', { name: 'Round 1 order' });
+    const bar = within(orderLine).getByRole('group', { name: 'Before the draft' });
+    expect(screen.queryByRole('region', { name: 'Before the draft' })).toBeNull();
 
     expect(within(bar).queryByRole('button', { name: /Re-roll tie-break seed/ })).toBeNull();
     expect(within(bar).queryByText(/Board preview\. Start draft checks/)).toBeNull();
@@ -465,15 +468,17 @@ describe('LiveDraftScreen — before the draft (M: Initiate pre-draft and Start 
 
     p.pitcherStatus = 'Cannot Pitch';
     act(() => backend.tick());
-    fireEvent.click(within(screen.getByRole('region', { name: 'Before the draft' })).getByRole('button', { name: 'Start draft ›' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Before the draft' })).getByRole('button', { name: 'Start draft ›' }));
     dialog = screen.getByRole('dialog', { name: 'Get ready to draft' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start draft now' }));
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.phase).toBe('drafting'));
+    expect(screen.queryByRole('group', { name: 'Before the draft' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Before the draft' })).toBeNull();
   });
 
   it('coaches never see the pre-draft controls', () => {
     renderLiveDraft({ signedInAs: MOCK_COACH, mode: 'coach', phase: 'review' });
+    expect(screen.queryByRole('group', { name: 'Before the draft' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Before the draft' })).toBeNull();
   });
 });

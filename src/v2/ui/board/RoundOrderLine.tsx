@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { BRAND } from '../shared/theme';
 
 export interface RoundOrderLineProps {
@@ -15,12 +15,14 @@ export interface RoundOrderLineProps {
    * the clock or on deck yet. Pass the whole round as `upcomingTeamIds`.
    */
   preview?: boolean;
+  /** Buttons at the right end of the strip (before the draft: Initiate pre-draft, Start draft) (M). */
+  actions?: ReactNode;
 }
 
 const DEFAULT_VISIBLE_TEAMS = 5;
 const GAP_PX = 9;
 const HORIZONTAL_PADDING_PX = 32; // 16px left + 16px right
-const FALLBACK_CHAR_PX = 8.6;
+const FALLBACK_CHAR_PX = 7.6;
 
 function fallbackChipWidth(text: string, bold = false): number {
   return Math.ceil(text.length * (bold ? FALLBACK_CHAR_PX * 1.04 : FALLBACK_CHAR_PX) + 24);
@@ -67,19 +69,25 @@ export function RoundOrderLine({
   upcomingTeamIds,
   teamLabel,
   preview = false,
+  actions,
 }: RoundOrderLineProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const prefixRef = useRef<HTMLElement | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
   const chipRefs = useRef<Array<HTMLSpanElement | null>>([]);
 
   const [containerWidth, setContainerWidth] = useState(0);
   const [fontVersion, setFontVersion] = useState(0);
+  const [actionsWidth, setActionsWidth] = useState(0);
   const [measured, setMeasured] = useState<{ key: string; count: number } | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const updateWidth = () => setContainerWidth(el.clientWidth);
+    const updateWidth = () => {
+      setContainerWidth(el.clientWidth);
+      setActionsWidth(actionsRef.current?.offsetWidth ?? 0);
+    };
     updateWidth();
 
     let active = true;
@@ -96,6 +104,7 @@ export function RoundOrderLine({
     }
     const ro = new ResizeObserver(updateWidth);
     ro.observe(el);
+    if (actionsRef.current) ro.observe(actionsRef.current);
     return () => {
       active = false;
       ro.disconnect();
@@ -110,7 +119,7 @@ export function RoundOrderLine({
   const upcomingLabels = upcomingTeamIds.map((id) => teamLabel(id));
   const isLastPickOfRound = !preview && upcomingLabels.length === 1;
   const labelsKey = upcomingLabels.join('\u0000');
-  const measureKey = `${prefix}|${labelsKey}|${containerWidth}|${fontVersion}`;
+  const measureKey = `${prefix}|${labelsKey}|${containerWidth}|${actionsWidth}|${fontVersion}`;
   const isMeasuring = Boolean(onClockId && total > 0 && !isLastPickOfRound && measured?.key !== measureKey);
 
   useLayoutEffect(() => {
@@ -143,7 +152,9 @@ export function RoundOrderLine({
           return fallbackChipWidth(text, i <= 1);
         });
 
-    const innerWidth = Math.max(0, width - HORIZONTAL_PADDING_PX);
+    // The right-end buttons keep their room; the chips fit in what is left.
+    const actionsW = actionsRef.current ? actionsRef.current.offsetWidth + GAP_PX : 0;
+    const innerWidth = Math.max(0, width - HORIZONTAL_PADDING_PX - actionsW);
     const count = fitMeasuredChips(innerWidth, effectivePrefixW, effectiveChipWidths, GAP_PX);
     setMeasured({ key: measureKey, count });
   }, [onClockId, total, isLastPickOfRound, isMeasuring, containerWidth, measureKey, prefix, labelsKey, preview]);
@@ -171,12 +182,12 @@ export function RoundOrderLine({
         gap: GAP_PX,
         flexWrap: 'nowrap',
         whiteSpace: 'nowrap',
-        fontSize: 17,
+        fontSize: 15,
         lineHeight: 1.25,
         background: BRAND.surface,
         border: `1px solid ${BRAND.border}`,
         borderRadius: 12,
-        padding: '10px 16px',
+        padding: actions ? '6px 10px 6px 16px' : '8px 16px',
         boxShadow: '0 1px 4px rgba(0, 0, 0, 0.06)',
         overflow: 'hidden',
       }}
@@ -253,6 +264,14 @@ export function RoundOrderLine({
             </span>
           )}
         </>
+      )}
+      {actions && (
+        <div
+          ref={actionsRef}
+          style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, fontSize: 13 }}
+        >
+          {actions}
+        </div>
       )}
     </div>
   );
