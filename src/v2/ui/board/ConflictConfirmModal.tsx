@@ -97,7 +97,7 @@ export function ConflictConfirmModal({
               opacity: pending ? 0.65 : 1,
             }}
           >
-            {pending ? 'Drafting…' : 'Draft anyway (logged)'}
+            {pending ? 'Drafting…' : `Draft to ${teamLabel}`}
           </button>
         </div>
       </div>

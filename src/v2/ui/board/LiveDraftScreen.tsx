@@ -18,6 +18,7 @@ import { CoachKidsModal } from './CoachKidsModal';
 import { ConflictConfirmModal } from './ConflictConfirmModal';
 import { DraftBoardGrid } from './DraftBoardGrid';
 import { ExportMenuModal } from './ExportMenuModal';
+import { RoundOrderLine } from './RoundOrderLine';
 import { TeamNamesModal } from './TeamNamesModal';
 import { SuggestRoundModal } from '../review/SuggestionsDrawer';
 
@@ -72,7 +73,6 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const [teamNamesOpen, setTeamNamesOpen] = useState(false);
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [coachKidsOpen, setCoachKidsOpen] = useState(false);
-  const [seedNote, setSeedNote] = useState<string | null>(null);
   const [pickWarnings, setPickWarnings] = useState<string[]>([]);
   const [dismissedError, setDismissedError] = useState<string | null>(null);
 
@@ -136,10 +136,6 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const onClockCol = nextTurn ? columnByTeamId.get(nextTurn.teamId) : undefined;
   const coachCol = viewer.teamId ? columnByTeamId.get(viewer.teamId) : undefined;
 
-  const onDeckCols = derived.upcomingTeamIds
-    .slice(1, 4)
-    .map((id) => columnByTeamId.get(id))
-    .filter((c): c is TeamColumn => !!c);
   const hasLivePicks = (draft.backup?.picks.length ?? 0) > 0 || derived.canUndo;
   // Board preview (before Start draft): no one is on the clock or on deck yet (M).
   // A draft stopped after live picks is paused, not a preview.
@@ -150,16 +146,14 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     ? 'No one is on deck until the draft starts'
     : isPaused
       ? 'Picks resume when the draft restarts'
-    : onDeckCols.length > 0
-      ? onDeckCols.map(teamBannerName).join(' → ')
       : '—';
 
   const divisionTitle = `${DIVISION_LABELS[config.division]} ${config.seasonType}`;
   const isComplete = derived.phase === 'complete';
   const hasIntegrityIssues = derived.integrityIssues.length > 0;
 
-  // Commissioner highlights on-the-clock column; Coach highlights own team column (D22).
-  const highlightedTeamId = isCommissionerMode ? (isPreview ? null : nextTurn?.teamId ?? null) : (viewer.teamId ?? null);
+  // Coach highlights own team column (D22); commissioner sees the green next-pick cell on the board.
+  const highlightedTeamId = isCommissionerMode ? null : (viewer.teamId ?? null);
   // In the preview no team is on the clock, so the commissioner sees no practice-day hints yet.
   const conflictRefCol = isCommissionerMode ? (isPreview ? undefined : onClockCol) : coachCol;
   const conflictPracticeDay = conflictRefCol?.practiceDay ?? null;
@@ -265,14 +259,9 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
 
   const rawCommandError = status.makePick.error ?? status.undoLastPick.error;
   const commandError = rawCommandError && rawCommandError !== dismissedError ? rawCommandError : null;
-  // Before the draft (or stopped): Start draft lives here, on the board (M). The tie-break
-  // seed can be re-rolled only while no live pick exists.
+  // Before the draft (or stopped): Start draft lives here, on the board (M).
   const showPreDraftBar = isCommissionerMode && (config.phase === 'setup' || config.phase === 'review');
-  const handleRerollSeed = async () => {
-    setSeedNote(null);
-    const res = await commands.rerollTieBreakSeed();
-    setSeedNote(res.ok ? 'Tie-break seed re-rolled.' : res.reason ?? 'Could not re-roll the tie-break seed.');
-  };
+  const isLiveOrderBar = config.phase === 'drafting' && !isComplete && nextTurn !== null;
 
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
@@ -293,84 +282,92 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
       }}
     >
       {/* Top Banner Strip */}
-      <header style={{ display: 'flex', gap: 14, alignItems: 'stretch', flexWrap: 'wrap' }}>
-        {/* On-the-clock banner (Navy with subtle red left accent edge, D25) */}
-        <div
-          style={{
-            flex: '1 1 380px',
-            background: BRAND.navy,
-            borderLeft: `6px solid ${BRAND.redAccent}`,
-            color: '#FFFFFF',
-            borderRadius: 14,
-            padding: '14px 20px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-            justifyContent: 'center',
-          }}
-        >
-          <span
-            style={{
-              fontSize: 12,
-              fontWeight: 700,
-              letterSpacing: '0.06em',
-              color: '#DCE6F4',
-              textTransform: 'uppercase',
-            }}
-          >
-            {isComplete
-              ? `DRAFT COMPLETE · ${divisionTitle} DRAFT`
-              : config.phase !== 'drafting'
-                ? `BOARD PREVIEW · ${divisionTitle} DRAFT`
-                : `ON THE CLOCK · ${divisionTitle} DRAFT`}
-          </span>
-          <span
-            style={{
-              fontFamily: "'Space Grotesk', Inter, system-ui, sans-serif",
-              fontSize: 28,
-              fontWeight: 700,
-              lineHeight: 1.15,
-            }}
-          >
-            {isComplete
-              ? 'All picks recorded'
-              : isPreview
-                ? 'Pre-draft'
-                : !isPaused && nextTurn && onClockCol
-                ? `Round ${nextTurn.round} — ${teamBannerName(onClockCol)}`
-                : 'Draft paused'}
-          </span>
-        </div>
+      <header style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+        {isLiveOrderBar ? (
+          <RoundOrderLine
+            round={nextTurn.round}
+            totalRounds={config.rounds}
+            currentRoundOrder={derived.currentRoundOrder}
+            upcomingTeamIds={derived.upcomingTeamIds}
+            teamLabel={(teamId) => teamBannerName(columnByTeamId.get(teamId))}
+          />
+        ) : (
+          <>
+            {/* Preview / Paused / Complete banner */}
+            <div
+              style={{
+                flex: '1 1 380px',
+                background: BRAND.navy,
+                borderLeft: `6px solid ${BRAND.redAccent}`,
+                color: '#FFFFFF',
+                borderRadius: 14,
+                padding: '14px 20px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                justifyContent: 'center',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  letterSpacing: '0.06em',
+                  color: '#DCE6F4',
+                  textTransform: 'uppercase',
+                }}
+              >
+                {isComplete
+                  ? `DRAFT COMPLETE · ${divisionTitle} DRAFT`
+                  : `BOARD PREVIEW · ${divisionTitle} DRAFT`}
+              </span>
+              <span
+                style={{
+                  fontFamily: "'Space Grotesk', Inter, system-ui, sans-serif",
+                  fontSize: 28,
+                  fontWeight: 700,
+                  lineHeight: 1.15,
+                }}
+              >
+                {isComplete
+                  ? 'All picks recorded'
+                  : isPreview
+                    ? 'Pre-draft'
+                    : 'Draft paused'}
+              </span>
+            </div>
 
-        {/* On Deck Card */}
-        <div
-          style={{
-            flex: '0 1 340px',
-            minWidth: 240,
-            background: BRAND.surface,
-            border: `1px solid ${BRAND.border}`,
-            borderRadius: 14,
-            padding: '14px 16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-            justifyContent: 'center',
-          }}
-        >
-          <span style={{ fontSize: 12, fontWeight: 700, color: BRAND.inkMuted, letterSpacing: '0.04em' }}>
-            ON DECK
-          </span>
-          <span
-            style={{
-              fontFamily: "'Space Grotesk', Inter, system-ui, sans-serif",
-              fontSize: 22,
-              fontWeight: 700,
-              lineHeight: 1.2,
-            }}
-          >
-            {onDeckText}
-          </span>
-        </div>
+            {/* On Deck Card */}
+            <div
+              style={{
+                flex: '0 1 340px',
+                minWidth: 240,
+                background: BRAND.surface,
+                border: `1px solid ${BRAND.border}`,
+                borderRadius: 14,
+                padding: '14px 16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                justifyContent: 'center',
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 700, color: BRAND.inkMuted, letterSpacing: '0.04em' }}>
+                ON DECK
+              </span>
+              <span
+                style={{
+                  fontFamily: "'Space Grotesk', Inter, system-ui, sans-serif",
+                  fontSize: 22,
+                  fontWeight: 700,
+                  lineHeight: 1.2,
+                }}
+              >
+                {onDeckText}
+              </span>
+            </div>
+          </>
+        )}
 
         {/* Right Controls (Commissioner) OR Identity Pill (Coach, D22) */}
         {isCommissionerMode ? (
@@ -454,6 +451,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           style={{
             display: 'flex',
             alignItems: 'center',
+            justifyContent: hasLivePicks ? 'space-between' : 'flex-end',
             gap: 12,
             flexWrap: 'wrap',
             background: BRAND.surface,
@@ -462,22 +460,10 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             padding: '10px 16px',
           }}
         >
-          <span style={{ flex: '1 1 260px', fontSize: 14, color: BRAND.inkMuted }}>
-            {hasLivePicks
-              ? 'The draft is stopped. Start draft resumes from the saved picks.'
-              : 'Board preview. Start draft checks that every player is scored, then opens picking.'}
-            {seedNote && <span role="status" style={{ marginLeft: 8, fontWeight: 600, color: BRAND.navyDark }}>{seedNote}</span>}
-          </span>
-          {!hasLivePicks && (
-            <button
-              type="button"
-              disabled={status.rerollTieBreakSeed.pending}
-              onClick={() => void handleRerollSeed()}
-              title={`Orders players whose scores are exactly equal. Current seed: ${config.tieBreakSeed}`}
-              style={smallActionBtnStyle}
-            >
-              Re-roll tie-break seed
-            </button>
+          {hasLivePicks && (
+            <span style={{ flex: '1 1 260px', fontSize: 14, color: BRAND.inkMuted }}>
+              The draft is stopped. Start draft resumes from the saved picks.
+            </span>
           )}
           {!hasLivePicks && (
             <button type="button" onClick={() => setCoachKidsOpen(true)} style={smallActionBtnStyle}>
@@ -577,6 +563,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           board={derived.board}
           playerNameById={playerNameById}
           currentRound={derived.currentRound}
+          currentRoundOrder={config.phase === 'drafting' ? derived.currentRoundOrder : []}
           nextTurn={config.phase === 'drafting' ? nextTurn : null}
           highlightedTeamId={highlightedTeamId}
           tintHighlightedColumn={!isCommissionerMode}
