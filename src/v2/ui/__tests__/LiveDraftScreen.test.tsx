@@ -112,13 +112,29 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(screenEl.style.overflow).toBe('hidden');
   });
 
-  it('says Pre-draft with no one on deck until the draft starts, and shows no practice-day hints', async () => {
-    renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
-    expect(await screen.findByText(/^BOARD PREVIEW · AAA SPRING DRAFT$/)).toBeTruthy();
-    expect(screen.getByText('Pre-draft')).toBeTruthy();
-    expect(screen.getByText('No one is on deck until the draft starts')).toBeTruthy();
-    expect(screen.queryByText(/^Round \d+ — /)).toBeNull();
+  it('before the draft shows Round 1’s order and numbered Round 1 cells, with no one on the clock (M)', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const line = await screen.findByRole('region', { name: 'Round 1 order' });
+    expect(line.textContent).toMatch(/^Round 1 order/);
+    expect(within(line).queryByTestId('order-on-clock')).toBeNull();
+    expect(line.textContent).not.toMatch(/on the clock|on deck/);
+    const snap = backend.draftSnapshot(MOCK_AAA_ID);
+    const order = snap.derived!.currentRoundOrder;
+    const firstCoaches = snap.columns.find((c) => c.team.id === order[0])!.coachLastNames;
+    expect(line.textContent).toContain(firstCoaches);
+    // Round 1 cells numbered 1, 2, 3… in that order; no green next-pick cell yet.
+    order.forEach((teamId, i) =>
+      expect(document.querySelector(`[data-slot="1-${teamId}"]`)?.getAttribute('data-round-pick')).toBe(String(i + 1)),
+    );
+    expect(document.querySelector('[data-on-clock="true"]')).toBeNull();
+    expect(screen.queryByText('Pre-draft')).toBeNull();
     expect(screen.queryAllByRole('button', { name: /\(practice day conflict\)/ })).toHaveLength(0);
+  });
+
+  it('coaches see the same Round 1 order before the draft (M)', async () => {
+    renderLiveDraft({ signedInAs: MOCK_COACH, mode: 'coach', phase: 'review' });
+    expect(await screen.findByRole('region', { name: 'Round 1 order' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Draft board actions' })).toBeNull();
   });
 
   it('says Draft paused, not Pre-draft, after an emergency stop with live picks', async () => {

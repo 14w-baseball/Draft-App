@@ -6,6 +6,7 @@ import { LiveDraftScreen } from '../board/LiveDraftScreen';
 import { LeagueHQScreen } from '../hq/LeagueHQScreen';
 import { PlayerDetailsScreen, type ReadSpreadsheet } from '../review/PlayerDetailsScreen';
 import { TeamsSetupScreen } from '../setup/TeamsSetupScreen';
+import { TabRowSlotContext } from '../shared/tabRowSlot';
 import { BRAND } from '../shared/theme';
 import { defaultTab, formatRoute, parseRoute, visibleTabs, type DivisionTab, type Route } from './route';
 import { DivisionStageTracker } from './StageTracker';
@@ -123,9 +124,11 @@ function DivisionView({
   const tabs = visibleTabs(manage);
   const phase = draft.derived?.phase ?? draft.config?.phase;
   const current = tab && tabs.includes(tab) ? tab : defaultTab(phase, manage);
+  // Where the Draft board puts Undo last pick, Export and Team names (M).
+  const [tabRowSlot, setTabRowSlot] = useState<HTMLElement | null>(null);
 
   return (
-    <>
+    <TabRowSlotContext.Provider value={tabRowSlot}>
       <nav aria-label="Division" style={{ display: 'flex', alignItems: 'flex-end', gap: 4, padding: '8px 16px 0', borderBottom: `1px solid ${BRAND.border}`, background: BRAND.surface, overflowX: 'auto' }}>
         {tabs.map((t) => (
           <button
@@ -138,6 +141,10 @@ function DivisionView({
             {TAB_LABEL[t]}
           </button>
         ))}
+        <div
+          ref={setTabRowSlot}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, alignSelf: 'center', marginLeft: 12, paddingBottom: 4 }}
+        />
         <DivisionStageTracker divisionId={divisionId} canManage={manage} onGoTo={onTab} />
       </nav>
       {testTools && manage && <TestRosterButton divisionId={divisionId} />}
@@ -154,7 +161,7 @@ function DivisionView({
       {current === 'board' && (
         <LiveDraftScreen divisionId={divisionId} mode={mode} onOpenPlayerDetails={() => onTab('players')} />
       )}
-    </>
+    </TabRowSlotContext.Provider>
   );
 }
 

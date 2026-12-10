@@ -205,7 +205,8 @@ export function DraftBoardGrid({
 
         {/* Round rows (R1..RN) */}
         {Array.from({ length: rounds }, (_, idx) => idx + 1).map((round) => {
-          const isCurrentRound = currentRound === round && nextTurn !== null;
+          // Live: the round being picked. Before the draft (no one on the clock): Round 1, when its order is passed in (M).
+          const isCurrentRound = currentRound === round && (nextTurn !== null || currentRoundOrder.length > 0);
           return (
             <div
               key={`r-${round}`}

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   DIVISION_LABELS,
   getPracticeConflicts,
@@ -13,6 +14,7 @@ import { useFillViewport } from './useFillViewport';
 import { buildConflictText, PlayerDetailsModal } from '../pool/PlayerDetailsModal';
 import { IntegrityBanner } from '../shared/IntegrityBanner';
 import { StartDraftChecklistModal } from '../review/DraftModals';
+import { TabRowSlotContext } from '../shared/tabRowSlot';
 import { BRAND } from '../shared/theme';
 import { CoachKidsModal } from './CoachKidsModal';
 import { ConflictConfirmModal } from './ConflictConfirmModal';
@@ -62,6 +64,7 @@ function coachGreeting(col: TeamColumn | undefined, email: string): string {
 export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveDraftScreenProps) {
   const { useDraft } = useAppHooks();
   const draft = useDraft(divisionId);
+  const tabRowSlot = useContext(TabRowSlotContext);
 
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   // Coaches suggest a round straight from the board, as on Player details (M).
@@ -262,8 +265,48 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   // Before the draft (or stopped): Start draft lives here, on the board (M).
   const showPreDraftBar = isCommissionerMode && (config.phase === 'setup' || config.phase === 'review');
   const isLiveOrderBar = config.phase === 'drafting' && !isComplete && nextTurn !== null;
+  // Before the draft, everyone sees Round 1's order (coach names) and numbered Round 1 cells (M).
+  const isRoundOnePreview = isPreview && derived.currentRound === 1 && derived.currentRoundOrder.length > 0;
 
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
+
+  const undoDisabled = !derived.canUndo || status.undoLastPick.pending;
+  /** Undo last pick, Export, Team names and the connection dot: one line in the tab row (M). */
+  const boardActions = (inTabRow: boolean) => {
+    const btn = inTabRow ? tabRowBtnStyle : smallActionBtnStyle;
+    return (
+      <div
+        role="group"
+        aria-label="Draft board actions"
+        style={{ display: 'flex', alignItems: 'center', gap: inTabRow ? 6 : 8, flexWrap: 'wrap' }}
+      >
+        <button
+          type="button"
+          disabled={undoDisabled}
+          onClick={() => setUndoConfirmOpen(true)}
+          style={{ ...btn, cursor: undoDisabled ? 'not-allowed' : 'pointer', opacity: undoDisabled ? 0.5 : 1 }}
+        >
+          {status.undoLastPick.pending ? 'Undoing…' : '↶ Undo last pick'}
+        </button>
+        <button type="button" onClick={() => setExportOpen(true)} style={btn}>
+          Export
+        </button>
+        <button
+          type="button"
+          onClick={() => setTeamNamesOpen(true)}
+          style={{
+            ...btn,
+            ...(isComplete ? { background: BRAND.navy, color: '#FFFFFF', borderColor: BRAND.navy } : {}),
+          }}
+        >
+          Team names
+        </button>
+        <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor, whiteSpace: 'nowrap' }}>
+          {connectionLabel}
+        </span>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -289,6 +332,15 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             totalRounds={config.rounds}
             currentRoundOrder={derived.currentRoundOrder}
             upcomingTeamIds={derived.upcomingTeamIds}
+            teamLabel={(teamId) => teamBannerName(columnByTeamId.get(teamId))}
+          />
+        ) : isRoundOnePreview ? (
+          <RoundOrderLine
+            preview
+            round={1}
+            totalRounds={config.rounds}
+            currentRoundOrder={derived.currentRoundOrder}
+            upcomingTeamIds={derived.currentRoundOrder}
             teamLabel={(teamId) => teamBannerName(columnByTeamId.get(teamId))}
           />
         ) : (
@@ -369,48 +421,13 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           </>
         )}
 
-        {/* Right Controls (Commissioner) OR Identity Pill (Coach, D22) */}
+        {/* Commissioner: Undo / Export / Team names live in the tab row (M); Coach: identity pill (D22). */}
         {isCommissionerMode ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, justifyContent: 'center' }}>
-            <button
-              type="button"
-              disabled={!derived.canUndo || status.undoLastPick.pending}
-              onClick={() => setUndoConfirmOpen(true)}
-              style={{
-                font: 'inherit',
-                fontSize: 14,
-                fontWeight: 700,
-                minHeight: 42,
-                padding: '0 16px',
-                borderRadius: 10,
-                border: `1.5px solid ${BRAND.borderStrong}`,
-                background: BRAND.surface,
-                color: BRAND.ink,
-                cursor: !derived.canUndo || status.undoLastPick.pending ? 'not-allowed' : 'pointer',
-                opacity: !derived.canUndo || status.undoLastPick.pending ? 0.5 : 1,
-              }}
-            >
-              {status.undoLastPick.pending ? 'Undoing…' : '↶ Undo last pick'}
-            </button>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" onClick={() => setExportOpen(true)} style={smallActionBtnStyle}>
-                Export
-              </button>
-              <button
-                type="button"
-                onClick={() => setTeamNamesOpen(true)}
-                style={{
-                  ...smallActionBtnStyle,
-                  ...(isComplete ? { background: BRAND.navy, color: '#FFFFFF', borderColor: BRAND.navy } : {}),
-                }}
-              >
-                Team names
-              </button>
-            </div>
-            <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor }}>
-              {connectionLabel}
-            </span>
-          </div>
+          tabRowSlot ? (
+            createPortal(boardActions(true), tabRowSlot)
+          ) : (
+            boardActions(false)
+          )
         ) : (
           <div
             style={{
@@ -563,7 +580,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           board={derived.board}
           playerNameById={playerNameById}
           currentRound={derived.currentRound}
-          currentRoundOrder={config.phase === 'drafting' ? derived.currentRoundOrder : []}
+          currentRoundOrder={config.phase === 'drafting' || isRoundOnePreview ? derived.currentRoundOrder : []}
           nextTurn={config.phase === 'drafting' ? nextTurn : null}
           highlightedTeamId={highlightedTeamId}
           tintHighlightedColumn={!isCommissionerMode}
@@ -800,6 +817,20 @@ const centeredShellStyle = {
   justifyContent: 'center',
   fontFamily: 'Inter, system-ui, sans-serif',
   padding: 24,
+} as const;
+
+const tabRowBtnStyle = {
+  font: 'inherit',
+  fontSize: 12,
+  fontWeight: 600,
+  height: 30,
+  padding: '0 10px',
+  borderRadius: 8,
+  border: `1.5px solid ${BRAND.borderStrong}`,
+  background: BRAND.surface,
+  color: BRAND.ink,
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
 } as const;
 
 const smallActionBtnStyle = {

@@ -10,6 +10,11 @@ export interface RoundOrderLineProps {
   upcomingTeamIds: readonly string[];
   /** Coach last names only (e.g. "Walsh" or "Lindgren/Brooks"). */
   teamLabel: (teamId: string) => string;
+  /**
+   * Before the draft (M): "Round 1 order" then the coach names in pick order, with no one on
+   * the clock or on deck yet. Pass the whole round as `upcomingTeamIds`.
+   */
+  preview?: boolean;
 }
 
 const DEFAULT_VISIBLE_TEAMS = 5;
@@ -61,6 +66,7 @@ export function RoundOrderLine({
   currentRoundOrder,
   upcomingTeamIds,
   teamLabel,
+  preview = false,
 }: RoundOrderLineProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const prefixRef = useRef<HTMLElement | null>(null);
@@ -100,9 +106,9 @@ export function RoundOrderLine({
   const onClockId = upcomingTeamIds[0];
   const idxInRound = onClockId ? currentRoundOrder.indexOf(onClockId) : -1;
   const pickInRound = idxInRound >= 0 ? idxInRound + 1 : total - upcomingTeamIds.length + 1;
-  const prefix = `R${round} · pick ${pickInRound}/${total}`;
+  const prefix = preview ? `Round ${round} order` : `R${round} · pick ${pickInRound}/${total}`;
   const upcomingLabels = upcomingTeamIds.map((id) => teamLabel(id));
-  const isLastPickOfRound = upcomingLabels.length === 1;
+  const isLastPickOfRound = !preview && upcomingLabels.length === 1;
   const labelsKey = upcomingLabels.join('\u0000');
   const measureKey = `${prefix}|${labelsKey}|${containerWidth}|${fontVersion}`;
   const isMeasuring = Boolean(onClockId && total > 0 && !isLastPickOfRound && measured?.key !== measureKey);
@@ -132,6 +138,7 @@ export function RoundOrderLine({
     const effectiveChipWidths = hasRealChipMetrics
       ? domChipWidths
       : upcomingLabels.map((label, i) => {
+          if (preview) return fallbackChipWidth(label);
           const text = i === 0 ? `▶ ${label} · on the clock` : i === 1 ? `${label} · on deck` : label;
           return fallbackChipWidth(text, i <= 1);
         });
@@ -139,7 +146,7 @@ export function RoundOrderLine({
     const innerWidth = Math.max(0, width - HORIZONTAL_PADDING_PX);
     const count = fitMeasuredChips(innerWidth, effectivePrefixW, effectiveChipWidths, GAP_PX);
     setMeasured({ key: measureKey, count });
-  }, [onClockId, total, isLastPickOfRound, isMeasuring, containerWidth, measureKey, prefix, labelsKey]);
+  }, [onClockId, total, isLastPickOfRound, isMeasuring, containerWidth, measureKey, prefix, labelsKey, preview]);
 
   if (!onClockId || total === 0) return null;
 
@@ -154,7 +161,7 @@ export function RoundOrderLine({
     <div
       ref={containerRef}
       role="region"
-      aria-label="Draft order"
+      aria-label={preview ? `Round ${round} order` : 'Draft order'}
       style={{
         flex: '1 1 560px',
         minWidth: 0,
@@ -182,8 +189,8 @@ export function RoundOrderLine({
         ref={(node) => {
           chipRefs.current[0] = node;
         }}
-        data-testid="order-on-clock"
-        style={{
+        data-testid={preview ? undefined : 'order-on-clock'}
+        style={preview ? plainChipStyle : {
           padding: '4px 12px',
           borderRadius: 999,
           background: '#16A34A',
@@ -192,7 +199,7 @@ export function RoundOrderLine({
           flexShrink: 0,
         }}
       >
-        ▶ {upcomingLabels[0]} · on the clock
+        {preview ? upcomingLabels[0] : `▶ ${upcomingLabels[0]} · on the clock`}
       </span>
 
       {isLastPickOfRound ? (
@@ -216,8 +223,8 @@ export function RoundOrderLine({
               ref={(node) => {
                 chipRefs.current[1] = node;
               }}
-              data-testid="order-on-deck"
-              style={{
+              data-testid={preview ? undefined : 'order-on-deck'}
+              style={preview ? plainChipStyle : {
                 padding: '4px 12px',
                 borderRadius: 999,
                 background: '#EEF4FF',
@@ -226,7 +233,7 @@ export function RoundOrderLine({
                 flexShrink: 0,
               }}
             >
-              {upcomingLabels[1]} · on deck
+              {preview ? upcomingLabels[1] : `${upcomingLabels[1]} · on deck`}
             </span>
           )}
           {upcomingLabels.slice(2, visibleCount).map((label, i) => (
@@ -235,14 +242,7 @@ export function RoundOrderLine({
               ref={(node) => {
                 chipRefs.current[i + 2] = node;
               }}
-              style={{
-                padding: '4px 12px',
-                borderRadius: 999,
-                background: '#F1F4FA',
-                color: BRAND.ink,
-                fontWeight: 500,
-                flexShrink: 0,
-              }}
+              style={plainChipStyle}
             >
               {label}
             </span>
@@ -257,3 +257,12 @@ export function RoundOrderLine({
     </div>
   );
 }
+
+const plainChipStyle = {
+  padding: '4px 12px',
+  borderRadius: 999,
+  background: '#F1F4FA',
+  color: BRAND.ink,
+  fontWeight: 500,
+  flexShrink: 0,
+} as const;
