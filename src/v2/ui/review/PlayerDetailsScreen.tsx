@@ -31,9 +31,6 @@ import {
 import { useAppHooks } from '../../state';
 import { formatDateTime, S5_BRAND } from '../s5Tokens';
 import { PlayerEditModal } from './PlayerEditModal';
-import {
-  StageWorkflowBar,
-} from './StageWorkflowBar';
 import { detailsSearchMatcher } from './detailsSearch';
 import { MostFlaggedInbox, SuggestRoundModal } from './SuggestionsDrawer';
 
@@ -62,17 +59,14 @@ export interface PlayerDetailsScreenProps {
   divisionId: string;
   /** Forces Coach mode even when a dual-role `['commissioner', 'coach']` user chose their Coach role. */
   mode?: 'commissioner' | 'coach';
-  onBackToBoard?: () => void;
   /** Turns on Import evals (prior-season eval sheets). */
   readSpreadsheet?: ReadSpreadsheet;
-  /** Optional clock override for deterministic countdowns in tests. */
-  now?: () => number;
 }
 
 type FilterKey = 'all' | 'new' | 'siblings' | 'needs_scores';
 
 /**
- * Player Details, Drag-to-Rerank & 5-Stage Workflow screen
+ * Player Details & Drag-to-Rerank screen
  * (`docs/mocks/PlayerDetails.png`, `PlayerDetailsCoach.png`, `PlayerDetailsLocked.png`).
  *
  * Covers D10, D11, D13, D17 (Coach's Kid auto-suggest), D18 (unrated pitching gate), and D20 (coach lock + suggestions).
@@ -80,9 +74,7 @@ type FilterKey = 'all' | 'new' | 'siblings' | 'needs_scores';
 export function PlayerDetailsScreen({
   divisionId,
   mode,
-  onBackToBoard,
   readSpreadsheet,
-  now = () => Date.now(),
 }: PlayerDetailsScreenProps) {
   const { useDraft } = useAppHooks();
   const draft = useDraft(divisionId);
@@ -186,7 +178,7 @@ export function PlayerDetailsScreen({
     );
   }
 
-  const { config, derived, stage, columns, viewer, roundSuggestions, canSuggest, commands, status } = draft;
+  const { config, derived, columns, viewer, roundSuggestions, canSuggest, commands, status } = draft;
   const profile = profileFor(config);
   const isCommish = mode !== 'coach' && viewer.canManage;
   const hasLivePicks = (draft.backup?.picks.length ?? 0) > 0 || derived.canUndo;
@@ -197,7 +189,6 @@ export function PlayerDetailsScreen({
   const canCoachSuggest = !isCommish && canSuggest;
 
   const teamNameById = new Map(columns.map((c) => [c.team.id, c.displayName]));
-  const currentNow = now();
 
   // Filter counts
   const pool = derived.pool;
@@ -491,63 +482,10 @@ export function PlayerDetailsScreen({
               </>
             )}
 
-            {canRerank && config.coachesCanView && !config.coachLockedEarly && (
-              <button
-                type="button"
-                disabled={status.setCoachLockedEarly.pending}
-                onClick={async () => {
-                  setActionError(null);
-                  const res = await commands.setCoachLockedEarly(true);
-                  if (!res.ok) setActionError(res.reason ?? 'Could not lock coaches.');
-                }}
-                style={secondaryButtonStyle}
-              >
-                Lock now
-              </button>
-            )}
 
           </div>
         </header>
 
-        {/* 5-stage progress bar + countdown / lock banner */}
-        <StageWorkflowBar
-          config={config}
-          derived={derived}
-          stage={stage}
-          isCommissioner={isCommish}
-          isSuperAdmin={viewer.isSuperAdmin}
-          canSuggest={canSuggest}
-          hasLivePicks={hasLivePicks}
-          now={currentNow}
-          pending={
-            status.setPhase.pending ||
-            status.setCoachesCanView.pending ||
-            status.setCoachLockedEarly.pending ||
-            status.stopDraft.pending
-          }
-          onSetPhase={async (p) => {
-            setActionError(null);
-            const res = await commands.setPhase(p);
-            if (!res.ok) setActionError(res.reason ?? 'Could not change stage.');
-            // Board set up happens on the Draft board: coaches' kids go on there (M).
-            else if (p === 'review') onBackToBoard?.();
-          }}
-          onSetCoachesCanView={async (canView) => {
-            setActionError(null);
-            const res = await commands.setCoachesCanView(canView);
-            if (!res.ok) setActionError(res.reason ?? 'Could not update coach access.');
-          }}
-          onSetCoachLockedEarly={async (locked) => {
-            setActionError(null);
-            const res = await commands.setCoachLockedEarly(locked);
-            if (!res.ok) setActionError(res.reason ?? 'Could not update coach lock.');
-          }}
-          onStopDraft={async () => {
-            setActionError(null);
-            const res = await commands.stopDraft();
-            if (!res.ok) setActionError(res.reason ?? 'Could not stop draft.');
-          }}
-        />
 
         {isCommish && (
           <UploadedSheets

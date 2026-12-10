@@ -8,6 +8,7 @@ import { PlayerDetailsScreen, type ReadSpreadsheet } from '../review/PlayerDetai
 import { TeamsSetupScreen } from '../setup/TeamsSetupScreen';
 import { BRAND } from '../shared/theme';
 import { defaultTab, formatRoute, parseRoute, visibleTabs, type DivisionTab, type Route } from './route';
+import { DivisionStageTracker } from './StageTracker';
 import { TestRosterButton } from './TestRosterButton';
 
 export interface AppShellProps {
@@ -138,6 +139,7 @@ function DivisionView({
           </button>
         ))}
       </nav>
+      <DivisionStageTracker divisionId={divisionId} canManage={manage} tabs={tabs} onGoTo={onTab} />
       {testTools && manage && <TestRosterButton divisionId={divisionId} />}
       {current === 'teams' && (
         <TeamsSetupScreen divisionId={divisionId} onBack={() => onTab('players')} readSpreadsheet={readSpreadsheet} />
@@ -146,7 +148,6 @@ function DivisionView({
         <PlayerDetailsScreen
           divisionId={divisionId}
           mode={mode}
-          onBackToBoard={() => onTab('board')}
           readSpreadsheet={readSpreadsheet}
         />
       )}

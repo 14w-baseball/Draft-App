@@ -362,7 +362,7 @@ describe('mock League HQ (D23)', () => {
 
     expect((await b.league.addCommissioner(MOCK_AAA_ID, 'Backup Person', 'Backup@Example.com')).ok).toBe(true);
     expect((await b.league.createDivision('majors')).ok).toBe(true);
-    expect(b.leagueSnapshot().divisions[2]).toMatchObject({ exists: true, stage: { key: 'review' } });
+    expect(b.leagueSnapshot().divisions[2]).toMatchObject({ exists: true, stage: { key: 'teams_setup' } });
     expect((await b.league.removeLeagueAdmin(MOCK_SUPER_ADMIN)).ok).toBe(false); // keep at least one
   });
 });

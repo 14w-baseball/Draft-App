@@ -12,7 +12,7 @@ import { AvailablePlayersPanel } from '../pool/AvailablePlayersPanel';
 import { useFillViewport } from './useFillViewport';
 import { buildConflictText, PlayerDetailsModal } from '../pool/PlayerDetailsModal';
 import { IntegrityBanner } from '../shared/IntegrityBanner';
-import { StartDraftChecklistModal } from '../review/StageWorkflowBar';
+import { StartDraftChecklistModal } from '../review/DraftModals';
 import { BRAND } from '../shared/theme';
 import { CoachKidsModal } from './CoachKidsModal';
 import { ConflictConfirmModal } from './ConflictConfirmModal';

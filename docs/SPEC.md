@@ -86,7 +86,7 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
     * **Undo (atomic group only):** Undoing a triggering pick with trailing `linkedToPick: n` sibling picks deletes the contiguous trailing group (`picks/{n+k}…picks/{n}` and all their `taken`/`slots` locks) in one atomic batch. Firestore rules enforce both `!existsAfter(picks/{k+1})` (last-pick-only) **and**, whenever `'linkedToPick' in resource.data`, **`!existsAfter(picks/$(string(resource.data.linkedToPick)))`** (+1 read on linked delete = 7 reads max)—making it impossible to delete any partial subset of a sibling pick group without deleting the trigger and every linked pick together.
   * Sequential create (`existsAfter(picks/{n-1})`) and last-pick-only undo (`!existsAfter(picks/{n+1})`) prevent concurrent overwrites and swap bypasses.
 * **Time-based Coach Lock (`coachLockAt`, D20):**
-  * Commissioners set `draftAt` (Timestamp) in Stage 2 (Board set up); `coachLockAt` is stored as `draftAt - 24h` (enforced in rules whenever `draftAt` is set). An optional `coachLockedEarly: true` supports the commissioner's **"Lock now"** button.
+  * League admins set `draftAt` (Timestamp) in League HQ before Stage 3 (Draft board set up) ends; `coachLockAt` is stored as `draftAt - 24h` (enforced in rules whenever `draftAt` is set). An optional `coachLockedEarly: true` supports the commissioner's **"Lock now"** button.
   * **Server-enforced in Firestore rules with `request.time` (zero cron jobs):** Coach creates/updates/deletes on `roundSuggestions/*` require `div.phase == 'review' && div.coachesCanView == true && !hasLivePicks(divisionId) && div.coachLockAt != null && request.time < div.coachLockAt && div.coachLockedEarly != true`.
   * **Never locks commissioners or admins:** Commissioner/super-admin edits to `players/`, `preDraft/`, `draftAt`, `coachLockedEarly`, etc. remain gated solely by `phase != 'drafting'` and `!hasLivePicks()`, never by `coachLockAt`.
 * **Mutual exclusion between live picks and post-draft trades (`tradesOpen`, Phase 2 S4b):**
@@ -116,7 +116,7 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
    * **Role routing:** **One role → straight to that screen** (no chooser). **Several roles → choose every time** (app does not remember the last division).
 2. **League HQ (D23 — Super-Admin Home):**
    * Season switcher + **`+ New season`**, plus one card per division (`AA`, `AAA`, `Majors`, `Pony` — piloting **AAA** first, turning on the other 3 after S8).
-   * Each division card shows: current stage label + 5-step progress bar (`Review → Board set up → Open to coaches → Locked for coaches → Draft`), draft date/time (`draftAt`) & coach lock time, roster size + single most important open item (missing scores, pitching answers needed per D18, coach suggestions waiting), commissioners list (with `✓ Signed in` / `Not signed in yet` status + add/remove), **Division settings**, and **Open division ›**.
+   * Each division card shows: current stage label + 6-step progress bar (`Teams → Players → Board → Open → Locked → Draft`), draft date/time (`draftAt`) & coach lock time, roster size + single most important open item (missing scores, pitching answers needed per D18, coach suggestions waiting), commissioners list (with `✓ Signed in` / `Not signed in yet` status + add/remove), **Division settings**, and **Open division ›**.
    * **Commissioners are people** (`name` + `email`), added/removed only by league admins; multiple commissioners per division are supported (e.g., draft-night backup). Updates `members/{email}` with `'commissioner'` in `roles[]` (D16 multi-role).
    * **League admins strip:** lists `config/app.superAdminEmails` with **`+ Add league admin`**.
 3. **Teams & Coaches Setup (D17):**
@@ -158,15 +158,18 @@ divisions/{divisionId}/trades/{t}                 PostDraftTrade ({ t, slotA, pl
    * Full-pool rank sorts descending by `effectiveRating`, tie-broken deterministically by immutable **`player.id`** (so renaming a player during an emergency stop never shifts any round boundary).
    * `fullPoolProjectedRound = Math.floor(fullPoolRankIndex / teams.length) + 1`.
 
-### D. Five-Stage Commissioner Workflow (D20)
+### D. Six-Stage Tracker & Commissioner Workflow (D20)
+
+A stage tracker sits under the division tabs on every division page (Teams & coaches, Player details, Draft board): *Stage N/6 · label*, the six steps (✓ when done, the page name links to its tab), and a **To do now** line. Stages 1–3 are computed from the data (`divisionStage` in `core/stage.ts`); there are no Next/Back buttons. The only buttons are the current stage's actions. Coaches see the tracker without buttons or to-do prefix.
 
 | # | Stage | Commissioner / Admin | Coaches |
 | :--- | :--- | :--- | :--- |
-| **1** | **Review** (`setup`) | Review Player Details; resolve missing scores, pitching answers (D18), availability | No access |
-| **2** | **Board set up** (`setup`/`review`, `coachesCanView: false`) | Configure Teams & coaches (D17), place coach's kids in pre-draft slots, check projected rounds, optionally re-roll `tieBreakSeed`, **enter draft date & time (`draftAt`)** | No access |
-| **3** | **Open to coaches** (`review`, `coachesCanView: true`, `now < coachLockAt`) | View/edit freely; triage coach suggestions in **Most-Flagged** inbox | View board & Player Details (incl. `specialNeeds`, D14); submit 2-tap **Suggest Round** flags (`R4 → R2` + note); see countdown (*"Suggestions close in 2 days 4 hours"*) |
-| **4** | **Locked for coaches** (`review`, `now >= coachLockAt` or `coachLockedEarly: true`) | **Still edits freely** (lock never applies to commissioners/admins). Sees *"Draft: Sat 6:00 PM · locks for coaches Fri 6:00 PM"*, **Change draft time**, **Lock now**. | View board, Player Details, toggles, search; **no suggestions** (enforced by Firestore rules `request.time < coachLockAt && !hasLivePicks()`) |
-| **5** | **Draft** (`drafting`) | Click **Start draft** (D10, gated by `validateStartDraft`), then draft by round & team; freezes apply | Read-only live view (D19, D22) |
+| **1** | **Teams & coaches set up** (`setup`, until ≥ 2 teams and every team has a coach) | Configure Teams & coaches (D17): number of teams, rounds, practice days, up to 2 coaches per team | No access |
+| **2** | **Player details set up** (`setup`, until there are players, every one scored, and pitching resolved, D18) | Upload eval sheets and enrollment; resolve missing scores and pitching answers; re-rank | No access |
+| **3** | **Draft board set up** (`setup`, or `review` with `coachesCanView: false`) | Initiate pre-draft (coach's kids), check the board preview, optionally re-roll `tieBreakSeed`. **Open to coaches ›** (needs `draftAt`, set in League HQ) sets `coachesCanView: true` and `setup → review` | No access |
+| **4** | **Open to coaches** (`review`, `coachesCanView: true`, `now < coachLockAt`, not locked early) | View/edit freely; triage coach suggestions in **Most-Flagged** inbox; **Hide from coaches** (back to 3), **Lock now** | View board & Player Details (incl. `specialNeeds`, D14); submit 2-tap **Suggest Round** flags (`R4 → R2` + note); see countdown (*"Suggestions close in 2 days 4 hours"*) |
+| **5** | **Locked for coaches** (`review`, `now >= coachLockAt` or `coachLockedEarly: true`) | **Still edits freely** (lock never applies to commissioners/admins). **Hide from coaches**; **Re-open suggestions** if locked early and before `coachLockAt` | View board, Player Details, toggles, search; **no suggestions** (enforced by Firestore rules `request.time < coachLockAt && !hasLivePicks()`) |
+| **6** | **Draft** (`drafting`, or stopped with live picks) | **Start draft** on the Draft board (D10, gated by `validateStartDraft`, needs `review`), then draft by round & team; freezes apply; **Stop draft** / **Emergency stop draft** on the tracker | Read-only live view (D19, D22) |
 
 ### E. Live Draft Board, Player Cards & Coach Live View (D17, D19, D21, D22)
 1. **Draft Board Grid (D17 + mocks):**

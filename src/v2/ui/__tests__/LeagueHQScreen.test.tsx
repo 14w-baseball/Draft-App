@@ -37,7 +37,7 @@ describe('LeagueHQScreen (D23)', () => {
     expect(screen.getByRole('alert').textContent).toContain('league admins');
   });
 
-  it('renders 4 division cards, 5-step stage bar, roster + team counts, commissioners, and league admins', () => {
+  it('renders 4 division cards, 6-step stage bar, roster + team counts, commissioners, and league admins', () => {
     const onOpenDivision = vi.fn();
     renderHQ(MOCK_SUPER_ADMIN, { onOpenDivision });
 
@@ -45,7 +45,8 @@ describe('LeagueHQScreen (D23)', () => {
     expect(screen.getByRole('heading', { name: 'League HQ · Spring 2027' })).toBeTruthy();
 
     const aaaCard = screen.getByRole('region', { name: 'AAA division' });
-    expect(within(aaaCard).getAllByText('Open to coaches')).toHaveLength(2);
+    expect(within(aaaCard).getByText('Open to coaches')).toBeTruthy(); // stage badge
+    expect(within(aaaCard).getByTitle('Open to coaches').textContent).toBe('Open'); // 6-step bar, short label
     expect(within(aaaCard).getByText('120 players · 12 teams')).toBeTruthy();
     expect(within(aaaCard).getByText('2 coach suggestions waiting')).toBeTruthy();
     expect(within(aaaCard).getByText('Pat Subramanian')).toBeTruthy();

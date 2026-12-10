@@ -60,7 +60,7 @@ function renderDetails(opts: {
   const hooks = createMockHooks(backend);
   const view = render(
     <AppHooksProvider hooks={hooks}>
-      <PlayerDetailsScreen divisionId={MOCK_AAA_ID} mode={opts.mode} now={() => now} readSpreadsheet={opts.readSpreadsheet} />
+      <PlayerDetailsScreen divisionId={MOCK_AAA_ID} mode={opts.mode} readSpreadsheet={opts.readSpreadsheet} />
     </AppHooksProvider>,
   );
   return { backend, view };
@@ -167,7 +167,6 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     const { backend } = renderDetails({ signedInAs: MOCK_COACH, mode: 'coach' });
     const firstPlayer = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool[0];
 
-    expect(screen.getByText(/Suggestions close in/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start draft ›' })).toBeNull();
 
     // Submit 2-tap suggestion
@@ -185,12 +184,11 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     cleanup();
     const lockedNow = backend.division(MOCK_AAA_ID)!.config.coachLockAt! + 1_000;
     renderDetails({ signedInAs: MOCK_COACH, mode: 'coach', now: lockedNow });
-    expect(screen.getByText(/Locked for coaches since/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Suggest change/ })).toBeNull();
     expect(screen.getAllByText('View only').length).toBeGreaterThan(0);
   });
 
-  it('lets commissioners triage suggestions in the Most-Flagged inbox and Lock now', async () => {
+  it('lets commissioners triage suggestions in the Most-Flagged inbox, and still edit once coaches are locked', async () => {
     const { backend } = renderDetails();
     const p2 = backend.division(MOCK_AAA_ID)!.players[1];
     backend.division(MOCK_AAA_ID)!.suggestions = [
@@ -205,10 +203,9 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     fireEvent.click(within(inbox).getByRole('button', { name: 'Resolve' }));
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.suggestions[0].status).toBe('resolved'));
 
-    // Lock now button locks coaches early while commissioner stays able to edit
-    fireEvent.click(screen.getByRole('button', { name: 'Lock now' }));
+    // Locking coaches early (from the stage tracker) leaves the commissioner able to edit
+    await backend.draftCommands(MOCK_AAA_ID).setCoachLockedEarly(true);
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.coachLockedEarly).toBe(true));
-    expect(screen.getByText(/Locked early for coaches/)).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /^Edit / }).length).toBeGreaterThan(0);
   });
 
@@ -217,25 +214,12 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(screen.queryByRole('button', { name: /Coach’s Kids/ })).toBeNull();
   });
 
-  it('walks 5-stage transitions (Review → Board set up → Open to coaches) and supports drag re-ranking', async () => {
+  it('supports drag re-ranking before the division is opened to coaches', async () => {
     const { backend } = renderDetails({ phase: 'setup', coachesCanView: false });
-    expect(screen.getByText('Stage 1/5 · Review')).toBeTruthy();
-
     // Dragging #2 onto #1 moves them to the top
     const [first, second] = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
     dragRow(second.id, first.id);
     await waitFor(() => expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.pool[0].id).toBe(second.id));
-
-    // Move to Stage 2 (Board set up)
-    fireEvent.click(screen.getByRole('button', { name: 'Move to Board set up ›' }));
-    await waitFor(() => {
-      expect(screen.getByText('Stage 2/5 · Board set up')).toBeTruthy();
-      expect((screen.getByRole('button', { name: 'Open to coaches ›' }) as HTMLButtonElement).disabled).toBe(false);
-    });
-
-    // Open to coaches (Stage 3)
-    fireEvent.click(screen.getByRole('button', { name: 'Open to coaches ›' }));
-    await waitFor(() => expect(screen.getByText('Stage 3/5 · Open to coaches')).toBeTruthy());
   });
 
   it('restricts Edit modal to 7 order-neutral fields during an emergency stop with live picks', async () => {
@@ -246,7 +230,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     await cmd.stopDraft();
 
     const p = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers[0];
-    await waitFor(() => expect(screen.getByText(/Emergency stop \(live picks exist\)/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: `Edit ${p.name}` })).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: `Edit ${p.name}` }));
     const editDialog = screen.getByRole('dialog', { name: `Edit ${p.name}` });
