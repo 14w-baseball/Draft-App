@@ -310,8 +310,8 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(players.find((p) => p.name === 'New Kid')).toMatchObject({ powerH: 3, evalSeasonId: '2026_FALL' });
     expect(players.find((p) => p.name === 'Gap Year')).toMatchObject({ powerH: 2, evalSeasonId: '2026_SPRING' });
 
-    // Uploaded sheets: each sheet's file, size and how many players use its scores (M).
-    const uploaded = screen.getByRole('region', { name: 'Uploaded sheets' });
+    // Sheets to upload: each sheet's file, size and how many players use its scores (M).
+    const uploaded = screen.getByRole('region', { name: 'Sheets to upload' });
     await waitFor(() =>
       expect(within(uploaded).getByTestId('upload-2027_SPRING').textContent).toMatch(/Spring 2027 – pre-season.*evals\.csv · 1 player · .* · scores used for 1 player$/),
     );
@@ -320,6 +320,32 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(backend.division(MOCK_AAA_ID)!.config.uploads?.['2027_SPRING']).toMatchObject({ fileName: 'evals.csv', count: 1 });
     const row = screen.getByTestId(`player-row-${existing.id}`);
     expect(within(row).getByText("Pre '27").getAttribute('title')).toBe('Spring 2027 – pre-season evals');
+  });
+
+  it('lists the sheets to upload as a to-do, and an Upload button pre-picks its sheet (M)', async () => {
+    const HEADER = 'Player Name,Unavailable,Power,Contact,Infield,Outfield,Accuracy,Power,Speed,Aggresiveness,Pitcher,Speed,Strikes,Catcher';
+    const sheet = [HEADER, 'Pill Kid,,3,3,3,3,3,3,3,3,No,,,No'].map((r) => r.split(','));
+    const { backend } = renderDetails({ phase: 'setup', coachesCanView: false, readSpreadsheet: async () => sheet });
+    const todo = screen.getByRole('region', { name: 'Sheets to upload' });
+    expect(todo.textContent).toContain('Please upload the below to prepare the player details:');
+    expect(within(todo).getAllByRole('listitem').map((li) => li.textContent?.match(/^\d\) [^U]*?(evals|Enrollment)/)?.[0])).toEqual([
+      '1) Spring 2027 – pre-season evals',
+      '2) Fall 2026 – post-season evals',
+      '3) Spring 2026 – post-season evals',
+      '4) Enrollment',
+    ]);
+    expect(within(screen.getByTestId('upload-2026_FALL')).getByLabelText('Not uploaded')).toBeTruthy();
+    // The old header buttons are gone: the list is the one place to upload.
+    expect(screen.queryByRole('button', { name: 'Import evals' })).toBeNull();
+
+    fireEvent.click(within(todo).getByRole('button', { name: 'Upload Fall 2026 – post-season evals' }));
+    fireEvent.change(screen.getByLabelText('Import prior-season evals spreadsheet'), { target: { files: [new File(['x'], 'fall.csv')] } });
+    const preview = await screen.findByRole('region', { name: 'Players import preview' });
+    expect((within(preview).getByLabelText('Eval season') as HTMLSelectElement).value).toBe('2026_FALL');
+    fireEvent.click(within(preview).getByRole('button', { name: 'Apply import' }));
+    await waitFor(() => expect(within(screen.getByTestId('upload-2026_FALL')).getByLabelText('Uploaded')).toBeTruthy());
+    expect(within(todo).getByRole('button', { name: 'Replace Fall 2026 – post-season evals' })).toBeTruthy();
+    expect(backend.division(MOCK_AAA_ID)!.config.uploads?.['2026_FALL']).toMatchObject({ fileName: 'fall.csv', count: 1 });
   });
 
   it('refuses an eval sheet whose scores could not be read, instead of blanking players', async () => {
@@ -354,7 +380,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
       'Jon,Testkid,AAA,Active,,,family@example.com',
     ].map((r) => r.split(','));
 
-    expect(screen.getByTestId('upload-enrollment').textContent).toMatch(/Not uploaded$/);
+    expect(screen.getByTestId('upload-enrollment').textContent).toMatch(/Not uploaded yet$/);
     fireEvent.change(screen.getByLabelText('Upload enrollment spreadsheet'), { target: { files: [new File(['x'], 'enrollment.csv')] } });
     const preview = await screen.findByRole('region', { name: 'Enrollment preview' });
     expect(within(preview).getByLabelText('Enrollment summary').textContent).toContain(`${total - 1} enrolled in AAA · ${total - 2} matched by name · 1 new (no evals)`);
