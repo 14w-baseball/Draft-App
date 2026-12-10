@@ -88,10 +88,8 @@ export function StageWorkflowBar({
       bannerText = config.coachesCanView
         ? `The board locks automatically ${formatDateTime(config.coachLockAt)}, in ${formatCountdown(remaining)}. Until then, coaches can view and suggest changes.`
         : `Coaches do not have access yet. Board locks 24 h before the draft (${formatDateTime(config.coachLockAt)}).`;
-    } else {
-      bannerTitle = `Stage ${stage.step} · ${stage.label}.`;
-      bannerText = 'Draft night is set for the whole season by a league admin in League HQ. Coaches can be let in once it is set.';
     }
+    // No draft night yet: the stage bar above says where things are; no banner (M).
   } else {
     // Coach view
     if (canSuggest && config.coachLockAt) {
@@ -261,6 +259,7 @@ export function StageWorkflowBar({
       )}
 
       {/* Lock / countdown banner (PlayerDetails.dc.html L32) */}
+      {bannerTitle && (
       <div
         role="status"
         style={{
@@ -279,6 +278,7 @@ export function StageWorkflowBar({
           <strong>{bannerTitle}</strong> {bannerText}
         </span>
       </div>
+      )}
     </div>
   );
 }

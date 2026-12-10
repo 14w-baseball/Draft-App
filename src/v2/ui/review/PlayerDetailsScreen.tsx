@@ -449,20 +449,13 @@ export function PlayerDetailsScreen({
         {/* Header (PlayerDetails.dc.html L19-31) */}
         <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {onBackToBoard && (
-              <button type="button" onClick={onBackToBoard} style={backLinkStyle}>
-                ‹ Back to draft board
-              </button>
-            )}
             <span style={{ fontSize: 13, fontWeight: 700, color: S5_BRAND.navy, letterSpacing: '0.04em' }}>
               {DIVISION_LABELS[config.division]} · {config.seasonType} · {isCommish ? 'COMMISSIONER' : 'COACH'}
             </span>
             <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700 }}>Player Details</h1>
             <span style={{ fontSize: 14, color: S5_BRAND.inkMuted }}>
-              {pool.length} players · {config.teams.length} teams · {config.rounds} rounds ·{' '}
-              {canRerank
-                ? 'drag a row (⋮⋮) to change the draft order — eval scores never change'
-                : 'sorted by Overall, grouped by projected round'}
+              {pool.length} players · {config.teams.length} teams · {config.rounds} rounds
+              {canRerank && ' · drag a row (⋮⋮) to change the draft order — eval scores never change'}
             </span>
           </div>
 
@@ -1415,16 +1408,6 @@ const errorBannerStyle: React.CSSProperties = {
   alignItems: 'center',
 };
 
-const backLinkStyle: React.CSSProperties = {
-  border: 'none',
-  background: 'transparent',
-  color: S5_BRAND.navy,
-  fontSize: 13,
-  fontWeight: 700,
-  padding: 0,
-  cursor: 'pointer',
-  alignSelf: 'flex-start',
-};
 
 const secondaryButtonStyle: React.CSSProperties = {
   font: 'inherit',

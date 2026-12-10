@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
   computeAdjustmentForTargetRound,
+  formatDayShort,
+  getPracticeConflicts,
   type CoachKidPlacement,
   type CommandResult,
   type DerivedDraftState,
@@ -39,6 +41,8 @@ export function CoachKidsModal({
   const [note, setNote] = useState<string | null>(null);
   const [manualTeam, setManualTeam] = useState('');
   const [manualPlayer, setManualPlayer] = useState('');
+  // Kids who can't make their team's practice day are flagged; assigning them needs a confirm (M).
+  const [confirmConflicts, setConfirmConflicts] = useState(false);
 
   const poolById = useMemo(() => new Map(derived.pool.map((p) => [p.id, p])), [derived.pool]);
   const placed = Object.values(derived.board)
@@ -77,6 +81,25 @@ export function CoachKidsModal({
     .filter((p) => !derived.takenPlayerIds.has(p.id) && !chosen.some((c) => c.playerId === p.id))
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  const teamById = new Map(config.teams.map((t) => [t.id, t]));
+  /** The team's practice day if this kid can't play it, else null. */
+  const conflictDay = (playerId: string, teamId: string) => {
+    const team = teamById.get(teamId);
+    const kid = poolById.get(playerId);
+    if (!team || !kid) return null;
+    return getPracticeConflicts([team.practiceDay], kid.unavailableDays)[0] ?? null;
+  };
+  const conflictFlag = (playerId: string, teamId: string) => {
+    const day = conflictDay(playerId, teamId);
+    return day ? (
+      <span style={{ color: BRAND.warnOrange, fontSize: 12, fontWeight: 700 }}>
+        {' '}
+        · ⚠ can’t play {formatDayShort(day)} ({teamLabel(teamId)} practices {formatDayShort(day)})
+      </span>
+    ) : null;
+  };
+  const chosenConflicts = chosen.filter((c) => conflictDay(c.playerId, c.teamId) !== null);
+
   const report = (res: CommandResult, done: string) => {
     if (!res.ok) {
       setError(res.reason ?? 'Something went wrong.');
@@ -87,8 +110,13 @@ export function CoachKidsModal({
     return true;
   };
 
-  async function assign() {
+  async function assign(override = false) {
     if (chosen.length === 0) return;
+    if (chosenConflicts.length > 0 && !override) {
+      setConfirmConflicts(true);
+      return;
+    }
+    setConfirmConflicts(false);
     if (report(await placeCoachKids(chosen), `${chosen.length} placed.`)) {
       setManual([]);
       setUnticked(new Set());
@@ -109,12 +137,12 @@ export function CoachKidsModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Coaches’ kids"
+        aria-label="Pre-draft: coaches’ kids"
         onClick={(ev) => ev.stopPropagation()}
         style={panel}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
-          <span style={{ fontSize: 18, fontWeight: 700 }}>Coaches’ kids</span>
+          <span style={{ fontSize: 18, fontWeight: 700 }}>Pre-draft: coaches’ kids</span>
           <button type="button" onClick={onClose} style={linkBtn}>
             Close
           </button>
@@ -144,6 +172,7 @@ export function CoachKidsModal({
               <div key={e.slotKey} style={row}>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <strong>{name}</strong> · {teamLabel(e.teamId)}
+                  {conflictFlag(e.playerId, e.teamId)}
                 </span>
                 <select
                   aria-label={`Round for ${name}`}
@@ -198,6 +227,7 @@ export function CoachKidsModal({
               <span style={{ flex: 1, minWidth: 0 }}>
                 Coach {s.coachLabel} ({teamLabel(s.teamId)}) → <strong>{s.player.name}</strong>
                 {s.isSibling ? ' (sibling)' : ''}
+                {conflictFlag(s.player.id, s.teamId)}
                 {(teamsByPlayer.get(s.player.id)?.length ?? 0) > 1 && (
                   <span style={{ color: BRAND.warnOrange, fontSize: 12 }}>
                     {' '}
@@ -219,6 +249,7 @@ export function CoachKidsModal({
             <div key={m.key} style={row}>
               <span style={{ flex: 1 }}>
                 {teamLabel(m.teamId)} → <strong>{poolById.get(m.playerId)?.name}</strong>
+                {conflictFlag(m.playerId, m.teamId)}
               </span>
               <span style={{ fontWeight: 700 }}>R{projected(m.playerId)}</span>
               <button type="button" onClick={() => setManual((prev) => prev.filter((x) => x.key !== m.key))} style={smallBtn}>
@@ -260,6 +291,26 @@ export function CoachKidsModal({
             </button>
           </div>
         </section>
+
+        {confirmConflicts && chosenConflicts.length > 0 && (
+          <div role="alert" aria-label="Practice day conflicts" style={{ ...box, background: BRAND.warnOrangeBg, color: BRAND.warnOrange }}>
+            <strong>
+              {chosenConflicts.length} kid{chosenConflicts.length === 1 ? ' can’t' : 's can’t'} make their team’s practice day:
+            </strong>{' '}
+            {chosenConflicts
+              .map((c) => `${poolById.get(c.playerId)?.name ?? c.playerId} (${teamLabel(c.teamId)}, ${formatDayShort(conflictDay(c.playerId, c.teamId)!)})`)
+              .join(', ')}
+            . Assign anyway?
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button type="button" disabled={pending} onClick={() => void assign(true)} style={{ ...smallBtn, background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}>
+                Assign anyway
+              </button>
+              <button type="button" onClick={() => setConfirmConflicts(false)} style={smallBtn}>
+                Back
+              </button>
+            </div>
+          </div>
+        )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
           <button
