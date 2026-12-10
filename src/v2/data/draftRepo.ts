@@ -36,6 +36,7 @@ import {
   Player,
   PreDraftPick,
   RoundSuggestion,
+  setupStepBlocker,
   validateStartDraft,
 } from '../core';
 import type { CommandResult, DraftCommands, PlayerPatch, TeamsInput } from '../core';
@@ -206,6 +207,12 @@ const STOP_EDITABLE_FIELDS = new Set([
 ]);
 
 const BATCH_LIMIT = 400;
+/**
+ * Coaches' kids per write batch. Each kid's preDraft/taken/slots rules read several documents,
+ * and Firestore refuses a batch whose rules read more than about 20, so a whole division's
+ * kids in one batch was denied (M: "unable to assign coaches' kids").
+ */
+const COACH_KIDS_PER_BATCH = 2;
 
 function randomSeed(): string {
   const bytes = new Uint8Array(8);
@@ -248,19 +255,20 @@ export function createDraftCommands(
       (k) => `${players.find((p) => p.id === k.playerId)?.name ?? k.playerId} doesn't fit on that team's board: every round is taken.`,
     );
     if (remove.length === 0 && add.length === 0) return warnings;
-    if (remove.length > 0) {
+    // All removals land before any additions, so a kid can move into a slot another kid left.
+    for (let i = 0; i < remove.length; i += COACH_KIDS_PER_BATCH) {
       const batch = writeBatch(db);
-      for (const r of remove) {
+      for (const r of remove.slice(i, i + COACH_KIDS_PER_BATCH)) {
         batch.delete(ref(`preDraft/${r.slotKey}`));
         batch.delete(ref(`taken/${r.playerId}`));
         batch.delete(ref(`slots/${r.slotKey}`));
       }
       await batch.commit();
     }
-    if (add.length > 0) {
-      const expireAt = computeExpireAt(d.config, now());
+    const expireAt = computeExpireAt(d.config, now());
+    for (let i = 0; i < add.length; i += COACH_KIDS_PER_BATCH) {
       const batch = writeBatch(db);
-      for (const a of add) {
+      for (const a of add.slice(i, i + COACH_KIDS_PER_BATCH)) {
         batch.set(ref(`preDraft/${a.slotKey}`), { slotKey: a.slotKey, round: a.round, teamId: a.teamId, playerId: a.playerId, by: actor.email, at: now(), expireAt });
         batch.set(ref(`taken/${a.playerId}`), { playerId: a.playerId, source: 'pre_draft', slotKey: a.slotKey, expireAt });
         batch.set(ref(`slots/${a.slotKey}`), { slotKey: a.slotKey, round: a.round, teamId: a.teamId, source: 'pre_draft', expireAt });
@@ -470,6 +478,14 @@ export function createDraftCommands(
     setCoachLockedEarly: (locked) =>
       beforeDraft(async (d) => {
         await updateDivision(d, { coachLockedEarly: locked });
+        return ok();
+      }),
+
+    setSetupStep: (step) =>
+      beforeDraft(async (d) => {
+        const blocker = setupStepBlocker(step, d.config, derive(d).pool);
+        if (blocker) return fail(blocker);
+        await updateDivision(d, { setupStep: step });
         return ok();
       }),
 

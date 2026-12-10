@@ -306,6 +306,31 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(within(row).getByText("Pre '27").getAttribute('title')).toBe('Spring 2027 – pre-season evals');
   });
 
+  it('folds the sheets to one line once all are uploaded, each with its own ✓ (M)', () => {
+    const rec = (fileName: string) => ({ fileName, count: 12, at: NOW, by: 'pat.commissioner@example.com' });
+    renderDetails({
+      mutate: (f) => {
+        f.config.uploads = {
+          '2027_SPRING': rec('spring27.csv'),
+          '2026_FALL': rec('fall26.xlsx'),
+          '2026_SPRING': rec('spring26.csv'),
+          enrollment: rec('enrollment.csv'),
+        };
+      },
+    });
+    const box = screen.getByRole('region', { name: 'Sheets to upload' });
+    expect(box.textContent).toContain('✓ 4 of 4 sheets uploaded');
+    expect(within(box).queryAllByRole('listitem')).toHaveLength(0);
+    fireEvent.click(within(box).getByRole('button', { name: /Show/ }));
+    const items = within(box).getAllByRole('listitem');
+    expect(items).toHaveLength(4);
+    for (const li of items) expect(within(li).getByLabelText('Uploaded').textContent).toBe('✓');
+    // No numbered list, so a copy never reads "1. 1)".
+    expect(box.querySelector('ol')).toBeNull();
+    fireEvent.click(within(box).getByRole('button', { name: /Hide/ }));
+    expect(within(box).queryAllByRole('listitem')).toHaveLength(0);
+  });
+
   it('lists the sheets to upload as a to-do, and an Upload button pre-picks its sheet (M)', async () => {
     const HEADER = 'Player Name,Unavailable,Power,Contact,Infield,Outfield,Accuracy,Power,Speed,Aggresiveness,Pitcher,Speed,Strikes,Catcher';
     const sheet = [HEADER, 'Pill Kid,,3,3,3,3,3,3,3,3,No,,,No'].map((r) => r.split(','));

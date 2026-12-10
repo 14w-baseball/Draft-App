@@ -27,6 +27,7 @@ import {
   seasonId as makeSeasonId,
   seasonLabel,
   resolveDivisionSetup,
+  setupStepBlocker,
   validateStartDraft,
 } from '../../core';
 import type {
@@ -528,6 +529,14 @@ export class MockBackend {
       setCoachLockedEarly: (locked) =>
         beforeDraft((d) => {
           d.config = { ...d.config, coachLockedEarly: locked };
+          return ok();
+        }),
+
+      setSetupStep: (step) =>
+        beforeDraft((d) => {
+          const blocker = setupStepBlocker(step, d.config, this.derive(d).pool);
+          if (blocker) return fail(blocker);
+          d.config = { ...d.config, setupStep: step };
           return ok();
         }),
 
