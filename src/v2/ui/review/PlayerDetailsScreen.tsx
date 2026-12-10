@@ -1496,7 +1496,7 @@ function UploadedSheets({
     const r = uploads[s.id];
     const used = scoresUsed.get(s.id) ?? 0;
     const usedText = `scores used for ${used} player${used === 1 ? '' : 's'}`;
-    if (r) return { key: s.id, label: s.label, done: true, status: `${r.fileName} · ${r.count} players${when(r)} · ${usedText}` };
+    if (r) return { key: s.id, label: s.label, done: true, status: `${r.fileName} · ${r.count} player${r.count === 1 ? '' : 's'}${when(r)} · ${usedText}` };
     if (used > 0) return { key: s.id, label: s.label, done: true, status: `Uploaded · ${usedText}` };
     return { key: s.id, label: s.label, done: false, status: 'Not uploaded' };
   });
