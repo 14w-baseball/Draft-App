@@ -102,6 +102,8 @@ export function PlayerDetailsScreen({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const enrollmentInputRef = useRef<HTMLInputElement | null>(null);
+  /** The checklist row whose Upload button opened the file picker: that sheet is pre-picked (M). */
+  const uploadSlotRef = useRef<string>('');
 
   // Each player's rank from their evals alone, for the "Moved ↑3" tag (D13).
   const rawRankById = useMemo(() => {
@@ -299,6 +301,8 @@ export function PlayerDetailsScreen({
   async function handlePlayersFileChange(ev: ChangeEvent<HTMLInputElement>) {
     const file = ev.target.files?.[0];
     ev.target.value = '';
+    const slotId = uploadSlotRef.current;
+    uploadSlotRef.current = '';
     if (!file || !readSpreadsheet) return;
     setActionError(null);
     try {
@@ -316,7 +320,7 @@ export function PlayerDetailsScreen({
         );
         return;
       }
-      setImportPreview({ players: parsed.players, warnings: parsed.warnings, fileName: file.name, seasonId: '' });
+      setImportPreview({ players: parsed.players, warnings: parsed.warnings, fileName: file.name, seasonId: slotId });
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Could not read players file.');
     }
@@ -476,13 +480,6 @@ export function PlayerDetailsScreen({
                   onChange={(ev) => void handlePlayersFileChange(ev)}
                   style={{ display: 'none' }}
                 />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  style={secondaryButtonStyle}
-                >
-                  Import evals
-                </button>
                 <input
                   ref={enrollmentInputRef}
                   type="file"
@@ -491,13 +488,6 @@ export function PlayerDetailsScreen({
                   onChange={(ev) => void handleEnrollmentFileChange(ev)}
                   style={{ display: 'none' }}
                 />
-                <button
-                  type="button"
-                  onClick={() => enrollmentInputRef.current?.click()}
-                  style={secondaryButtonStyle}
-                >
-                  {hasEnrollment ? 'Update enrollment' : 'Upload enrollment'}
-                </button>
               </>
             )}
 
@@ -568,6 +558,18 @@ export function PlayerDetailsScreen({
             currentSeasonId={currentSeasonId}
             hasEnrollment={hasEnrollment}
             enrolledCount={pool.length}
+            onUpload={
+              canRerank && readSpreadsheet
+                ? (key) => {
+                    if (key === 'enrollment') {
+                      enrollmentInputRef.current?.click();
+                      return;
+                    }
+                    uploadSlotRef.current = key;
+                    fileInputRef.current?.click();
+                  }
+                : undefined
+            }
           />
         )}
 
@@ -1482,6 +1484,7 @@ function UploadedSheets({
   currentSeasonId,
   hasEnrollment,
   enrolledCount,
+  onUpload,
 }: {
   slots: readonly { id: string; label: string }[];
   uploads: Record<string, UploadRecord>;
@@ -1490,50 +1493,109 @@ function UploadedSheets({
   currentSeasonId: string;
   hasEnrollment: boolean;
   enrolledCount: number;
+  /** Opens the file picker for that row's sheet; absent when this viewer can't upload. */
+  onUpload?: (key: string) => void;
 }) {
   const when = (r: UploadRecord) => (r.at ? ` · ${formatDateTime(r.at)}` : '');
   const rows: Array<{ key: string; label: string; status: string; done: boolean }> = slots.map((s) => {
     const r = uploads[s.id];
     const used = scoresUsed.get(s.id) ?? 0;
     const usedText = `scores used for ${used} player${used === 1 ? '' : 's'}`;
-    if (r) return { key: s.id, label: s.label, done: true, status: `${r.fileName} · ${r.count} player${r.count === 1 ? '' : 's'}${when(r)} · ${usedText}` };
-    if (used > 0) return { key: s.id, label: s.label, done: true, status: `Uploaded · ${usedText}` };
-    return { key: s.id, label: s.label, done: false, status: 'Not uploaded' };
+    const label = `${s.label} evals`;
+    if (r) return { key: s.id, label, done: true, status: `${r.fileName} · ${r.count} player${r.count === 1 ? '' : 's'}${when(r)} · ${usedText}` };
+    if (used > 0) return { key: s.id, label, done: true, status: `Uploaded · ${usedText}` };
+    return { key: s.id, label, done: false, status: 'Not uploaded yet' };
   });
-  for (const [id, used] of olderSeasons) {
-    rows.push({ key: id, label: `${evalSourceShort(id, currentSeasonId)} (older sheet)`, done: true, status: `scores used for ${used} player${used === 1 ? '' : 's'}` });
-  }
   const enr = uploads.enrollment;
   rows.push({
     key: 'enrollment',
     label: 'Enrollment',
     done: !!enr || hasEnrollment,
-    status: enr ? `${enr.fileName} · ${enrolledCount} enrolled${when(enr)}` : hasEnrollment ? `Uploaded · ${enrolledCount} enrolled` : 'Not uploaded',
+    status: enr ? `${enr.fileName} · ${enrolledCount} enrolled${when(enr)}` : hasEnrollment ? `Uploaded · ${enrolledCount} enrolled` : 'Not uploaded yet',
   });
+  const remaining = rows.filter((r) => !r.done).length;
   return (
     <section
-      aria-label="Uploaded sheets"
+      aria-label="Sheets to upload"
       style={{
         background: S5_BRAND.surface,
         border: `1px solid ${S5_BRAND.border}`,
         borderRadius: 12,
-        padding: '10px 16px',
+        padding: '14px 18px',
         display: 'flex',
         flexDirection: 'column',
-        gap: 4,
-        fontSize: 13,
+        gap: 8,
+        fontSize: 14,
       }}
     >
-      <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', color: S5_BRAND.inkMuted }}>UPLOADED SHEETS</span>
-      {rows.map((r) => (
-        <div key={r.key} data-testid={`upload-${r.key}`} style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
-          <span aria-hidden style={{ width: 14, color: r.done ? '#15803D' : S5_BRAND.inkMuted, fontWeight: 700 }}>
-            {r.done ? '✓' : '○'}
-          </span>
-          <strong style={{ minWidth: 210 }}>{r.label}</strong>
-          <span style={{ color: r.done ? S5_BRAND.navyDark : S5_BRAND.inkMuted }}>{r.status}</span>
-        </div>
-      ))}
+      <span style={{ fontSize: 15, fontWeight: 700, color: S5_BRAND.ink }}>
+        {remaining === 0
+          ? 'All sheets uploaded — player details are ready.'
+          : 'Please upload the below to prepare the player details:'}
+      </span>
+      <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {rows.map((r, i) => (
+          <li
+            key={r.key}
+            data-testid={`upload-${r.key}`}
+            style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', minHeight: 32 }}
+          >
+            <span
+              aria-label={r.done ? 'Uploaded' : 'Not uploaded'}
+              style={{
+                width: 20,
+                height: 20,
+                borderRadius: '50%',
+                boxSizing: 'border-box',
+                border: `2px solid ${r.done ? '#15803D' : S5_BRAND.borderStrong}`,
+                background: r.done ? '#15803D' : 'transparent',
+                color: '#FFFFFF',
+                fontSize: 12,
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flex: '0 0 auto',
+              }}
+            >
+              {r.done ? '✓' : ''}
+            </span>
+            <strong style={{ minWidth: 280 }}>
+              {i + 1}) {r.label}
+            </strong>
+            {onUpload && (
+              <button
+                type="button"
+                aria-label={`${r.done ? 'Replace' : 'Upload'} ${r.label}`}
+                onClick={() => onUpload(r.key)}
+                style={{
+                  font: 'inherit',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  height: 28,
+                  padding: '0 14px',
+                  borderRadius: 999,
+                  cursor: 'pointer',
+                  border: r.done ? `1.5px solid ${S5_BRAND.borderStrong}` : 'none',
+                  background: r.done ? S5_BRAND.surface : S5_BRAND.navy,
+                  color: r.done ? S5_BRAND.ink : '#FFFFFF',
+                }}
+              >
+                {r.done ? 'Replace' : 'Upload'}
+              </button>
+            )}
+            <span style={{ color: r.done ? S5_BRAND.navyDark : S5_BRAND.inkMuted, fontSize: 13 }}>{r.status}</span>
+          </li>
+        ))}
+      </ol>
+      {olderSeasons.length > 0 && (
+        <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
+          Also in use from older sheets:{' '}
+          {olderSeasons
+            .map(([id, used]) => `${evalSourceShort(id, currentSeasonId)} (${used} player${used === 1 ? '' : 's'})`)
+            .join(', ')}
+        </span>
+      )}
     </section>
   );
 }
