@@ -454,10 +454,8 @@ export function PlayerDetailsScreen({
             </span>
             <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700 }}>Player Details</h1>
             <span style={{ fontSize: 14, color: S5_BRAND.inkMuted }}>
-              {pool.length} players · {config.teams.length} teams · {config.rounds} rounds ·{' '}
-              {canRerank
-                ? 'drag a row (⋮⋮) to change the draft order — eval scores never change'
-                : 'ranked by the commissioner, grouped by round'}
+              {pool.length} players · {config.teams.length} teams · {config.rounds} rounds
+              {canRerank && ' · drag a row (⋮⋮) to change the draft order — eval scores never change'}
             </span>
           </div>
 
