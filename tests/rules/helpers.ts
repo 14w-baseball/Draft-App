@@ -27,6 +27,22 @@ export async function setupEnv(): Promise<RulesTestEnvironment> {
   });
 }
 
+/**
+ * Clears the emulator database, retrying transient stream-teardown errors (HTTP 499 CANCELLED /
+ * 500 "Stream is already completed") while the emulator finishes closing listeners from a prior test.
+ */
+export async function clearFirestore(env: RulesTestEnvironment): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await env.clearFirestore();
+      return;
+    } catch (e) {
+      if (attempt === 5) throw e;
+      await new Promise((r) => setTimeout(r, 200 * attempt));
+    }
+  }
+}
+
 /** A verified signed-in user (or unverified when `verified` is false). */
 export function as(env: RulesTestEnvironment, email: string, verified = true): Firestore {
   return env.authenticatedContext(email, { email, email_verified: verified }).firestore() as unknown as Firestore;

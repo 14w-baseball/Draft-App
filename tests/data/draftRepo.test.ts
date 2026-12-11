@@ -6,7 +6,7 @@ import { Actor, createDraftCommands, DivisionData, DivisionSnapshot, subscribeDi
 import { createLeagueCommands, LeagueSnapshot, subscribeLeague } from '../../src/v2/data/leagueRepo';
 import { computeAdjustmentForTargetRound, deriveDraft, planEnrollment } from '../../src/v2/core';
 import { buildAaaFixture, MOCK_AAA_ID, MOCK_COACH, MOCK_COMMISSIONER, MOCK_SUPER_ADMIN } from '../../src/v2/state/mock/fixtures';
-import { as, setupEnv } from '../rules/helpers';
+import { as, clearFirestore, setupEnv } from '../rules/helpers';
 import { ADMIN, BACKUP, COACH, COMMISH, DAY, NOW, seed } from './seed';
 
 let env: RulesTestEnvironment;
@@ -51,7 +51,7 @@ async function screen(actor: Actor) {
 }
 
 beforeEach(async () => {
-  await env.clearFirestore();
+  await clearFirestore(env);
 });
 
 describe('subscribeDivision', () => {
