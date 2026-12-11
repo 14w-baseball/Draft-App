@@ -56,11 +56,11 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
   const coachLabel = (div: { config: { teams: Array<{ id: string; coaches: Array<{ lastName: string }> }> } }, teamId: string) =>
     div.config.teams.find((t) => t.id === teamId)!.coaches.map((c) => c.lastName).join('/');
 
-  it('lists every team in board order with its found kids ticked, saves in one go after the practice-day confirm, moves one, and removes one by unticking', async () => {
+  it('lists every team in board order with its found kids unticked until confirmed, saves in one go after the practice-day confirm, moves one, and removes one by unticking', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     const div = backend.division(MOCK_AAA_ID)!;
     div.preDraft = [];
-    // Two siblings with Team 1's coach last name ("Subramanian"), and one false match to untick.
+    // Two siblings with Team 1's coach last name ("Subramanian"), and one false match the commissioner leaves unticked.
     const [a, b, c] = [div.players[2], div.players[7], div.players[20]];
     a.name = 'Jordan Subramanian';
     a.siblingGroupId = 'fam-sub';
@@ -82,11 +82,16 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     const team1 = within(dialog).getByRole('region', { name: team1Label });
     expect(within(team1).getByText(a.name).closest('label')!.textContent).toMatch(/⚠ can’t play \w+ \(.+ practices/);
     const box = (name: string) => within(team1).getByRole('checkbox', { name: `${name} on ${team1Label}` }) as HTMLInputElement;
-    for (const n of [a.name, b.name, c.name]) expect(box(n).checked).toBe(true);
-    expect(within(dialog).getByRole('status', { name: 'Coach’s kids status' }).textContent).toMatch(/Not saved yet/);
+    // Found by name, never ticked for the commissioner: each one is confirmed with the coaches (M).
+    for (const n of [a.name, b.name, c.name]) expect(box(n).checked).toBe(false);
+    expect(within(team1).getByText(c.name).closest('label')!.textContent).toContain('matches Subramanian');
+    expect(within(team1).getByTestId('kid-count-team-1').textContent).toBe('⚠ 0 of 2');
+    expect((within(dialog).getByRole('button', { name: 'Saved' }) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(box(c.name));
-    expect(box(c.name).checked).toBe(false);
+    fireEvent.click(box(a.name));
+    fireEvent.click(box(b.name));
+    expect(within(team1).getByTestId('kid-count-team-1').textContent).toBe('✓ 2 of 2');
+    expect(within(dialog).getByRole('status', { name: 'Coach’s kids status' }).textContent).toMatch(/Not saved yet/);
     const toPlace = within(dialog)
       .getAllByRole('checkbox')
       .filter((el) => (el as HTMLInputElement).checked).length;
@@ -137,7 +142,6 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     const label = coachLabel(div, 'team-1');
     const card = within(dialog).getByRole('region', { name: label });
     const rowsFor = () => within(card).getAllByRole('checkbox', { name: `${kid.name} on ${label}` }) as HTMLInputElement[];
-    fireEvent.click(rowsFor()[0]);
     expect(rowsFor()[0].checked).toBe(false);
 
     fireEvent.click(within(card).getByRole('button', { name: `Add a coach’s kid to ${label}` }));
