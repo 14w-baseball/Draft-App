@@ -228,17 +228,19 @@ export function PlayerDetailsScreen({
   }
 
   // Re-rank helpers (D13)
-  const ratedPool = pool.filter((p) => p.rawOverall !== null && p.effectiveRating !== null);
+  // Everyone with a place in the ranking: scored players, and unscored ones the commissioner dragged up (M).
+  const ratedPool = pool.filter((p) => p.effectiveRating !== null);
 
   async function movePlayerToIndex(playerId: string, targetRatedIndex: number, direction: -1 | 1 = -1) {
     setActionError(null);
     const player = poolById.get(playerId);
-    if (!player || player.rawOverall === null) return;
+    if (!player) return;
     const others = ratedPool.filter((p) => p.id !== playerId);
     const clamped = Math.max(0, Math.min(targetRatedIndex, others.length));
     const prevEff = clamped > 0 ? others[clamped - 1].effectiveRating : null;
     const nextEff = clamped < others.length ? others[clamped].effectiveRating : null;
-    let adj = computeAdjustmentBetweenNeighbors(prevEff, nextEff, player.rawOverall);
+    // An unscored player takes the rating they're dropped at, on a base of 0 (M).
+    let adj = computeAdjustmentBetweenNeighbors(prevEff, nextEff, player.rawOverall ?? 0);
     if (prevEff !== null && nextEff !== null && prevEff === nextEff) {
       adj = Math.round((adj + (direction < 0 ? 0.0001 : -0.0001)) * 10000) / 10000;
     }
@@ -931,7 +933,7 @@ export function PlayerDetailsScreen({
                     const placement = placementByPlayerId.get(p.id);
                     const siblings = siblingNamesByPlayerId.get(p.id);
                     const myOpenSuggestions = openSuggestionsByPlayerId.get(p.id) ?? [];
-                    const isDraggable = canRerank && filter === 'all' && !q && p.rawOverall !== null;
+                    const isDraggable = canRerank && filter === 'all' && !q;
                     const rowBg = dragPlayerId === p.id ? '#F1F5FB' : hasAdj ? '#FFFBF5' : S5_BRAND.surface;
                     const dropLine =
                       dragOverId === p.id && dragPlayerId && dragPlayerId !== p.id ? `3px solid ${S5_BRAND.navy}` : undefined;

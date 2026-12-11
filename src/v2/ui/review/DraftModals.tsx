@@ -146,8 +146,10 @@ export function StartDraftChecklistModal({
   const unscored = derived.pool.filter((p) => p.rawOverall === null);
   const noPitching = profile.hasPitching ? derived.pool.filter((p) => p.needsPitchingEval) : [];
   const validation = validateStartDraft(config, derived);
+  // Missing scores warn but don't block (M): those players rank at the bottom.
+  const missingAny = unscored.length > 0 || noPitching.length > 0;
 
-  const items = [
+  const items: Array<{ ok: boolean; warn?: boolean; label: string }> = [
     {
       ok: config.phase === 'review',
       label:
@@ -164,19 +166,21 @@ export function StartDraftChecklistModal({
     },
     {
       ok: unscored.length === 0,
+      warn: true,
       label:
         unscored.length === 0
           ? 'All players have evaluation scores'
-          : `${unscored.length} ${unscored.length === 1 ? 'player has' : 'players have'} no scores yet`,
+          : `${unscored.length} ${unscored.length === 1 ? 'player has' : 'players have'} no scores yet: ${unscored.map((p) => p.name).join(', ')}. They rank at the bottom.`,
     },
     ...(profile.hasPitching
       ? [
           {
             ok: noPitching.length === 0,
+            warn: true,
             label:
               noPitching.length === 0
                 ? 'All players have a pitching score or "Cannot Pitch"'
-                : `${noPitching.length} ${noPitching.length === 1 ? 'player needs' : 'players need'} a pitching score`,
+                : `${noPitching.length} ${noPitching.length === 1 ? 'player needs' : 'players need'} a pitching score: ${noPitching.map((p) => p.name).join(', ')}`,
           },
         ]
       : []),
@@ -221,10 +225,10 @@ export function StartDraftChecklistModal({
                   gap: 8,
                   fontSize: 14,
                   fontWeight: 600,
-                  color: item.ok ? S5_BRAND.okGreen : S5_BRAND.warnRed,
+                  color: item.ok ? S5_BRAND.okGreen : item.warn ? S5_BRAND.warnOrange : S5_BRAND.warnRed,
                 }}
               >
-                <span aria-hidden="true">{item.ok ? '✓' : '✕'}</span>
+                <span aria-hidden="true">{item.ok ? '✓' : item.warn ? '⚠' : '✕'}</span>
                 <span>{item.label}</span>
               </li>
             ))}
@@ -250,7 +254,7 @@ export function StartDraftChecklistModal({
                 cursor: 'pointer',
               }}
             >
-              Show players needing scores ›
+              Fix scores ›
             </button>
           )}
 
@@ -296,7 +300,7 @@ export function StartDraftChecklistModal({
               cursor: !validation.ok || pending ? 'not-allowed' : 'pointer',
             }}
           >
-            {pending ? 'Starting…' : 'Start draft now'}
+            {pending ? 'Starting…' : missingAny ? 'Start anyway' : 'Start draft now'}
           </button>
         </div>
       </div>

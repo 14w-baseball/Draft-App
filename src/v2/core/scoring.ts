@@ -125,15 +125,26 @@ export function scorePlayer(player: Player, profile: DivisionScoringProfile): Pl
   return { rawOverall: round4(rawOverall), needsPitchingEval };
 }
 
-/** Sorts by effective rating desc, unrated last, ties broken by immutable `id`. */
+/** A–Z key for unrated players: last name, then the full name (M). */
+function alphaKey(name: string | undefined): string {
+  const parts = (name ?? '').trim().toLowerCase().split(/\s+/);
+  return `${parts[parts.length - 1] ?? ''} ${parts.join(' ')}`;
+}
+
+/** Sorts by effective rating desc; unrated last, A–Z by last name (M); remaining ties by immutable `id`. */
 function compareByEffective(
-  a: { id: string; effectiveRating: number | null },
-  b: { id: string; effectiveRating: number | null },
+  a: { id: string; effectiveRating: number | null; name?: string },
+  b: { id: string; effectiveRating: number | null; name?: string },
 ): number {
   if (a.effectiveRating === null && b.effectiveRating !== null) return 1;
   if (b.effectiveRating === null && a.effectiveRating !== null) return -1;
   if (a.effectiveRating !== null && b.effectiveRating !== null && a.effectiveRating !== b.effectiveRating) {
     return b.effectiveRating - a.effectiveRating;
+  }
+  if (a.effectiveRating === null && b.effectiveRating === null) {
+    const ka = alphaKey(a.name);
+    const kb = alphaKey(b.name);
+    if (ka !== kb) return ka < kb ? -1 : 1;
   }
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -150,7 +161,9 @@ export interface ScoredPool {
  * - `effectiveRating = rawOverall + commishAdjustment`.
  * - Min-Max uses the pool's **unadjusted** range, so moving one player never changes
  *   anyone else's Min-Max: `clamp((effective - rawMin) / (rawMax - rawMin || 1), 0, 1)`.
- * - Unrated players have `normalizedScore: null`, are left out of the range, and rank last.
+ * - Unrated players are left out of the range and rank last, A–Z by last name. One the
+ *   commissioner dragged up (M) takes the rating they were dropped at (`commishAdjustment`,
+ *   on a base of 0) and ranks there like anyone else; they still count as missing scores.
  * - `fullPoolProjectedRound = floor(rank / teamCount) + 1`.
  */
 export function scorePool(
@@ -165,7 +178,8 @@ export function scorePool(
     const adjustment = typeof player.commishAdjustment === 'number' && Number.isFinite(player.commishAdjustment)
       ? player.commishAdjustment
       : 0;
-    const effectiveRating = rawOverall === null ? null : round4(rawOverall + adjustment);
+    const placed = typeof player.commishAdjustment === 'number' && Number.isFinite(player.commishAdjustment) && player.commishAdjustment !== 0;
+    const effectiveRating = rawOverall === null ? (placed ? round4(adjustment) : null) : round4(rawOverall + adjustment);
     return { ...player, rawOverall, effectiveRating, needsPitchingEval };
   });
 

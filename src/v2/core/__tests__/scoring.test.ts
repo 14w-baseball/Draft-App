@@ -136,6 +136,26 @@ describe('scorePool: Min-Max, rank and projected round (D11, D13)', () => {
     expect(pool.map((p) => p.fullPoolProjectedRound)).toEqual([1, 1, 2, 2, 3]);
   });
 
+  it('lists unscored players last, A–Z by last name, and a dragged-up one ranks at the rating it was dropped at (M)', () => {
+    const blank = { pitcherStatus: '' as const };
+    const players = [
+      flat('u1', null, { ...blank, name: 'Zoe Adams' }),
+      flat('a', 5),
+      flat('u2', null, { ...blank, name: 'Amy Zimmer' }),
+      flat('b', 3),
+      flat('u3', null, { ...blank, name: 'Ben Adams' }),
+    ];
+    expect(scorePool(players, AAA, 2).players.map((p) => p.id)).toEqual(['a', 'b', 'u3', 'u1', 'u2']);
+
+    // Dragged between a (5) and b (3): the average, 4, on a base of 0. Still unscored.
+    const dragged = players.map((p) => (p.id === 'u2' ? { ...p, commishAdjustment: computeAdjustmentBetweenNeighbors(5, 3, 0) } : p));
+    const pool = scorePool(dragged, AAA, 2).players;
+    expect(pool.map((p) => p.id)).toEqual(['a', 'u2', 'b', 'u3', 'u1']);
+    const u2 = pool.find((p) => p.id === 'u2')!;
+    expect(u2.effectiveRating).toBe(4);
+    expect(u2.rawOverall).toBeNull();
+  });
+
   it('moving one player never changes anyone else\'s Min-Max', () => {
     const base = [flat('a', 4.6), flat('b', 3.9), flat('c', 2.2), flat('d', 1.4)];
     const before = new Map(scorePool(base, AAA, 2).players.map((p) => [p.id, p.normalizedScore]));

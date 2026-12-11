@@ -14,6 +14,7 @@ import {
 import { LiveDraftScreen } from '../board/LiveDraftScreen';
 import { RoundOrderLine } from '../board/RoundOrderLine';
 import * as downloadFile from '../shared/downloadFile';
+import { makeSlotKey } from '../../core';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -490,7 +491,11 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
   });
 
   it('shows IntegrityBanner and disables drafting when integrityIssues exist during drafting', () => {
-    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, withOpenItems: true });
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER });
+    // A pre-draft slot for a player who no longer exists (unscored players no longer pause picks, M).
+    const div = backend.division(MOCK_AAA_ID)!;
+    div.preDraft = [...div.preDraft, { slotKey: makeSlotKey(3, 'team-3'), round: 3, teamId: 'team-3', playerId: 'p-gone', by: MOCK_COMMISSIONER, at: 0 }];
+    act(() => backend.tick());
     expect(screen.getByRole('alert').textContent).toContain('Draft integrity issue — live picks are paused');
 
     const first = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers[0];
@@ -527,7 +532,7 @@ describe('LiveDraftScreen — Coach Live View (D19, D22)', () => {
 });
 
 describe('LiveDraftScreen — before the draft (M: Initiate pre-draft and Start draft)', () => {
-  it('shows only Initiate pre-draft and Start draft (no Re-roll seed or preview boilerplate), blocks Start draft while pitching is missing, and starts once resolved', async () => {
+  it('shows only Initiate pre-draft and Start draft (no Re-roll seed or preview boilerplate), warns about missing pitching, and can start anyway (M)', async () => {
     const onOpenDetails = vi.fn();
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review', onOpenPlayerDetails: onOpenDetails });
     // The buttons sit at the end of the Round 1 order line; no separate card above the board (M).
@@ -548,16 +553,15 @@ describe('LiveDraftScreen — before the draft (M: Initiate pre-draft and Start 
 
     fireEvent.click(within(bar).getByRole('button', { name: 'Start draft ›' }));
     let dialog = screen.getByRole('dialog', { name: 'Get ready to draft' });
-    expect(within(dialog).getByText('1 player needs a pitching score')).toBeTruthy();
-    expect((within(dialog).getByRole('button', { name: 'Start draft now' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Show players needing scores ›' }));
+    expect(within(dialog).getByText(`1 player needs a pitching score: ${p.name}`)).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Start draft now' })).toBeNull();
+    expect((within(dialog).getByRole('button', { name: 'Start anyway' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fix scores ›' }));
     expect(onOpenDetails).toHaveBeenCalled();
 
-    p.pitcherStatus = 'Cannot Pitch';
-    act(() => backend.tick());
     fireEvent.click(within(screen.getByRole('group', { name: 'Before the draft' })).getByRole('button', { name: 'Start draft ›' }));
     dialog = screen.getByRole('dialog', { name: 'Get ready to draft' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start draft now' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start anyway' }));
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.phase).toBe('drafting'));
     expect(screen.queryByRole('group', { name: 'Before the draft' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Before the draft' })).toBeNull();

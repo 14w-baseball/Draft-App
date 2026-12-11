@@ -120,7 +120,7 @@ describe('live draft through the data layer', () => {
     expect((await a.refresh()).picks.map((p) => p.n)).toEqual([1, 2]);
   });
 
-  it('coaches cannot pick; Start draft is blocked while players are unscored', async () => {
+  it('coaches cannot pick; Start draft goes ahead with an unscored player, who ranks last (M)', async () => {
     await seed(env, 'review');
     const coach = await screen(COACH);
     expect((await coach.cmd.makePick('p-001')).ok).toBe(false);
@@ -129,8 +129,12 @@ describe('live draft through the data layer', () => {
     await s.cmd.updatePlayer('p-010', { powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '' });
     await s.refresh();
     const res = await s.cmd.startDraft();
-    expect(res.ok).toBe(false);
-    expect(res.reason).toMatch(/no scores yet/);
+    expect(res.ok).toBe(true);
+    const data = await s.refresh();
+    expect(data.config.phase).toBe('drafting');
+    const pool = deriveDraft(data.config, data.players, data.preDraft, data.picks).pool;
+    expect(pool[pool.length - 1].id).toBe('p-010');
+    expect(pool[pool.length - 1].rawOverall).toBeNull();
   });
 
   it('clearing an optional player field removes it from Firestore (sibling link)', async () => {
