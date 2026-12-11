@@ -407,7 +407,7 @@ export function DraftBoardGrid({
                           title={playerName || undefined}
                           style={{
                             fontSize: 12,
-                            fontWeight: 600,
+                            fontWeight: 400,
                             lineHeight: 1.2,
                             color: BRAND.ink,
                             // The small pick number sits in the top-left corner; the name starts just below it.
