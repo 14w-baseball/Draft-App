@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  computeAdjustmentForTargetRound,
   DIVISION_LABELS,
   getPracticeConflicts,
   profileFor,
@@ -293,6 +294,20 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
       Start draft ›
     </button>
   );
+
+  // Before the draft, the commissioner drags a coach's kid to another round on the board (M).
+  // Same move as the pre-draft popup's round picker: re-rank the kid so they project into that round.
+  const canDragCoachKids = showPreDraftBar && !hasLivePicks;
+  const moveCoachKid = async (playerId: string, toRound: number) => {
+    const adj = computeAdjustmentForTargetRound(derived.pool, playerId, toRound, config.teams.length);
+    if (adj === null) {
+      setPickWarnings([`Can't move to Round ${toRound}.`]);
+      return;
+    }
+    const res = await commands.setPlayerAdjustment(playerId, adj === 0 ? null : adj, `Moved to Round ${toRound} (draft board)`);
+    if (!res.ok) setPickWarnings([res.reason ?? 'Something went wrong.']);
+    else if (res.warnings.length > 0) setPickWarnings([...res.warnings]);
+  };
 
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
@@ -623,6 +638,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           nextTurn={config.phase === 'drafting' ? nextTurn : null}
           highlightedTeamId={highlightedTeamId}
           tintHighlightedColumn={!isCommissionerMode}
+          onMoveCoachKid={canDragCoachKids ? (id, r) => void moveCoachKid(id, r) : undefined}
         />
 
         <AvailablePlayersPanel

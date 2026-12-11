@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { makeSlotKey, type BoardEntry, type NextTurn } from '../../core';
 import type { TeamColumn } from '../../state';
 import { BRAND } from '../shared/theme';
@@ -15,6 +16,17 @@ export interface DraftBoardGridProps {
   highlightedTeamId: string | null;
   /** When true (coach view), also lightly tints the coach's own column cells. */
   tintHighlightedColumn?: boolean;
+  /**
+   * Before the draft, the commissioner drags a coach's kid to another round in its own column (M).
+   * Omit to turn dragging off.
+   */
+  onMoveCoachKid?: (playerId: string, toRound: number) => void;
+}
+
+interface DragKid {
+  playerId: string;
+  teamId: string;
+  round: number;
 }
 
 function coachHeaderLines(col: TeamColumn): string[] {
@@ -32,7 +44,9 @@ function coachHeaderLines(col: TeamColumn): string[] {
  * Spreadsheet-style Live Draft Board Grid (`docs/mocks/redesign/draft-board-live.png`):
  * - Teams as columns, rounds as rows
  * - Header rows top-to-bottom: "Practice" + uppercase day -> Team N (or team name) -> centered 1- or 2-line coach last names
- * - Current round row shows live pick numbers 1..N (empty pill, corner number once picked, green on next pick; no number on ★ coach's kids)
+ * - The on-the-clock team's coach names header turns solid green with white text
+ * - Current round row shows live pick numbers 1..N (navy outlined pill, navy corner number once picked, green on next pick; no number on coach's kids)
+ * - Before the draft, a coach's kid (light blue cell) can be dragged to an empty round in its own column
  * - Finished and future rounds display player names only (zero scores, pick numbers, or team totals; D17)
  */
 export function DraftBoardGrid({
@@ -45,7 +59,15 @@ export function DraftBoardGrid({
   nextTurn,
   highlightedTeamId,
   tintHighlightedColumn = false,
+  onMoveCoachKid,
 }: DraftBoardGridProps) {
+  const [dragKid, setDragKid] = useState<DragKid | null>(null);
+  const [overSlot, setOverSlot] = useState<string | null>(null);
+  const endDrag = () => {
+    setDragKid(null);
+    setOverSlot(null);
+  };
+
   const colTemplate = `44px repeat(${Math.max(1, columns.length)}, minmax(82px, 1fr))`;
 
   const headerCellBg = (teamId: string) =>
@@ -156,10 +178,13 @@ export function DraftBoardGrid({
           <span />
           {columns.map((col) => {
             const lines = coachHeaderLines(col);
+            // The coaches who pick now light up green with their cell, so the commissioner can call them out (M).
+            const coachesOnClock = nextTurn !== null && nextTurn.teamId === col.team.id;
             return (
               <span
                 key={`coaches-${col.team.id}`}
                 data-team-coaches={col.team.id}
+                data-on-clock={coachesOnClock ? 'true' : undefined}
                 title={lines.length > 0 ? lines.join(' / ') : undefined}
                 style={{
                   padding: '4px 4px',
@@ -167,7 +192,7 @@ export function DraftBoardGrid({
                   boxSizing: 'border-box',
                   minWidth: 0,
                   overflow: 'hidden',
-                  background: headerCellBg(col.team.id),
+                  background: coachesOnClock ? '#16A34A' : headerCellBg(col.team.id),
                   borderLeft: '1px solid #BFC5CE',
                   display: 'flex',
                   flexDirection: 'column',
@@ -176,7 +201,7 @@ export function DraftBoardGrid({
                   textAlign: 'center',
                   fontSize: 12,
                   fontWeight: 700,
-                  color: BRAND.coachBlue,
+                  color: coachesOnClock ? '#FFFFFF' : BRAND.coachBlue,
                   lineHeight: 1.25,
                 }}
               >
@@ -242,7 +267,13 @@ export function DraftBoardGrid({
                   isCurrentRound && !isCoachKid && entry?.linkedToPick === undefined
                     ? (roundPickNumByTeam.get(col.team.id) ?? null)
                     : null;
-                const cellBg = isOnClockCell
+                const canDragKid = isCoachKid && onMoveCoachKid !== undefined;
+                const isDropTarget =
+                  dragKid !== null && !entry && dragKid.teamId === col.team.id && dragKid.round !== round;
+                const isOver = isDropTarget && overSlot === slotKey;
+                const cellBg = isOver
+                  ? BRAND.navyHighlight
+                  : isOnClockCell
                   ? '#DCFCE7'
                   : isCoachKid
                     ? '#EEF3FF'
@@ -256,7 +287,45 @@ export function DraftBoardGrid({
                     data-slot={slotKey}
                     data-on-clock={isOnClockCell ? 'true' : undefined}
                     data-round-pick={roundPickNum !== null ? String(roundPickNum) : undefined}
-                    title={isCoachKid ? 'Coach’s kid · follows the ranking' : undefined}
+                    data-drop-target={isDropTarget ? 'true' : undefined}
+                    title={
+                      isCoachKid
+                        ? canDragKid
+                          ? 'Coach’s kid · drag to another round'
+                          : 'Coach’s kid · follows the ranking'
+                        : undefined
+                    }
+                    draggable={canDragKid || undefined}
+                    onDragStart={
+                      canDragKid && entry
+                        ? (ev) => {
+                            ev.dataTransfer.effectAllowed = 'move';
+                            ev.dataTransfer.setData('text/plain', entry.playerId);
+                            setDragKid({ playerId: entry.playerId, teamId: col.team.id, round });
+                          }
+                        : undefined
+                    }
+                    onDragEnd={canDragKid ? endDrag : undefined}
+                    onDragOver={
+                      isDropTarget
+                        ? (ev) => {
+                            ev.preventDefault();
+                            ev.dataTransfer.dropEffect = 'move';
+                            if (overSlot !== slotKey) setOverSlot(slotKey);
+                          }
+                        : undefined
+                    }
+                    onDragLeave={isOver ? () => setOverSlot(null) : undefined}
+                    onDrop={
+                      isDropTarget
+                        ? (ev) => {
+                            ev.preventDefault();
+                            const kid = dragKid;
+                            endDrag();
+                            if (kid) onMoveCoachKid?.(kid.playerId, round);
+                          }
+                        : undefined
+                    }
                     style={{
                       position: 'relative',
                       padding: '4px 6px',
@@ -268,7 +337,13 @@ export function DraftBoardGrid({
                       justifyContent: isOnClockCell || (!entry && roundPickNum !== null) ? 'center' : 'flex-start',
                       borderLeft: `1px solid ${BRAND.border}`,
                       background: cellBg,
-                      boxShadow: isOnClockCell ? 'inset 0 0 0 2px #16A34A' : 'none',
+                      boxShadow: isOnClockCell
+                        ? 'inset 0 0 0 2px #16A34A'
+                        : isDropTarget
+                          ? `inset 0 0 0 ${isOver ? 2 : 1}px ${isOver ? BRAND.navy : BRAND.borderStrong}`
+                          : 'none',
+                      cursor: canDragKid ? 'grab' : undefined,
+                      opacity: dragKid !== null && entry !== undefined && dragKid.playerId === entry.playerId ? 0.5 : 1,
                     }}
                   >
                     {isOnClockCell ? (
@@ -293,11 +368,13 @@ export function DraftBoardGrid({
                       <span
                         style={{
                           display: 'inline-flex',
-                          width: 20,
-                          height: 20,
+                          width: 22,
+                          height: 22,
+                          boxSizing: 'border-box',
                           borderRadius: '50%',
-                          background: '#EEF1F6',
-                          color: '#5B6577',
+                          background: BRAND.surface,
+                          border: `1.5px solid ${BRAND.navy}`,
+                          color: BRAND.navy,
                           fontSize: 11,
                           fontWeight: 800,
                           alignItems: 'center',
@@ -315,9 +392,9 @@ export function DraftBoardGrid({
                               position: 'absolute',
                               top: 2,
                               left: 4,
-                              fontSize: 10,
+                              fontSize: 11,
                               fontWeight: 800,
-                              color: '#8A93A3',
+                              color: BRAND.navy,
                               lineHeight: 1,
                             }}
                           >
@@ -342,7 +419,7 @@ export function DraftBoardGrid({
                             minWidth: 0,
                           }}
                         >
-                          {isCoachKid ? `★ ${playerName}` : playerName}
+                          {playerName}
                         </span>
                       </>
                     )}
