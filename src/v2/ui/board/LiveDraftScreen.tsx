@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  computeAdjustmentForTargetRound,
   DIVISION_LABELS,
   getPracticeConflicts,
   profileFor,
@@ -257,6 +258,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     : draft.hasPendingWrites
       ? '● Syncing…'
       : '● Live';
+  const isLiveConnection = !draft.offline && !draft.hasPendingWrites;
   const connectionColor =
     draft.offline || draft.hasPendingWrites ? BRAND.warnOrange : BRAND.navyDark;
 
@@ -265,14 +267,22 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   // Before the draft (or stopped): Start draft lives here, on the board (M).
   const showPreDraftBar = isCommissionerMode && (config.phase === 'setup' || config.phase === 'review');
   const isLiveOrderBar = config.phase === 'drafting' && !isComplete && nextTurn !== null;
+  const preDraftCount = Object.values(derived.board).filter((e) => e.source === 'pre_draft').length;
+  // No order before pre-draft starts (M): until a coach's kid is placed every team ties at 0, so
+  // the board shows no Round 1 order or numbers, only the pulsing Initiate pre-draft.
+  const awaitingPreDraft = isPreview && !hasLivePicks && preDraftCount === 0;
   // Before the draft, everyone sees Round 1's order (coach names) and numbered Round 1 cells (M).
-  const isRoundOnePreview = isPreview && derived.currentRound === 1 && derived.currentRoundOrder.length > 0;
+  const isRoundOnePreview = isPreview && !awaitingPreDraft && derived.currentRound === 1 && derived.currentRoundOrder.length > 0;
   // Before the first pick, Initiate pre-draft and Start draft sit at the end of the Round 1 order
   // line, so the board moves up (M). A stopped draft keeps its own bar with the note.
   const preDraftInOrderLine = showPreDraftBar && isRoundOnePreview && !hasLivePicks;
-  const preDraftCount = Object.values(derived.board).filter((e) => e.source === 'pre_draft').length;
   const initiatePreDraftBtn = (
-    <button type="button" onClick={() => setCoachKidsOpen(true)} style={smallActionBtnStyle}>
+    <button
+      type="button"
+      onClick={() => setCoachKidsOpen(true)}
+      data-pulse={awaitingPreDraft ? 'true' : undefined}
+      style={awaitingPreDraft ? pulsePillStyle : smallActionBtnStyle}
+    >
       Initiate pre-draft ({preDraftCount} placed)
     </button>
   );
@@ -282,9 +292,36 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
       onClick={() => setChecklistOpen(true)}
       style={{ ...smallActionBtnStyle, background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}
     >
-      Start draft ›
+      {hasLivePicks ? 'Restart draft ›' : 'Start draft ›'}
     </button>
   );
+
+  // Before the draft, the commissioner drags a coach's kid to another round on the board (M).
+  // Same move as the pre-draft popup's round picker: re-rank the kid so they project into that round.
+  const canDragCoachKids = showPreDraftBar && !hasLivePicks;
+  const moveCoachKid = async (playerId: string, toRound: number) => {
+    const adj = computeAdjustmentForTargetRound(derived.pool, playerId, toRound, config.teams.length);
+    if (adj === null) {
+      setPickWarnings([`Can't move to Round ${toRound}.`]);
+      return;
+    }
+    const res = await commands.setPlayerAdjustment(playerId, adj === 0 ? null : adj, `Moved to Round ${toRound} (draft board)`);
+    if (!res.ok) setPickWarnings([res.reason ?? 'Something went wrong.']);
+    else if (res.warnings.length > 0) setPickWarnings([...res.warnings]);
+  };
+
+  // A drafted or placed kid who can't make their team's practice day keeps a red outline (M).
+  const conflictDayBySlot = new Map<string, DayOfWeek>();
+  {
+    const poolById = new Map(derived.pool.map((p) => [p.id, p]));
+    for (const entry of Object.values(derived.board)) {
+      const team = columnByTeamId.get(entry.teamId)?.team;
+      const kid = poolById.get(entry.playerId);
+      if (!team || !kid) continue;
+      const day = getPracticeConflicts([team.practiceDay], kid.unavailableDays)[0];
+      if (day) conflictDayBySlot.set(entry.slotKey, day);
+    }
+  }
 
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
@@ -325,9 +362,20 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         </button>
         {/* Before the draft the dot shows only when there is news (offline, syncing), to keep the tab row on one line (agy #52). */}
         {(showUndo || !inTabRow || draft.offline || draft.hasPendingWrites) && (
-          <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor, whiteSpace: 'nowrap' }}>
-            {connectionLabel}
+          <>
+          {isLiveConnection && <style>{LIVE_DOT_KEYFRAMES}</style>}
+          <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {isLiveConnection ? (
+              <>
+                {/* Live: a slowly pulsing green dot (M). */}
+                <span aria-hidden data-live-dot="true" style={liveDotStyle} />
+                Live
+              </>
+            ) : (
+              connectionLabel
+            )}
           </span>
+          </>
         )}
       </div>
     );
@@ -359,6 +407,14 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             upcomingTeamIds={derived.upcomingTeamIds}
             teamLabel={(teamId) => teamBannerName(columnByTeamId.get(teamId))}
           />
+        ) : awaitingPreDraft ? (
+          showPreDraftBar ? (
+            <span role="group" aria-label="Before the draft" style={{ flex: '1 1 560px', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
+              <style>{PULSE_KEYFRAMES}</style>
+              {initiatePreDraftBtn}
+              {startDraftBtn}
+            </span>
+          ) : null
         ) : isRoundOnePreview ? (
           <RoundOrderLine
             preview
@@ -495,7 +551,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         )}
       </header>
 
-      {showPreDraftBar && !preDraftInOrderLine && (
+      {showPreDraftBar && !preDraftInOrderLine && !awaitingPreDraft && (
         <section
           aria-label="Before the draft"
           style={{
@@ -512,7 +568,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         >
           {hasLivePicks && (
             <span style={{ flex: '1 1 260px', fontSize: 14, color: BRAND.inkMuted }}>
-              The draft is stopped. Start draft resumes from the saved picks.
+              The draft is paused. Restart draft picks up from the saved picks.
             </span>
           )}
           {!hasLivePicks && initiatePreDraftBtn}
@@ -607,6 +663,8 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           nextTurn={config.phase === 'drafting' ? nextTurn : null}
           highlightedTeamId={highlightedTeamId}
           tintHighlightedColumn={!isCommissionerMode}
+          onMoveCoachKid={canDragCoachKids ? (id, r) => void moveCoachKid(id, r) : undefined}
+          conflictDayBySlot={conflictDayBySlot}
         />
 
         <AvailablePlayersPanel
@@ -791,6 +849,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           derived={derived}
           pending={status.startDraft.pending}
           error={status.startDraft.error}
+          restart={hasLivePicks}
           onFilterNeedsScores={() => {
             setChecklistOpen(false);
             onOpenPlayerDetails?.();
@@ -854,6 +913,37 @@ const tabRowBtnStyle = {
   color: BRAND.ink,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
+} as const;
+
+/** Live dot: green, slowly pulsing; still for reduced motion (M). */
+const LIVE_DOT_KEYFRAMES = `@keyframes liveDotPulse{0%,100%{box-shadow:0 0 0 0 rgba(22,163,74,.6)}50%{box-shadow:0 0 0 5px rgba(22,163,74,0)}}
+[data-live-dot="true"]{animation:liveDotPulse 1.8s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){[data-live-dot="true"]{animation:none}}`;
+
+const liveDotStyle = {
+  display: 'inline-block',
+  width: 8,
+  height: 8,
+  borderRadius: '50%',
+  background: '#16A34A',
+} as const;
+
+/** Slow blue pulse on Initiate pre-draft until the first coach's kid is placed (M). Still for reduced motion. */
+const PULSE_KEYFRAMES = `@keyframes predraftPulse{0%,100%{box-shadow:0 0 0 0 rgba(37,99,235,.55)}50%{box-shadow:0 0 0 10px rgba(37,99,235,0)}}
+[data-pulse="true"]{animation:predraftPulse 2.4s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){[data-pulse="true"]{animation:none}}`;
+
+const pulsePillStyle = {
+  font: 'inherit',
+  fontSize: 13,
+  fontWeight: 700,
+  minHeight: 36,
+  padding: '0 16px',
+  borderRadius: 999,
+  border: '1.5px solid #2563EB',
+  background: '#2563EB',
+  color: '#FFFFFF',
+  cursor: 'pointer',
 } as const;
 
 const smallActionBtnStyle = {

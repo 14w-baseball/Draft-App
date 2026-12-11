@@ -109,58 +109,61 @@ export function StageTracker(props: StageTrackerProps) {
     }
   }
   if (isDrafting && (isSuperAdmin || !hasLivePicks)) {
-    actions.push({ label: hasLivePicks ? 'Emergency stop draft' : 'Stop draft', run: props.onStopDraft });
+    actions.push({ label: 'Pause draft', run: props.onStopDraft });
   }
 
   return (
     <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, paddingBottom: 6, flexShrink: 0 }}>
-      <ol
-        aria-label="Draft stages"
-        style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0, padding: 0, listStyle: 'none', fontSize: 12 }}
-      >
-        {DIVISION_STAGES.map((s, i) => {
-          const isCurrent = s.step === stage.step;
-          const isDone = s.step < stage.step || (isCurrent && currentDone);
-          return (
-            <li
-              key={s.key}
-              title={s.label}
-              aria-current={isCurrent ? 'step' : undefined}
-              aria-label={`${s.step}. ${s.label}${isDone ? ', done' : ''}`}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-                whiteSpace: 'nowrap',
-                color: isCurrent ? S5_BRAND.navyDark : isDone ? S5_BRAND.inkMuted : S5_BRAND.inkSubtle,
-                fontWeight: isCurrent ? 700 : 500,
-              }}
-            >
-              {i > 0 && <span aria-hidden style={{ width: 10, height: 1.5, background: S5_BRAND.borderStrong, marginRight: 2 }} />}
-              <span
-                aria-hidden
+      {/* Once the draft starts the steps are done: only the buttons stay (M). */}
+      {stage.key !== 'draft' && (
+        <ol
+          aria-label="Draft stages"
+          style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0, padding: 0, listStyle: 'none', fontSize: 12 }}
+        >
+          {DIVISION_STAGES.map((s, i) => {
+            const isCurrent = s.step === stage.step;
+            const isDone = s.step < stage.step || (isCurrent && currentDone);
+            return (
+              <li
+                key={s.key}
+                title={s.label}
+                aria-current={isCurrent ? 'step' : undefined}
+                aria-label={`${s.step}. ${s.label}${isDone ? ', done' : ''}`}
                 style={{
-                  width: 14,
-                  height: 14,
-                  borderRadius: '50%',
-                  boxSizing: 'border-box',
-                  display: 'inline-flex',
+                  display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: 9,
-                  fontWeight: 800,
-                  color: '#FFFFFF',
-                  border: `1.5px solid ${isDone ? GREEN : isCurrent ? S5_BRAND.navy : S5_BRAND.borderStrong}`,
-                  background: isDone ? GREEN : isCurrent ? S5_BRAND.navy : 'transparent',
+                  gap: 4,
+                  whiteSpace: 'nowrap',
+                  color: isCurrent ? S5_BRAND.navyDark : isDone ? S5_BRAND.inkMuted : S5_BRAND.inkSubtle,
+                  fontWeight: isCurrent ? 700 : 500,
                 }}
               >
-                {isDone ? '✓' : isCurrent ? s.step : ''}
-              </span>
-              {s.short}
-            </li>
-          );
-        })}
-      </ol>
+                {i > 0 && <span aria-hidden style={{ width: 10, height: 1.5, background: S5_BRAND.borderStrong, marginRight: 2 }} />}
+                <span
+                  aria-hidden
+                  style={{
+                    width: 14,
+                    height: 14,
+                    borderRadius: '50%',
+                    boxSizing: 'border-box',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 9,
+                    fontWeight: 800,
+                    color: '#FFFFFF',
+                    border: `1.5px solid ${isDone ? GREEN : isCurrent ? S5_BRAND.navy : S5_BRAND.borderStrong}`,
+                    background: isDone ? GREEN : isCurrent ? S5_BRAND.navy : 'transparent',
+                  }}
+                >
+                  {isDone ? '✓' : isCurrent ? s.step : ''}
+                </span>
+                {s.short}
+              </li>
+            );
+          })}
+        </ol>
+      )}
       {actions.map((a) => (
         <button
           key={a.label}

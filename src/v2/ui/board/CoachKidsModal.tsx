@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   computeAdjustmentForTargetRound,
+  enrollmentNameKey,
   formatDayShort,
   getPracticeConflicts,
   type CoachKidPlacement,
@@ -259,7 +260,20 @@ export function CoachKidsModal({
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 10, alignItems: 'start' }}>
           {teams.map((t) => {
             const label = teamLabel(t.id);
-            const teamRows = rows.filter((r) => r.teamId === t.id);
+            // Kids in the same order as the coaches in the card's title: "Subramanian/Jones" lists Subramanian kids first (M).
+            const coachIdx = (playerId: string) => {
+              const nameKey = enrollmentNameKey(poolById.get(playerId)?.name ?? '');
+              const i = t.coaches.findIndex((c) => {
+                const k = enrollmentNameKey(c.lastName);
+                return k !== '' && nameKey.endsWith(` ${k}`);
+              });
+              return i === -1 ? t.coaches.length : i;
+            };
+            const teamRows = rows
+              .filter((r) => r.teamId === t.id)
+              .map((r, i) => ({ r, i, c: coachIdx(r.playerId) }))
+              .sort((x, y) => x.c - y.c || x.i - y.i)
+              .map((x) => x.r);
             const count = countFor(t.id);
             const missing = Math.max(0, COACH_KIDS_PER_TEAM - count);
             const short = missing > 0;

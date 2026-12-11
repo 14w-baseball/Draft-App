@@ -712,6 +712,8 @@ describe('parseEnrollmentCsv (in-browser PII stripping)', () => {
       evalDate: '2027-03-06',
       newToDivision: true,
       specialNeeds: 'Peanut allergy',
+      // Parent emails survive only as one-way keys, in memory, for Check siblings (M).
+      familyKeys: [expect.stringMatching(/^f[0-9a-z]+$/), expect.stringMatching(/^f[0-9a-z]+$/)],
     });
 
     // Full serialized output must contain ZERO synthetic family PII values!

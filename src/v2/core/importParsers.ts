@@ -907,6 +907,18 @@ export function parsePriorEvalSheet(
 // 2. SportsConnect Enrollment CSV parser (in-browser PII stripping)
 // ---------------------------------------------------------------------------
 
+/** One-way key for a parent email (FNV-1a). The email itself is never kept or stored. */
+export function familyKeyFromEmail(raw: string): string | null {
+  const email = raw.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < email.length; i++) {
+    h ^= email.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `f${h.toString(36)}`;
+}
+
 export interface EnrollmentRecord {
   name: string;
   division: DivisionId;
@@ -918,6 +930,12 @@ export interface EnrollmentRecord {
   evalDate?: string;
   newToDivision: boolean;
   specialNeeds: string;
+  /**
+   * One-way keys of the row's parent emails (`familyKeyFromEmail`), for the sibling check.
+   * In memory only while the enrollment is applied; never written to a player. The email
+   * itself is dropped like every other family contact column.
+   */
+  familyKeys?: string[];
 }
 
 export interface ParseEnrollmentOptions {
@@ -1073,6 +1091,12 @@ export function parseEnrollmentCsv(
     (h) => notAgreement(h) && h.includes('allerg'),
   ]);
 
+  // Parent emails: read in the browser for the sibling check only, turned into one-way keys,
+  // and still listed as stripped (never stored).
+  const emailCols = headers
+    .map((h, idx) => (h.includes('email') && !h.includes('coach') && !h.includes('emergency') ? idx : -1))
+    .filter((idx) => idx !== -1 && !allowedIndices.has(idx));
+
   // Every non-allow-listed column (plus full DOB column, since month/day are stripped)
   // is reported as stripped so callers and tests can audit PII removal.
   const strippedColumns: string[] = [];
@@ -1197,6 +1221,8 @@ export function parseEnrollmentCsv(
       newToDivision,
       specialNeeds: colSpecialNeeds !== -1 ? cell(colSpecialNeeds) : '',
     };
+    const familyKeys = [...new Set(emailCols.map((idx) => familyKeyFromEmail(cell(idx))).filter((k): k is string => !!k))];
+    if (familyKeys.length) record.familyKeys = familyKeys;
 
     records.push(record);
     byDivision[division].push(record);

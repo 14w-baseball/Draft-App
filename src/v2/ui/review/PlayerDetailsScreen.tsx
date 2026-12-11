@@ -3,6 +3,7 @@ import {
   computeAdjustmentBetweenNeighbors,
   computeAdjustmentForTargetRound,
   DIVISION_LABELS,
+  draftPool,
   ENROLLMENT_SOURCE,
   enrollmentLoaded,
   formatDays,
@@ -14,6 +15,9 @@ import {
   parseEnrollmentCsv,
   parsePriorEvalSheet,
   planEnrollment,
+  planNotSiblings,
+  planSiblingLink,
+  siblingCandidates,
   evalSheetSlots,
   evalSourceShort,
   seasonId as makeSeasonId,
@@ -33,6 +37,7 @@ import { formatDateTime, S5_BRAND } from '../s5Tokens';
 import { PlayerEditModal } from './PlayerEditModal';
 import { detailsSearchMatcher } from './detailsSearch';
 import { MostFlaggedInbox, SuggestRoundModal } from './SuggestionsDrawer';
+import { LinkSiblingsDialog, SiblingCheckDialog } from './SiblingsDialogs';
 
 /** Reads an uploaded .csv/.xlsx into rows (the entry point supplies the `data` layer's reader). */
 export type ReadSpreadsheet = (file: File) => Promise<string[][]>;
@@ -90,6 +95,10 @@ export function PlayerDetailsScreen({
   const [importPreview, setImportPreview] = useState<EvalImportPreview | null>(null);
   const [enrollmentPreview, setEnrollmentPreview] = useState<EnrollmentPreview | null>(null);
   const [showNameChecks, setShowNameChecks] = useState(false);
+  // Parent-email keys from the enrollment just applied: in memory only, gone on reload (M).
+  const [siblingFamilyKeys, setSiblingFamilyKeys] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
+  const [siblingCheckOpen, setSiblingCheckOpen] = useState(false);
+  const [linkSiblingsOpen, setLinkSiblingsOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -196,7 +205,6 @@ export function PlayerDetailsScreen({
   const siblingsCount = pool.filter((p) => siblingNamesByPlayerId.has(p.id)).length;
   const needsScoresCount = pool.filter((p) => p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval)).length;
   const openFlagsCount = roundSuggestions.filter((s) => s.status === 'open').length;
-  const adjustedCount = pool.filter((p) => typeof p.commishAdjustment === 'number' && p.commishAdjustment !== 0).length;
 
   const q = search.trim().toLowerCase();
   const matchesSearch = detailsSearchMatcher(q); // not a hook: this runs after the early returns
@@ -335,6 +343,18 @@ export function PlayerDetailsScreen({
     : 0;
   const openNameChecks: NameCheck[] = isCommish ? findNameChecks(storedPlayers) : [];
   const nameCheckById = new Map(openNameChecks.map((c) => [c.enrolled.id, c]));
+  // Check siblings (M): kids who may be siblings, by last name across every sheet, or by parent email
+  // right after an enrollment upload. The commissioner confirms each family.
+  const siblingCands = isCommish ? siblingCandidates(storedPlayers, siblingFamilyKeys) : [];
+  const storedById = new Map(storedPlayers.map((p) => [p.id, p]));
+
+  async function saveSiblings(changed: Player[]) {
+    setActionError(null);
+    if (changed.length === 0) return;
+    const res = await commands.importPlayers(changed);
+    if (!res.ok) setActionError(res.reason ?? 'Could not save siblings.');
+    return res.ok;
+  }
 
   async function handleEnrollmentFileChange(ev: ChangeEvent<HTMLInputElement>) {
     const file = ev.target.files?.[0];
@@ -373,6 +393,11 @@ export function PlayerDetailsScreen({
     // Only the file name and count are kept, for the Uploaded sheets panel.
     void commands.recordUpload('enrollment', enrollmentPreview!.fileName, enrollmentPlan.enrolled);
     setEnrollmentPreview(null);
+    // Then ask about possible siblings (same parent email or last name), if any.
+    const written = new Map(enrollmentPlan.players.map((p) => [p.id, p]));
+    const after = [...storedPlayers.map((p) => written.get(p.id) ?? p), ...enrollmentPlan.players.filter((p) => !storedById.has(p.id))];
+    setSiblingFamilyKeys(enrollmentPlan.familyKeysByPlayerId);
+    if (siblingCandidates(after, enrollmentPlan.familyKeysByPlayerId).length > 0) setSiblingCheckOpen(true);
   }
 
   /** "Same player": the eval player takes the enrollment's name and details; the duplicate goes. */
@@ -810,6 +835,36 @@ export function PlayerDetailsScreen({
             );
           })}
 
+          {canRerank && siblingCands.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSiblingCheckOpen(true)}
+              style={{
+                font: 'inherit',
+                fontSize: 13,
+                fontWeight: 700,
+                minHeight: 36,
+                padding: '0 12px',
+                borderRadius: 999,
+                border: `1.5px solid ${S5_BRAND.warnOrange}`,
+                background: S5_BRAND.warnOrangeBg,
+                color: S5_BRAND.warnOrange,
+                cursor: 'pointer',
+              }}
+            >
+              Check siblings ({siblingCands.length})
+            </button>
+          )}
+          {canRerank && (
+            <button
+              type="button"
+              onClick={() => setLinkSiblingsOpen(true)}
+              style={{ font: 'inherit', fontSize: 13, fontWeight: 600, minHeight: 36, padding: '0 8px', border: 'none', background: 'transparent', color: S5_BRAND.navyDark, cursor: 'pointer' }}
+            >
+              + Link siblings
+            </button>
+          )}
+
           <input
             type="search"
             aria-label="Search players"
@@ -833,21 +888,6 @@ export function PlayerDetailsScreen({
             </span>
           )}
 
-          {adjustedCount > 0 && (
-            <span
-              style={{
-                marginLeft: 'auto',
-                fontSize: 13,
-                fontWeight: 600,
-                color: S5_BRAND.warnOrangeDark,
-                background: S5_BRAND.warnAmberPillBg,
-                padding: '6px 12px',
-                borderRadius: 999,
-              }}
-            >
-              {adjustedCount} {adjustedCount === 1 ? 'player moved by the commissioner' : 'players moved by the commissioner'}
-            </span>
-          )}
         </div>
 
         {/* Player Details table: the eval sheet's columns in the sheet's order; # and Player pinned. */}
@@ -1201,6 +1241,26 @@ export function PlayerDetailsScreen({
       </div>
 
       {/* Modals */}
+      {siblingCheckOpen && (
+        <SiblingCheckDialog
+          candidates={siblingCands}
+          playerById={storedById}
+          pending={status.importPlayers.pending}
+          onLink={(linkIds, notIds) => void saveSiblings(planSiblingLink(storedPlayers, linkIds, notIds))}
+          onNotRelated={(ids) => void saveSiblings(planNotSiblings(storedPlayers, ids))}
+          onClose={() => setSiblingCheckOpen(false)}
+        />
+      )}
+      {linkSiblingsOpen && (
+        <LinkSiblingsDialog
+          players={draftPool(storedPlayers)}
+          pending={status.importPlayers.pending}
+          onLink={async (ids) => {
+            if (await saveSiblings(planSiblingLink(storedPlayers, ids))) setLinkSiblingsOpen(false);
+          }}
+          onClose={() => setLinkSiblingsOpen(false)}
+        />
+      )}
       {editingPlayer && (
         <PlayerEditModal
           player={editingPlayer}

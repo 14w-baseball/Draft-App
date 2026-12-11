@@ -57,6 +57,62 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
   const coachLabel = (div: { config: { teams: Array<{ id: string; coaches: Array<{ lastName: string }> }> } }, teamId: string) =>
     div.config.teams.find((t) => t.id === teamId)!.coaches.map((c) => c.lastName).join('/');
 
+  it('the commissioner drags a coach’s kid to an empty round in its own column before the draft (M)', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    const kid = div.players.find((p) => !p.siblingGroupId)!;
+    div.preDraft = [{ slotKey: '3-team-1', round: 3, teamId: 'team-1', playerId: kid.id, by: MOCK_COMMISSIONER, at: 1 }];
+    act(() => backend.tick());
+
+    const board = screen.getByRole('region', { name: 'Draft board' });
+    const cell = board.querySelector('[data-slot="3-team-1"]') as HTMLElement;
+    expect(cell.textContent).toBe(kid.name);
+    expect(cell.getAttribute('draggable')).toBe('true');
+    const dataTransfer = { setData: () => {}, effectAllowed: '', dropEffect: '' };
+
+    fireEvent.dragStart(cell, { dataTransfer });
+    // Only empty cells in the kid's own column are drop spots.
+    expect(board.querySelector('[data-slot="6-team-1"]')!.getAttribute('data-drop-target')).toBe('true');
+    expect(board.querySelector('[data-slot="6-team-2"]')!.getAttribute('data-drop-target')).toBeNull();
+    expect(board.querySelector('[data-slot="3-team-1"]')!.getAttribute('data-drop-target')).toBeNull();
+
+    const target = board.querySelector('[data-slot="6-team-1"]') as HTMLElement;
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+
+    await waitFor(() => {
+      const placed = backend.draftSnapshot(MOCK_AAA_ID).derived!.board['6-team-1'];
+      expect(placed?.playerId).toBe(kid.id);
+    });
+    expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.board['3-team-1']).toBeUndefined();
+    // The kid's rank moved with them, the same as the pre-draft popup's round picker.
+    expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === kid.id)!.fullPoolProjectedRound).toBe(6);
+  });
+
+  it('lists each card’s kids in the same order as the coaches in its title (M)', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    const team = div.config.teams.find((t) => t.id === 'team-1')!;
+    team.coaches = [
+      { ...team.coaches[0], lastName: 'Zephyrine' },
+      { ...(team.coaches[1] ?? team.coaches[0]), lastName: 'Abernath', email: 'abernath.coach@example.com' },
+    ];
+    const [x, y] = div.players.filter((p) => !p.siblingGroupId);
+    x.name = 'Avery Abernath';
+    y.name = 'Blake Zephyrine';
+    div.preDraft = [
+      { slotKey: '2-team-1', round: 2, teamId: 'team-1', playerId: x.id, by: MOCK_COMMISSIONER, at: 1 },
+      { slotKey: '5-team-1', round: 5, teamId: 'team-1', playerId: y.id, by: MOCK_COMMISSIONER, at: 2 },
+    ];
+    act(() => backend.tick());
+    fireEvent.click(await screen.findByRole('button', { name: /Initiate pre-draft/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Pre-draft: coaches’ kids' });
+    const card = within(dialog).getByRole('region', { name: 'Zephyrine/Abernath' });
+    const text = card.textContent!;
+    expect(text.indexOf('Blake Zephyrine')).toBeGreaterThan(-1);
+    expect(text.indexOf('Blake Zephyrine')).toBeLessThan(text.indexOf('Avery Abernath'));
+  });
+
   it('lists every team in board order with its found kids unticked until confirmed, saves in one go after the practice-day confirm, moves one, and removes one by unticking', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     const div = backend.division(MOCK_AAA_ID)!;
@@ -225,6 +281,28 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(screenEl.style.overflow).toBe('hidden');
   });
 
+  it('before pre-draft starts shows no Round 1 order or numbers, only a pulsing Initiate pre-draft (M)', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    const saved = div.preDraft;
+    div.preDraft = [];
+    act(() => backend.tick());
+    expect(screen.queryByRole('region', { name: 'Round 1 order' })).toBeNull();
+    expect(document.querySelector('[data-round-pick]')).toBeNull();
+    expect(screen.queryByText('Pre-draft')).toBeNull(); // no big preview banner either
+    const bar = screen.getByRole('group', { name: 'Before the draft' });
+    const initiate = within(bar).getByRole('button', { name: 'Initiate pre-draft (0 placed)' });
+    expect(initiate.getAttribute('data-pulse')).toBe('true');
+    expect(within(bar).getByRole('button', { name: 'Start draft ›' })).toBeTruthy();
+
+    // Once a coach's kid is placed, the order and numbers appear and the pulse stops.
+    div.preDraft = saved;
+    act(() => backend.tick());
+    const line = await screen.findByRole('region', { name: 'Round 1 order' });
+    expect(within(line).getByRole('button', { name: /Initiate pre-draft \(\d+ placed\)/ }).getAttribute('data-pulse')).toBeNull();
+    expect(document.querySelector('[data-round-pick="1"]')).not.toBeNull();
+  });
+
   it('before the draft shows Round 1’s order and numbered Round 1 cells, with no one on the clock (M)', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     const line = await screen.findByRole('region', { name: 'Round 1 order' });
@@ -250,7 +328,7 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(screen.queryByRole('group', { name: 'Draft board actions' })).toBeNull();
   });
 
-  it('says Draft paused, not Pre-draft, after an emergency stop with live picks', async () => {
+  it('says Draft paused, not Pre-draft, after Pause draft with live picks; Restart draft resumes (M)', async () => {
     // Once picks exist only a league admin can stop the draft.
     const { backend } = renderLiveDraft({ signedInAs: MOCK_SUPER_ADMIN });
     const cmds = backend.draftCommands(MOCK_AAA_ID);
@@ -262,6 +340,12 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(await screen.findByText('Draft paused')).toBeTruthy();
     expect(screen.getByText('Picks resume when the draft restarts')).toBeTruthy();
     expect(screen.queryByText('Pre-draft')).toBeNull();
+    // Paused with picks: Restart draft, here and in the checklist (M).
+    expect(screen.getByText('The draft is paused. Restart draft picks up from the saved picks.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Restart draft ›' }));
+    const checklist = screen.getByRole('dialog', { name: 'Get ready to draft' });
+    expect(within(checklist).getByRole('button', { name: 'Restart draft' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Start draft/ })).toBeNull();
   });
 });
 
@@ -371,6 +455,13 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
       expect(latest.takenPlayerIds.has(conflicted.id)).toBe(true);
       expect(latest.lastLivePick?.conflictOverride).toBe(true);
     });
+    // The drafted kid's cell keeps a red outline for the practice-day conflict (M); other cells don't.
+    const slot = backend.draftSnapshot(MOCK_AAA_ID).derived!.lastLivePick!;
+    const cell = screen.getByRole('region', { name: 'Draft board' }).querySelector(`[data-slot="${slot.round}-${slot.teamId}"]`) as HTMLElement;
+    await waitFor(() => expect(cell.getAttribute('data-conflict')).toBe('true'));
+    expect(cell.style.boxShadow).toContain('rgb(220, 38, 38)'); // #DC2626
+    expect(cell.getAttribute('title')).toMatch(/^Can’t make \w+ practice$/);
+    expect(screen.getByRole('region', { name: 'Draft board' }).querySelectorAll('[data-conflict]')).toHaveLength(1);
   });
 
   it('rejects a stale conflict confirmation if the turn moved on and lets the commissioner dismiss the error', async () => {
@@ -511,8 +602,12 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
       expect(within(screen.getByRole('region', { name: 'Draft board' })).getByText('Cardinals')).toBeTruthy();
     });
 
+    // Live shows a pulsing green dot (M); offline replaces it.
+    expect(screen.getByRole('status').textContent).toBe('Live');
+    expect(screen.getByRole('status').querySelector('[data-live-dot="true"]')).toBeTruthy();
     act(() => backend.setOffline(true));
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Offline'));
+    expect(screen.getByRole('status').querySelector('[data-live-dot]')).toBeNull();
   });
 
   it('shows IntegrityBanner and disables drafting when integrityIssues exist during drafting', () => {
@@ -638,6 +733,10 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     // Pick 1/4: team 0 on clock (green), team 1 on deck, teams 2 & 3 trailing.
     const orderRegion = screen.getByRole('region', { name: 'Draft order' });
     expect(orderRegion.textContent).toContain('R1 · pick 1/4');
+    // The round and pick count stand out as a navy pill (M).
+    const pickCount = within(orderRegion).getByTestId('order-pick-count');
+    expect(pickCount.textContent).toBe('R1 · pick 1/4');
+    expect(pickCount.style.background).toBe('rgb(31, 58, 104)');
     expect(within(orderRegion).getByTestId('order-on-clock').textContent).toBe(`▶ ${labelOf(r1Order[0])} · on the clock`);
     expect(within(orderRegion).getByTestId('order-on-deck').textContent).toBe(`${labelOf(r1Order[1])} · on deck`);
     expect(orderRegion.textContent).toContain(labelOf(r1Order[2]));
@@ -673,7 +772,7 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     expect(within(bigOrder).getByTestId('order-overflow').textContent).toMatch(/^\+\d+$/);
   });
 
-  it('shows green next-pick cell and pick numbers 1..N in the current round only (skipping ★ coach’s kids and finished/future rounds)', async () => {
+  it('shows green next-pick cell and pick numbers 1..N in the current round only (skipping coach’s kids and finished/future rounds)', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting', teamCount: 4 });
     const div = backend.division(MOCK_AAA_ID)!;
     // Place a coach's kid on team-1 in Round 1 so team-1 skips R1 and R1 has 3 live picks (1, 2, 3).
@@ -697,16 +796,18 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
       expect(child.style.whiteSpace).toBe('nowrap');
       expect(child.style.overflow).toBe('hidden');
       expect(child.style.textOverflow).toBe('ellipsis');
+      expect(child.style.textTransform).toBe('uppercase'); // coach names in capitals (M)
     }
 
     const r1Order = [...snap().derived!.currentRoundOrder];
     expect(r1Order).toHaveLength(3);
     expect(r1Order).not.toContain('team-1');
 
-    // Coach's kid cell in R1 has ★ and NO pick number.
+    // Coach's kid cell in R1 shows just the name (no ★) and NO pick number; it can't be dragged once drafting.
     const kidCell = board.querySelector('[data-slot="1-team-1"]')!;
-    expect(kidCell.textContent).toContain(`★ ${r1Kid.name}`);
+    expect(kidCell.textContent).toBe(r1Kid.name);
     expect(kidCell.getAttribute('data-round-pick')).toBeNull();
+    expect(kidCell.getAttribute('draggable')).toBeNull();
 
     // Next pick cell (pick #1) is green with number 1; upcoming R1 cells have 2 and 3.
     const firstCell = board.querySelector(`[data-slot="1-${r1Order[0]}"]`) as HTMLElement;
@@ -716,8 +817,17 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     expect(firstCell.style.boxShadow).toContain('rgb(22, 163, 74)'); // #16A34A
     expect((firstCell.firstElementChild as HTMLElement).style.background).toBe('rgb(22, 163, 74)');
     expect(firstCell.textContent).toBe('1');
+    // The on-the-clock team's coaches light up green too (M); no one else's.
+    const onClockCoaches = board.querySelector(`[data-team-coaches="${r1Order[0]}"]`) as HTMLElement;
+    expect(onClockCoaches.getAttribute('data-on-clock')).toBe('true');
+    expect(onClockCoaches.style.background).toBe('rgb(22, 163, 74)');
+    expect(board.querySelectorAll('[data-team-coaches][data-on-clock]')).toHaveLength(1);
 
     expect(board.querySelector(`[data-slot="1-${r1Order[1]}"]`)!.getAttribute('data-round-pick')).toBe('2');
+    // Upcoming numbers pop (M): white circle, navy ring and number.
+    const upcomingPill = board.querySelector(`[data-slot="1-${r1Order[1]}"]`)!.firstElementChild as HTMLElement;
+    expect(upcomingPill.style.color).toBe('rgb(31, 58, 104)'); // BRAND.navy
+    expect(upcomingPill.style.border).toContain('rgb(31, 58, 104)');
     expect(board.querySelector(`[data-slot="1-${r1Order[2]}"]`)!.getAttribute('data-round-pick')).toBe('3');
     // Future round (R2) has NO pick numbers.
     expect(board.querySelector('[data-round="2"] [data-round-pick]')).toBeNull();
