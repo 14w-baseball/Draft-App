@@ -225,6 +225,28 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(screenEl.style.overflow).toBe('hidden');
   });
 
+  it('before pre-draft starts shows no Round 1 order or numbers, only a pulsing Initiate pre-draft (M)', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    const saved = div.preDraft;
+    div.preDraft = [];
+    act(() => backend.tick());
+    expect(screen.queryByRole('region', { name: 'Round 1 order' })).toBeNull();
+    expect(document.querySelector('[data-round-pick]')).toBeNull();
+    expect(screen.queryByText('Pre-draft')).toBeNull(); // no big preview banner either
+    const bar = screen.getByRole('group', { name: 'Before the draft' });
+    const initiate = within(bar).getByRole('button', { name: 'Initiate pre-draft (0 placed)' });
+    expect(initiate.getAttribute('data-pulse')).toBe('true');
+    expect(within(bar).getByRole('button', { name: 'Start draft ›' })).toBeTruthy();
+
+    // Once a coach's kid is placed, the order and numbers appear and the pulse stops.
+    div.preDraft = saved;
+    act(() => backend.tick());
+    const line = await screen.findByRole('region', { name: 'Round 1 order' });
+    expect(within(line).getByRole('button', { name: /Initiate pre-draft \(\d+ placed\)/ }).getAttribute('data-pulse')).toBeNull();
+    expect(document.querySelector('[data-round-pick="1"]')).not.toBeNull();
+  });
+
   it('before the draft shows Round 1’s order and numbered Round 1 cells, with no one on the clock (M)', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     const line = await screen.findByRole('region', { name: 'Round 1 order' });

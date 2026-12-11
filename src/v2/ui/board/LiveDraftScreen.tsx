@@ -265,14 +265,22 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   // Before the draft (or stopped): Start draft lives here, on the board (M).
   const showPreDraftBar = isCommissionerMode && (config.phase === 'setup' || config.phase === 'review');
   const isLiveOrderBar = config.phase === 'drafting' && !isComplete && nextTurn !== null;
+  const preDraftCount = Object.values(derived.board).filter((e) => e.source === 'pre_draft').length;
+  // No order before pre-draft starts (M): until a coach's kid is placed every team ties at 0, so
+  // the board shows no Round 1 order or numbers, only the pulsing Initiate pre-draft.
+  const awaitingPreDraft = isPreview && !hasLivePicks && preDraftCount === 0;
   // Before the draft, everyone sees Round 1's order (coach names) and numbered Round 1 cells (M).
-  const isRoundOnePreview = isPreview && derived.currentRound === 1 && derived.currentRoundOrder.length > 0;
+  const isRoundOnePreview = isPreview && !awaitingPreDraft && derived.currentRound === 1 && derived.currentRoundOrder.length > 0;
   // Before the first pick, Initiate pre-draft and Start draft sit at the end of the Round 1 order
   // line, so the board moves up (M). A stopped draft keeps its own bar with the note.
   const preDraftInOrderLine = showPreDraftBar && isRoundOnePreview && !hasLivePicks;
-  const preDraftCount = Object.values(derived.board).filter((e) => e.source === 'pre_draft').length;
   const initiatePreDraftBtn = (
-    <button type="button" onClick={() => setCoachKidsOpen(true)} style={smallActionBtnStyle}>
+    <button
+      type="button"
+      onClick={() => setCoachKidsOpen(true)}
+      data-pulse={awaitingPreDraft ? 'true' : undefined}
+      style={awaitingPreDraft ? pulsePillStyle : smallActionBtnStyle}
+    >
       Initiate pre-draft ({preDraftCount} placed)
     </button>
   );
@@ -359,6 +367,14 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             upcomingTeamIds={derived.upcomingTeamIds}
             teamLabel={(teamId) => teamBannerName(columnByTeamId.get(teamId))}
           />
+        ) : awaitingPreDraft ? (
+          showPreDraftBar ? (
+            <span role="group" aria-label="Before the draft" style={{ flex: '1 1 560px', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
+              <style>{PULSE_KEYFRAMES}</style>
+              {initiatePreDraftBtn}
+              {startDraftBtn}
+            </span>
+          ) : null
         ) : isRoundOnePreview ? (
           <RoundOrderLine
             preview
@@ -495,7 +511,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         )}
       </header>
 
-      {showPreDraftBar && !preDraftInOrderLine && (
+      {showPreDraftBar && !preDraftInOrderLine && !awaitingPreDraft && (
         <section
           aria-label="Before the draft"
           style={{
@@ -854,6 +870,24 @@ const tabRowBtnStyle = {
   color: BRAND.ink,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
+} as const;
+
+/** Slow blue pulse on Initiate pre-draft until the first coach's kid is placed (M). Still for reduced motion. */
+const PULSE_KEYFRAMES = `@keyframes predraftPulse{0%,100%{box-shadow:0 0 0 0 rgba(37,99,235,.55)}50%{box-shadow:0 0 0 10px rgba(37,99,235,0)}}
+[data-pulse="true"]{animation:predraftPulse 2.4s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){[data-pulse="true"]{animation:none}}`;
+
+const pulsePillStyle = {
+  font: 'inherit',
+  fontSize: 13,
+  fontWeight: 700,
+  minHeight: 36,
+  padding: '0 16px',
+  borderRadius: 999,
+  border: '1.5px solid #2563EB',
+  background: '#2563EB',
+  color: '#FFFFFF',
+  cursor: 'pointer',
 } as const;
 
 const smallActionBtnStyle = {
