@@ -778,9 +778,9 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     expect(board.querySelectorAll('[data-team-coaches][data-on-clock]')).toHaveLength(1);
 
     expect(board.querySelector(`[data-slot="1-${r1Order[1]}"]`)!.getAttribute('data-round-pick')).toBe('2');
-    // Upcoming numbers pop (M): navy circle, white number.
+    // Upcoming numbers pop (M): light blue circle, white number.
     const upcomingPill = board.querySelector(`[data-slot="1-${r1Order[1]}"]`)!.firstElementChild as HTMLElement;
-    expect(upcomingPill.style.background).toBe('rgb(31, 58, 104)'); // BRAND.navy
+    expect(upcomingPill.style.background).toBe('rgb(91, 141, 239)'); // #5B8DEF
     expect(upcomingPill.style.color).toBe('rgb(255, 255, 255)');
     expect(board.querySelector(`[data-slot="1-${r1Order[2]}"]`)!.getAttribute('data-round-pick')).toBe('3');
     // Future round (R2) has NO pick numbers.
