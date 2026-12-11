@@ -197,10 +197,10 @@ export function StageTracker(props: StageTrackerProps) {
           pending={pending}
           onFix={() => setConfirmMissing(false)}
           onContinue={async () => {
+            // Close first; a refusal shows beside the tracker like any other action's.
+            setConfirmMissing(false);
             setError(null);
-            const err = await props.onSetSetupStep(3);
-            setError(err);
-            if (!err) setConfirmMissing(false);
+            setError(await props.onSetSetupStep(3));
           }}
         />
       )}
