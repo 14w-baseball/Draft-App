@@ -540,6 +540,86 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(pool().find((p) => p.id === renamed.id)!.rawOverall).not.toBeNull();
     expect(screen.queryByRole('button', { name: /Check names/ })).toBeNull();
   });
+  it('Check siblings after enrollment: same parent email or last name, Link and Not related; + Link siblings for misses (M)', async () => {
+    let sheet: string[][] = [];
+    const { backend } = renderDetails({ phase: 'setup', coachesCanView: false, readSpreadsheet: async () => sheet });
+    const div = backend.division(MOCK_AAA_ID)!;
+    // Synthetic names only. Unique last names everywhere except the kids under test.
+    div.players.forEach((p, i) => (p.name = `Kid${i} Uniq${String.fromCharCode(65 + i)}lastname`));
+    const [a, b, c, d, e, f] = div.players;
+    a.name = 'Avery Quillon';
+    b.name = 'Blake Quillon';
+    c.name = 'Casey Wrenfield';
+    d.name = 'Drew Pemberly';
+    backend.tick();
+    sheet = [
+      'Player First Name,Player Last Name,Division Name,Parent 1 Email',
+      ...div.players.map((p, i) => {
+        const [first, ...last] = p.name.split(' ');
+        const email = p.id === c.id || p.id === d.id ? 'shared.parent@example.com' : `parent${i}@example.com`;
+        return `${first},${last.join(' ')},AAA,${email}`;
+      }),
+    ].map((r) => r.split(','));
+
+    fireEvent.change(screen.getByLabelText('Upload enrollment spreadsheet'), { target: { files: [new File(['x'], 'enrollment.csv')] } });
+    const preview = await screen.findByRole('region', { name: 'Enrollment preview' });
+    fireEvent.click(within(preview).getByRole('button', { name: 'Apply enrollment' }));
+
+    // The check opens by itself: the parent-email family first, then the last-name one.
+    const dialog = await screen.findByRole('dialog', { name: 'Check siblings' });
+    const cards = within(dialog).getAllByRole('group');
+    expect(cards.map((g) => g.getAttribute('aria-label'))).toEqual(['Casey Wrenfield, Drew Pemberly', 'Avery Quillon, Blake Quillon']);
+    expect(cards[0].textContent).toContain('SAME PARENT EMAIL');
+    expect(cards[1].textContent).toContain('SAME LAST NAME');
+    // Same parent email starts ticked; same last name starts unticked, to confirm kid by kid.
+    expect(within(cards[0]).getAllByRole('checkbox').map((b) => (b as HTMLInputElement).checked)).toEqual([true, true]);
+    expect(within(cards[1]).getAllByRole('checkbox').map((b) => (b as HTMLInputElement).checked)).toEqual([false, false]);
+    expect((within(cards[1]).getByRole('button', { name: 'Tick 2 or more to link' }) as HTMLButtonElement).disabled).toBe(true);
+    // Emails are never stored.
+    expect(JSON.stringify(backend.division(MOCK_AAA_ID)!.players)).not.toMatch(/example\.com|familyKeys/);
+
+    const stored = (id: string) => backend.division(MOCK_AAA_ID)!.players.find((p) => p.id === id)!;
+    fireEvent.click(within(cards[0]).getByRole('button', { name: 'Link 2 as siblings' }));
+    await waitFor(() => expect(stored(c.id).siblingGroupId).toBeTruthy());
+    expect(stored(d.id).siblingGroupId).toBe(stored(c.id).siblingGroupId);
+
+    fireEvent.click(within(within(dialog).getByRole('group', { name: 'Avery Quillon, Blake Quillon' })).getByRole('button', { name: 'Not related' }));
+    await waitFor(() => expect(stored(a.id).notSiblingOf).toEqual([b.id]));
+    expect(stored(a.id).siblingGroupId).toBeUndefined();
+    await waitFor(() => expect(within(dialog).getByRole('status').textContent).toContain('Nothing left to check'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('button', { name: /Check siblings/ })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Siblings 2' })).toBeTruthy());
+
+    // + Link siblings: for kids the app can't find (different last names, no shared email).
+    fireEvent.click(screen.getByRole('button', { name: '+ Link siblings' }));
+    const link = screen.getByRole('dialog', { name: 'Link siblings' });
+    const find = within(link).getByLabelText('Find a player');
+    fireEvent.change(find, { target: { value: e.name.slice(0, 6) } });
+    fireEvent.click(within(link).getByRole('option', { name: `+ ${e.name}` }));
+    fireEvent.change(find, { target: { value: f.name.slice(0, 6) } });
+    fireEvent.click(within(link).getByRole('option', { name: `+ ${f.name}` }));
+    fireEvent.click(within(link).getByRole('button', { name: 'Link 2 as siblings' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Link siblings' })).toBeNull());
+    expect(stored(e.id).siblingGroupId).toBeTruthy();
+    expect(stored(f.id).siblingGroupId).toBe(stored(e.id).siblingGroupId);
+    expect(screen.getByRole('button', { name: 'Siblings 4' })).toBeTruthy();
+  });
+
+  it('Check siblings finds same last names across eval sheets without enrollment (M)', () => {
+    renderDetails({
+      mutate: (fx) => {
+        fx.players.forEach((p, i) => (p.name = `Kid${i} Uniq${String.fromCharCode(65 + i)}lastname`));
+        fx.players[0].name = 'Avery Quillon';
+        fx.players[5].name = 'Blake Quillon';
+        fx.players[5].evalSeasonId = '2026_FALL';
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Check siblings (1)' }));
+    const dialog = screen.getByRole('dialog', { name: 'Check siblings' });
+    expect(within(dialog).getByRole('group', { name: 'Avery Quillon, Blake Quillon' })).toBeTruthy();
+  });
+
   it('smart search: tags, pitching, rounds, days, scores and notes combine (M)', async () => {
     const { backend } = renderDetails();
     const div = backend.division(MOCK_AAA_ID)!;

@@ -96,6 +96,8 @@ export interface Player {
   enrolled?: boolean;
   /** Eval players the commissioner said are not this enrolled kid (dismissed name checks). */
   notSameAs?: string[];
+  /** Kids the commissioner marked "Not related" in Check siblings; never suggested as siblings again. */
+  notSiblingOf?: string[];
 }
 
 /** A player with every derived score. Computed fresh from the full pool; never stored. */

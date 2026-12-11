@@ -105,8 +105,12 @@ export function mergeSeasonEvals(
     const prevOrder = prev.evalSeasonId ? seasonOrder(prev.evalSeasonId) : Number.NEGATIVE_INFINITY;
     if (prevOrder > order) {
       keptNewer++;
+      const kept: Player = { ...prev };
       // On a post-season sheet means returning, even when newer pre-season scores are already loaded.
-      if (season.preSeason === false && prev.newToDivision) out.push(clean({ ...prev, newToDivision: false }));
+      if (season.preSeason === false && prev.newToDivision) kept.newToDivision = false;
+      // Newer scores stay, but a sibling group this sheet marks still applies.
+      if (!prev.siblingGroupId && groupFor(p)) kept.siblingGroupId = groupFor(p);
+      if (kept.newToDivision !== prev.newToDivision || kept.siblingGroupId !== prev.siblingGroupId) out.push(clean(kept));
       continue;
     }
     updated++;

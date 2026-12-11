@@ -169,6 +169,8 @@ export interface EnrollmentPlan {
   notEnrolled: Player[];
   /** Enrollment rows for other divisions (not imported here). */
   otherDivisions: number;
+  /** Parent-email keys per player id, for Check siblings. In memory only; never stored. */
+  familyKeysByPlayerId: Map<string, string[]>;
 }
 
 export interface PlanEnrollmentOptions {
@@ -202,6 +204,10 @@ export function planEnrollment(
   let matched = 0;
   let added = 0;
   const usedIds = new Set(existing.map((p) => p.id));
+  const familyKeysByPlayerId = new Map<string, string[]>();
+  const keepFamily = (id: string, r: EnrollmentRecord) => {
+    if (r.familyKeys?.length) familyKeysByPlayerId.set(id, [...r.familyKeys]);
+  };
 
   for (const r of mine) {
     const key = enrollmentNameKey(r.name);
@@ -216,6 +222,7 @@ export function planEnrollment(
     if (hit) {
       matchedIds.add(hit.id);
       matched++;
+      keepFamily(hit.id, r);
       const next: Player = { ...hit, ...details };
       if (!samePlayer(hit, next)) out.push(next);
       continue;
@@ -224,6 +231,7 @@ export function planEnrollment(
     while (usedIds.has(id)) id = generateId();
     usedIds.add(id);
     added++;
+    keepFamily(id, r);
     out.push({
       id,
       name: r.name.trim(),
@@ -255,7 +263,15 @@ export function planEnrollment(
     if (p.enrolled !== false) out.push({ ...p, enrolled: false });
   }
 
-  return { players: out, enrolled: mine.length, matched, added, notEnrolled, otherDivisions: records.length - mine.length };
+  return {
+    players: out,
+    enrolled: mine.length,
+    matched,
+    added,
+    notEnrolled,
+    otherDivisions: records.length - mine.length,
+    familyKeysByPlayerId,
+  };
 }
 
 function samePlayer(a: Player, b: Player): boolean {
