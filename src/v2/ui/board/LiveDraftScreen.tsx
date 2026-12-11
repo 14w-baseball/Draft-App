@@ -309,6 +309,19 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     else if (res.warnings.length > 0) setPickWarnings([...res.warnings]);
   };
 
+  // A drafted or placed kid who can't make their team's practice day keeps a red outline (M).
+  const conflictDayBySlot = new Map<string, DayOfWeek>();
+  {
+    const poolById = new Map(derived.pool.map((p) => [p.id, p]));
+    for (const entry of Object.values(derived.board)) {
+      const team = columnByTeamId.get(entry.teamId)?.team;
+      const kid = poolById.get(entry.playerId);
+      if (!team || !kid) continue;
+      const day = getPracticeConflicts([team.practiceDay], kid.unavailableDays)[0];
+      if (day) conflictDayBySlot.set(entry.slotKey, day);
+    }
+  }
+
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
   const undoDisabled = !derived.canUndo || status.undoLastPick.pending;
@@ -639,6 +652,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           highlightedTeamId={highlightedTeamId}
           tintHighlightedColumn={!isCommissionerMode}
           onMoveCoachKid={canDragCoachKids ? (id, r) => void moveCoachKid(id, r) : undefined}
+          conflictDayBySlot={conflictDayBySlot}
         />
 
         <AvailablePlayersPanel

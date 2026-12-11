@@ -212,7 +212,7 @@ export function RoundOrderLine({
           flexShrink: 0,
         }}
       >
-        {preview ? upcomingLabels[0] : `▶ ${upcomingLabels[0]} · on the clock`}
+        {preview ? caps(upcomingLabels[0]) : <>▶ {caps(upcomingLabels[0])} · on the clock</>}
       </span>
 
       {isLastPickOfRound ? (
@@ -246,7 +246,7 @@ export function RoundOrderLine({
                 flexShrink: 0,
               }}
             >
-              {preview ? upcomingLabels[1] : `${upcomingLabels[1]} · on deck`}
+              {preview ? caps(upcomingLabels[1]) : <>{caps(upcomingLabels[1])} · on deck</>}
             </span>
           )}
           {upcomingLabels.slice(2, visibleCount).map((label, i) => (
@@ -257,7 +257,7 @@ export function RoundOrderLine({
               }}
               style={plainChipStyle}
             >
-              {label}
+              {caps(label)}
             </span>
           ))}
           {hiddenCount > 0 && (
@@ -287,3 +287,8 @@ const plainChipStyle = {
   fontWeight: 500,
   flexShrink: 0,
 } as const;
+
+/** Coach names in capitals (M); the text itself is unchanged. */
+function caps(label: string) {
+  return <span style={{ textTransform: 'uppercase' }}>{label}</span>;
+}

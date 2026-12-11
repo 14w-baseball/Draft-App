@@ -89,6 +89,30 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === kid.id)!.fullPoolProjectedRound).toBe(6);
   });
 
+  it('lists each card’s kids in the same order as the coaches in its title (M)', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    const team = div.config.teams.find((t) => t.id === 'team-1')!;
+    team.coaches = [
+      { ...team.coaches[0], lastName: 'Zephyrine' },
+      { ...(team.coaches[1] ?? team.coaches[0]), lastName: 'Abernath', email: 'abernath.coach@example.com' },
+    ];
+    const [x, y] = div.players.filter((p) => !p.siblingGroupId);
+    x.name = 'Avery Abernath';
+    y.name = 'Blake Zephyrine';
+    div.preDraft = [
+      { slotKey: '2-team-1', round: 2, teamId: 'team-1', playerId: x.id, by: MOCK_COMMISSIONER, at: 1 },
+      { slotKey: '5-team-1', round: 5, teamId: 'team-1', playerId: y.id, by: MOCK_COMMISSIONER, at: 2 },
+    ];
+    act(() => backend.tick());
+    fireEvent.click(await screen.findByRole('button', { name: /Initiate pre-draft/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Pre-draft: coaches’ kids' });
+    const card = within(dialog).getByRole('region', { name: 'Zephyrine/Abernath' });
+    const text = card.textContent!;
+    expect(text.indexOf('Blake Zephyrine')).toBeGreaterThan(-1);
+    expect(text.indexOf('Blake Zephyrine')).toBeLessThan(text.indexOf('Avery Abernath'));
+  });
+
   it('lists every team in board order with its found kids unticked until confirmed, saves in one go after the practice-day confirm, moves one, and removes one by unticking', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     const div = backend.division(MOCK_AAA_ID)!;
@@ -425,6 +449,13 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
       expect(latest.takenPlayerIds.has(conflicted.id)).toBe(true);
       expect(latest.lastLivePick?.conflictOverride).toBe(true);
     });
+    // The drafted kid's cell keeps a red outline for the practice-day conflict (M); other cells don't.
+    const slot = backend.draftSnapshot(MOCK_AAA_ID).derived!.lastLivePick!;
+    const cell = screen.getByRole('region', { name: 'Draft board' }).querySelector(`[data-slot="${slot.round}-${slot.teamId}"]`) as HTMLElement;
+    await waitFor(() => expect(cell.getAttribute('data-conflict')).toBe('true'));
+    expect(cell.style.boxShadow).toContain('rgb(220, 38, 38)'); // #DC2626
+    expect(cell.getAttribute('title')).toMatch(/^Can’t make \w+ practice$/);
+    expect(screen.getByRole('region', { name: 'Draft board' }).querySelectorAll('[data-conflict]')).toHaveLength(1);
   });
 
   it('rejects a stale conflict confirmation if the turn moved on and lets the commissioner dismiss the error', async () => {
@@ -751,6 +782,7 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
       expect(child.style.whiteSpace).toBe('nowrap');
       expect(child.style.overflow).toBe('hidden');
       expect(child.style.textOverflow).toBe('ellipsis');
+      expect(child.style.textTransform).toBe('uppercase'); // coach names in capitals (M)
     }
 
     const r1Order = [...snap().derived!.currentRoundOrder];

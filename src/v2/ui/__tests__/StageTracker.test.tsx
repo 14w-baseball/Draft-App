@@ -135,16 +135,17 @@ describe('StageTracker: thin, not clickable, Next to move on (M)', () => {
     expect(backend.division(MOCK_AAA_ID)!.config.coachesCanView).toBe(false);
   });
 
-  it('stage 6: Stop draft while live; a league admin gets Emergency stop once picks exist', async () => {
+  it('stage 6: the steps go away once the draft starts; Stop draft stays (a league admin keeps it once picks exist)', async () => {
     const { backend } = renderTracker({ signedInAs: MOCK_SUPER_ADMIN, phase: 'review', coachesCanView: true });
     const cmd = backend.draftCommands(MOCK_AAA_ID);
     await cmd.startDraft();
-    await waitFor(() => expect(current()).toBe('6. Draft'));
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Draft stages' })).toBeNull());
     expect(buttons()).toEqual(['Stop draft']);
     await cmd.makePick(backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers[0].id, { conflictOverride: true });
-    await clickWhenReady('Emergency stop draft');
+    expect(screen.queryByRole('button', { name: /Emergency/ })).toBeNull();
+    await clickWhenReady('Stop draft');
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.phase).not.toBe('drafting'));
-    expect(current()).toBe('6. Draft');
+    expect(screen.queryByRole('list', { name: 'Draft stages' })).toBeNull();
   });
 
   it('coaches: no tracker, only when suggestions close, and nothing once locked', () => {

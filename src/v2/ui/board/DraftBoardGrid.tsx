@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { makeSlotKey, type BoardEntry, type NextTurn } from '../../core';
+import { formatDayShort, makeSlotKey, type BoardEntry, type DayOfWeek, type NextTurn } from '../../core';
 import type { TeamColumn } from '../../state';
 import { BRAND } from '../shared/theme';
 
@@ -21,6 +21,8 @@ export interface DraftBoardGridProps {
    * Omit to turn dragging off.
    */
   onMoveCoachKid?: (playerId: string, toRound: number) => void;
+  /** Filled cells whose kid can't make the team's practice day, with that day: red outline (M). */
+  conflictDayBySlot?: ReadonlyMap<string, DayOfWeek>;
 }
 
 interface DragKid {
@@ -44,7 +46,8 @@ function coachHeaderLines(col: TeamColumn): string[] {
  * Spreadsheet-style Live Draft Board Grid (`docs/mocks/redesign/draft-board-live.png`):
  * - Teams as columns, rounds as rows
  * - Header rows top-to-bottom: "Practice" + uppercase day -> Team N (or team name) -> centered 1- or 2-line coach last names
- * - The on-the-clock team's coach names header turns solid green with white text
+ * - A filled cell whose kid can't make the team's practice day keeps a red outline
+ * - Coach names in capitals; the on-the-clock team's coach names header turns solid green with white text
  * - Current round row shows live pick numbers 1..N (white circle, navy ring and number, navy corner number once picked, green on next pick; no number on coach's kids)
  * - Before the draft, a coach's kid (light blue cell) can be dragged to an empty round in its own column
  * - Finished and future rounds display player names only (zero scores, pick numbers, or team totals; D17)
@@ -60,6 +63,7 @@ export function DraftBoardGrid({
   highlightedTeamId,
   tintHighlightedColumn = false,
   onMoveCoachKid,
+  conflictDayBySlot,
 }: DraftBoardGridProps) {
   const [dragKid, setDragKid] = useState<DragKid | null>(null);
   const [overSlot, setOverSlot] = useState<string | null>(null);
@@ -217,6 +221,7 @@ export function DraftBoardGrid({
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
+                        textTransform: 'uppercase',
                       }}
                     >
                       {line}
@@ -271,6 +276,7 @@ export function DraftBoardGrid({
                 const isDropTarget =
                   dragKid !== null && !entry && dragKid.teamId === col.team.id && dragKid.round !== round;
                 const isOver = isDropTarget && overSlot === slotKey;
+                const conflictDay = entry ? conflictDayBySlot?.get(slotKey) : undefined;
                 const cellBg = isOver
                   ? BRAND.navyHighlight
                   : isOnClockCell
@@ -288,8 +294,11 @@ export function DraftBoardGrid({
                     data-on-clock={isOnClockCell ? 'true' : undefined}
                     data-round-pick={roundPickNum !== null ? String(roundPickNum) : undefined}
                     data-drop-target={isDropTarget ? 'true' : undefined}
+                    data-conflict={conflictDay ? 'true' : undefined}
                     title={
-                      isCoachKid
+                      conflictDay
+                        ? `Can’t make ${formatDayShort(conflictDay)} practice`
+                        : isCoachKid
                         ? canDragKid
                           ? 'Coach’s kid · drag to another round'
                           : 'Coach’s kid · follows the ranking'
@@ -339,6 +348,8 @@ export function DraftBoardGrid({
                       background: cellBg,
                       boxShadow: isOnClockCell
                         ? 'inset 0 0 0 2px #16A34A'
+                        : conflictDay
+                          ? `inset 0 0 0 2px ${BRAND.warnRedBright}`
                         : isDropTarget
                           ? `inset 0 0 0 ${isOver ? 2 : 1}px ${isOver ? BRAND.navy : BRAND.borderStrong}`
                           : 'none',

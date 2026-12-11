@@ -583,7 +583,11 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     await waitFor(() => expect(stored(c.id).siblingGroupId).toBeTruthy());
     expect(stored(d.id).siblingGroupId).toBe(stored(c.id).siblingGroupId);
 
-    fireEvent.click(within(within(dialog).getByRole('group', { name: 'Avery Quillon, Blake Quillon' })).getByRole('button', { name: 'Not related' }));
+    // Wait for the Link save to finish (buttons are disabled while it's pending).
+    const notRelated = () =>
+      within(within(dialog).getByRole('group', { name: 'Avery Quillon, Blake Quillon' })).getByRole('button', { name: 'Not related' }) as HTMLButtonElement;
+    await waitFor(() => expect(notRelated().disabled).toBe(false));
+    fireEvent.click(notRelated());
     await waitFor(() => expect(stored(a.id).notSiblingOf).toEqual([b.id]));
     expect(stored(a.id).siblingGroupId).toBeUndefined();
     await waitFor(() => expect(within(dialog).getByRole('status').textContent).toContain('Nothing left to check'));
