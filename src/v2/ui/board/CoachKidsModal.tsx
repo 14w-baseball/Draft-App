@@ -34,15 +34,17 @@ interface KidRow {
   slotKey?: string;
   round: number;
   isSibling: boolean;
+  /** Suggestions only: the coach's last name or "coach email" the kid matched on. */
+  matchedOn?: string;
   /** Other teams this kid also matches (suggestions only). */
   alsoTeams: string[];
 }
 
 /**
  * Board set up: coaches' kids (M). One list, one card per team in board column order. Each card
- * shows the kids found by the coach's last name or email (ticked = goes on the board on Save) and
- * the kids already on the board, and highlights the team when it has fewer than
- * {@link COACH_KIDS_PER_TEAM}. A kid matching more than one team starts unticked ("pick one").
+ * shows the kids found by the coach's last name or email and the kids already on the board, and
+ * highlights the team when it has fewer than {@link COACH_KIDS_PER_TEAM}. Found kids always start
+ * unticked: the commissioner confirms each one with the coaches (ticked = goes on the board on Save).
  * Kids follow the ranking: moving a placed kid's round re-ranks them there.
  */
 export function CoachKidsModal({
@@ -73,7 +75,7 @@ export function CoachKidsModal({
   const suggestions = useMemo(
     () =>
       suggestCoachKids(derived.pool, config.teams, config.rounds, derived.board, derived.takenPlayerIds).flatMap((s) =>
-        s.players.map((x) => ({ teamId: s.teamId, playerId: x.player.id, isSibling: x.isSiblingOfMatch })),
+        s.players.map((x) => ({ teamId: s.teamId, playerId: x.player.id, isSibling: x.isSiblingOfMatch, matchedOn: x.matchedOn })),
       ),
     [derived, config.teams, config.rounds],
   );
@@ -103,6 +105,7 @@ export function CoachKidsModal({
       kind: 'suggested' as const,
       round: projected(s.playerId),
       isSibling: s.isSibling,
+      matchedOn: s.matchedOn,
       alsoTeams: (teamsByPlayer.get(s.playerId) ?? []).filter((t) => t !== s.teamId),
     })),
     ...added.map((m) => ({
@@ -115,8 +118,8 @@ export function CoachKidsModal({
       alsoTeams: [],
     })),
   ];
-  // Placed and hand-picked kids start ticked; a suggestion starts ticked only when it matches one team.
-  const defaultTicked = (r: KidRow) => r.kind !== 'suggested' || r.alsoTeams.length === 0;
+  // Placed and hand-picked kids start ticked; a found kid is never ticked until the commissioner confirms (M).
+  const defaultTicked = (r: KidRow) => r.kind !== 'suggested';
   const isTicked = (r: KidRow) => tickOverride.get(r.key) ?? defaultTicked(r);
   const setTicked = (r: KidRow, on: boolean) =>
     setTickOverride((prev) => {
@@ -167,12 +170,16 @@ export function CoachKidsModal({
     setNote(null);
     for (const r of toRemove) {
       if (!report(await removePreDraft(r.slotKey!))) return;
-      // Off the board, the kid is suggested again by name: keep them unticked (agy #56).
-      setTickOverride((prev) => new Map(prev).set(`suggested:${r.teamId}:${r.playerId}`, false));
+      // Off the board, the kid is found again by name and starts unticked: drop any old tick (agy #56).
+      setTickOverride((prev) => {
+        const next = new Map(prev);
+        next.delete(`suggested:${r.teamId}:${r.playerId}`);
+        return next;
+      });
     }
     if (toPlace.length > 0 && !report(await placeCoachKids(toPlace))) return;
-    // Keep the commissioner's "not this kid" unticks; drop the rest (they are on the board now).
-    setTickOverride((prev) => new Map([...prev].filter(([k, on]) => !on && k.startsWith('suggested:'))));
+    // Everything ticked is on the board now; found kids go back to unticked.
+    setTickOverride(new Map());
     setAdded([]);
     setNote((n) => n ?? 'Saved.');
   }
@@ -232,8 +239,8 @@ export function CoachKidsModal({
           </span>
         </div>
         <span style={{ fontSize: 12.5, color: BRAND.inkMuted }}>
-          Ticked = on the board when you Save. Found by the coach’s last name or email: untick any that aren’t a coach’s
-          kid, tick a “pick one” kid on the right team, and add anyone missing.
+          Kids found by the coach’s last name or email start unticked. Confirm each one with the coaches, tick them, and
+          add anyone missing. Ticked = on the board when you Save.
         </span>
 
         {error && (
@@ -298,6 +305,9 @@ export function CoachKidsModal({
                         <span style={{ fontSize: 14, minWidth: 0, color: ticked ? BRAND.ink : BRAND.inkMuted, fontWeight: ticked ? 600 : 400 }}>
                           {name}
                           {r.isSibling && <span style={sibTag}>SIB</span>}
+                          {r.matchedOn && (
+                            <span style={{ color: BRAND.inkMuted, fontSize: 12, fontWeight: 400 }}> · matches {r.matchedOn}</span>
+                          )}
                           {day && (
                             <span style={{ color: BRAND.warnOrange, fontSize: 12, fontWeight: 700 }}>
                               {' '}

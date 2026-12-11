@@ -18,6 +18,8 @@ export interface CoachKidSuggestion {
     suggestedRound: number;
     slotKey: string;
     isSiblingOfMatch: boolean;
+    /** Why this player matched: the coach's last name, "coach email", or '' for a sibling. */
+    matchedOn: string;
   }>;
 }
 
@@ -91,6 +93,7 @@ export function suggestCoachKids(
 
     const matchedIds = new Set<string>();
     const matchReasons: string[] = [];
+    const matchedOn = new Map<string, string>();
 
     for (const player of available) {
       const pLasts = playerLastNameTokens(player.name);
@@ -100,11 +103,13 @@ export function suggestCoachKids(
         if (c.norm.length >= 2 && pLasts.includes(c.norm)) {
           matchedIds.add(player.id);
           matchReasons.push(`last name "${c.raw}"`);
+          matchedOn.set(player.id, c.raw);
           break;
         }
         if (pLasts.some((pl) => pl.length >= 3 && c.emailToks.includes(pl))) {
           matchedIds.add(player.id);
           matchReasons.push(`coach email`);
+          matchedOn.set(player.id, 'coach email');
           break;
         }
       }
@@ -136,6 +141,7 @@ export function suggestCoachKids(
         suggestedRound: round,
         slotKey,
         isSiblingOfMatch: !matchedIds.has(player.id),
+        matchedOn: matchedOn.get(player.id) ?? '',
       });
     }
 
