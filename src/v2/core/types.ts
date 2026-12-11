@@ -102,11 +102,11 @@ export interface Player {
 export interface ScoredPlayer extends Player {
   /** Weighted rating minus the new-to-division penalty; `null` when no skill is rated. */
   rawOverall: number | null;
-  /** `rawOverall + commishAdjustment`; `null` when `rawOverall` is `null`. */
+  /** `rawOverall + commishAdjustment`, or `commishAdjustment` when an unscored player was moved; `null` when unplaced. */
   effectiveRating: number | null;
-  /** Min-Max in [0, 1] over the pool's unadjusted range; `null` when unrated. */
+  /** Min-Max in [0, 1] over the pool's unadjusted range; `null` when unplaced. */
   normalizedScore: number | null;
-  /** 0-based rank in the full pool (effective rating desc, unrated last, ties by `id`). */
+  /** 0-based rank in the full pool (effective rating desc, unplaced last A–Z by last name, ties by `id`). */
   fullPoolRank: number;
   /** `floor(fullPoolRank / teams) + 1`. Frozen once ratings freeze at Start draft. */
   fullPoolProjectedRound: number;

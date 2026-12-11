@@ -144,6 +144,83 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     await waitFor(() => expect(pool()[pool().length - 1].id).toBe(unscoredId));
   });
 
+  it('drops onto the first unplaced row to land below the last rated player, ignores drops on later unplaced rows, and handles exact-zero drag targets', async () => {
+    const unplacedIds: string[] = [];
+    const { backend } = renderDetails({
+      mutate: (f) => {
+        const blank = { powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '' };
+        const names = ['Amy Alpha', 'Ben Beta', 'Cam Gamma'];
+        for (let i = 0; i < 3; i++) {
+          Object.assign(f.players[i], { ...blank, name: names[i] });
+          unplacedIds.push(f.players[i].id);
+        }
+      },
+    });
+    const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    // 9 rated (0..8), 3 unplaced A–Z (9: Amy, 10: Ben, 11: Cam).
+    expect(pool().slice(9).map((p) => p.id)).toEqual(unplacedIds);
+
+    // Dropping onto the second unplaced row (Ben) is ignored (no-op).
+    dragRow(unplacedIds[2], unplacedIds[1]);
+    expect(backend.division(MOCK_AAA_ID)!.players.find((p) => p.id === unplacedIds[2])!.commishAdjustment).toBeUndefined();
+
+    // Dropping Cam onto the first unplaced row (Amy) lands Cam right below the last rated player (rank 9).
+    dragRow(unplacedIds[2], unplacedIds[0]);
+    await waitFor(() => expect(pool().find((p) => p.id === unplacedIds[2])!.fullPoolRank).toBe(9));
+    expect(pool().find((p) => p.id === unplacedIds[2])!.effectiveRating).not.toBeNull();
+
+    // Dropping the top rated player onto Amy (still the first unplaced row) puts them below Cam (rank 9).
+    const topId = pool()[0].id;
+    dragRow(topId, unplacedIds[0]);
+    await waitFor(() => expect(pool().find((p) => p.id === topId)!.fullPoolRank).toBe(9));
+    expect(pool().slice(10).map((p) => p.id)).toEqual([unplacedIds[0], unplacedIds[1]]);
+
+    // Exact-zero midpoint drag target still places an unscored player instead of snapping back unplaced.
+    cleanup();
+    let zeroUnscoredId = '';
+    let lowId = '';
+    const zeroSetup = renderDetails({
+      teamCount: 2,
+      rounds: 2,
+      mutate: (f) => {
+        const flatOne = { powerH: 1, contactH: 1, infieldF: 1, outfieldF: 1, accuracyT: 1, powerT: 1, speedB: 1, aggrB: 1, speedP: 1, strikesP: 1, pitcherStatus: 'Pitched', newToDivision: true };
+        Object.assign(f.players[0], { ...flatOne, commishAdjustment: 0.2 }); // effective = 0.2
+        Object.assign(f.players[1], { ...flatOne, commishAdjustment: -0.2 }); // effective = -0.2
+        lowId = f.players[1].id;
+        Object.assign(f.players[2], { powerH: 5, contactH: 5, infieldF: 5, outfieldF: 5, accuracyT: 5, powerT: 5, speedB: 5, aggrB: 5, speedP: 5, strikesP: 5, pitcherStatus: 'Pitched', newToDivision: false });
+        Object.assign(f.players[3], { powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '' });
+        zeroUnscoredId = f.players[3].id;
+      },
+    });
+    dragRow(zeroUnscoredId, lowId); // drops between 0.2 and -0.2 (midpoint 0)
+    await waitFor(() => {
+      const p = zeroSetup.backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((x) => x.id === zeroUnscoredId)!;
+      expect(p.fullPoolRank).toBe(2);
+      expect(p.effectiveRating).not.toBeNull();
+    });
+  });
+
+  it('accepting a coach Suggest Round flag moves an unscored player to that round', async () => {
+    let unscoredId = '';
+    const { backend } = renderDetails({
+      mutate: (f) => {
+        const u = f.players[f.players.length - 1];
+        unscoredId = u.id;
+        Object.assign(u, { powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '' });
+        f.suggestions = [{ id: 'flag-u', playerId: u.id, suggestedRound: 1, note: 'Move up', coachEmail: MOCK_COACH, status: 'open', at: NOW }];
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Coach flags \(1 open\)/ }));
+    const inbox = screen.getByRole('region', { name: 'Most-Flagged Inbox' });
+    fireEvent.click(within(inbox).getByRole('button', { name: 'Move to R1' }));
+
+    await waitFor(() => {
+      const moved = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === unscoredId)!;
+      expect(moved.fullPoolProjectedRound).toBe(1);
+      expect(moved.rawOverall).toBeNull();
+    });
+  });
+
   it('keeps an adjustment that nets to no move undoable, as an Adjusted tag (D13)', async () => {
     let adjustedId = '';
     const { backend } = renderDetails({

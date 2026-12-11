@@ -129,6 +129,31 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     expect(within(team1).getAllByRole('checkbox', { name: `${b.name} on ${team1Label}` })).toHaveLength(1);
   });
 
+  it('can change rounds for an unscored coach’s kid in the pre-draft popup', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    div.preDraft = [];
+    const kid = div.players[2];
+    Object.assign(kid, {
+      name: 'Jordan Subramanian',
+      unavailableDays: [],
+      powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '',
+    });
+    backend.tick();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Initiate pre-draft \(0 placed\)/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Pre-draft: coaches’ kids' });
+    const team1Label = coachLabel(div, 'team-1');
+    const team1 = within(dialog).getByRole('region', { name: team1Label });
+    fireEvent.click(within(team1).getByRole('checkbox', { name: `${kid.name} on ${team1Label}` }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.some((e) => e.playerId === kid.id)).toBe(true));
+
+    fireEvent.change(within(team1).getByLabelText(`Round for ${kid.name}`), { target: { value: '1' } });
+    await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.preDraft.find((e) => e.playerId === kid.id)?.round).toBe(1));
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
   it('+ Add kid on a kid already listed (unticked) on that team ticks that row instead of adding a second one', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     const div = backend.division(MOCK_AAA_ID)!;
@@ -565,6 +590,29 @@ describe('LiveDraftScreen — before the draft (M: Initiate pre-draft and Start 
     await waitFor(() => expect(backend.division(MOCK_AAA_ID)!.config.phase).toBe('drafting'));
     expect(screen.queryByRole('group', { name: 'Before the draft' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Before the draft' })).toBeNull();
+  });
+
+  it('does not list completely unscored players twice under missing pitching in the Start draft checklist', () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    const div = backend.division(MOCK_AAA_ID)!;
+    const blank = div.players[4];
+    Object.assign(blank, {
+      name: 'Blank Kid',
+      powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '',
+    });
+    const noPitch = div.players[5];
+    Object.assign(noPitch, { name: 'NoPitch Kid', pitcherStatus: '', speedP: null, strikesP: null });
+    act(() => backend.tick());
+
+    const bar = within(screen.getByRole('region', { name: 'Round 1 order' })).getByRole('group', { name: 'Before the draft' });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Start draft ›' }));
+    const dialog = screen.getByRole('dialog', { name: 'Get ready to draft' });
+    expect(within(dialog).getByText('1 player has no scores yet: Blank Kid. They rank at the bottom.')).toBeTruthy();
+    expect(within(dialog).getByText('1 player needs a pitching score: NoPitch Kid')).toBeTruthy();
+
+    noPitch.pitcherStatus = 'Cannot Pitch';
+    act(() => backend.tick());
+    expect(within(dialog).getByText('All scored players have a pitching score or "Cannot Pitch"')).toBeTruthy();
   });
 
   it('coaches never see the pre-draft controls', () => {
