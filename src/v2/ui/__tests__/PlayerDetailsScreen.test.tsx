@@ -158,6 +158,20 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     for (const gone of ['Pitchers', 'Catchers', 'Coach flags']) expect(labels.some((l) => l.startsWith(gone))).toBe(false);
   });
 
+  it('shows Needs scores in orange while any player is missing scores, and plain once everyone is scored (M)', () => {
+    const chip = () => screen.getAllByRole('button').find((b) => (b.textContent ?? '').startsWith('Needs scores'))!;
+    renderDetails({
+      mutate: (f) =>
+        Object.assign(f.players[0], { powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '' }),
+    });
+    expect(chip().textContent).toBe('Needs scores 1');
+    expect(chip().style.color).toBe('rgb(180, 83, 9)'); // warnOrange
+    cleanup();
+    renderDetails();
+    expect(chip().textContent).toBe('Needs scores 0');
+    expect(chip().style.color).not.toBe('rgb(180, 83, 9)');
+  });
+
   it('has no Export CSV, Teams & coaches, Start draft or Back to draft board buttons (they live on the tabs / Draft board)', () => {
     renderDetails();
     for (const name of ['Export CSV', 'Teams & coaches', 'Start draft ›', '‹ Back to draft board']) expect(screen.queryByRole('button', { name })).toBeNull();

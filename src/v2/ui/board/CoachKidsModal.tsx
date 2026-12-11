@@ -174,6 +174,8 @@ export function CoachKidsModal({
       setTickOverride((prev) => {
         const next = new Map(prev);
         next.delete(`suggested:${r.teamId}:${r.playerId}`);
+        // And the slot's own untick, so a kid moved into it before a retry isn't left unticked (agy #57).
+        next.delete(r.key);
         return next;
       });
     }

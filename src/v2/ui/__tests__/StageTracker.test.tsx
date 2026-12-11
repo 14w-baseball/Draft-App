@@ -76,15 +76,34 @@ describe('StageTracker: thin, not clickable, Next to move on (M)', () => {
     expect(onGoTo).toHaveBeenCalledWith('players');
   });
 
-  it('stage 2: Next: Draft board › appears only once every player is scored', async () => {
-    renderTracker({ mutate: (f) => ((f.config.setupStep = 2), unscore(f.players[0])) });
+  it('stage 2: Next: Draft board › always shows; with players missing scores it lists them and can continue anyway', async () => {
+    let unscored = '';
+    const first = renderTracker({ mutate: (f) => ((f.config.setupStep = 2), unscore(f.players[0]), (unscored = f.players[0].name)) });
     expect(current()).toBe('2. Player details set up');
     expect(steps()[0].getAttribute('aria-label')).toBe('1. Teams & coaches set up, done');
-    expect(screen.queryByRole('button', { name: 'Next: Draft board ›' })).toBeNull();
 
+    // Fix scores: nothing moves.
+    await clickWhenReady('Next: Draft board ›');
+    let dialog = screen.getByRole('dialog', { name: 'Players missing scores' });
+    expect(dialog.textContent).toContain('1 player is missing scores');
+    expect(within(dialog).getByText(unscored).closest('li')!.textContent).toContain('no scores');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fix scores' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(first.backend.division(MOCK_AAA_ID)!.config.setupStep).toBe(2);
+
+    // Continue anyway: on to the board.
+    await clickWhenReady('Next: Draft board ›');
+    dialog = screen.getByRole('dialog', { name: 'Players missing scores' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continue anyway' }));
+    await waitFor(() => expect(current()).toBe('3. Draft board set up'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(first.onGoTo).toHaveBeenCalledWith('board');
+
+    // Everyone scored: no question, straight on.
     cleanup();
     const { onGoTo } = renderTracker({ mutate: (f) => (f.config.setupStep = 2) });
     await clickWhenReady('Next: Draft board ›');
+    expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(current()).toBe('3. Draft board set up'));
     expect(onGoTo).toHaveBeenCalledWith('board');
   });
