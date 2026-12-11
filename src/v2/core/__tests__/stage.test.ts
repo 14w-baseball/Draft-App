@@ -46,7 +46,9 @@ describe('set-up steps: done ✓ and Next (M)', () => {
     expect(setupStepBlocker(2, s1, pool)).toBeNull();
     expect(setupStepBlocker(2, { ...s1, teams: [team(1)] }, pool)).toMatch(/coach/);
     expect(setupStepBlocker(3, s1, pool)).toMatch(/in order/);
-    expect(setupStepBlocker(3, { ...s1, setupStep: 2 }, [{ rawOverall: null, needsPitchingEval: false }])).toMatch(/scores/);
+    // Missing scores no longer block (the commissioner confirms in the tracker); no players at all still does.
+    expect(setupStepBlocker(3, { ...s1, setupStep: 2 }, [{ rawOverall: null, needsPitchingEval: false }])).toBeNull();
+    expect(setupStepBlocker(3, { ...s1, setupStep: 2 }, [])).toMatch(/players first/);
     expect(setupStepBlocker(3, { ...s1, setupStep: 2 }, pool)).toBeNull();
     expect(setupStepBlocker(1, { ...s1, setupStep: 3 }, [])).toBeNull();
   });

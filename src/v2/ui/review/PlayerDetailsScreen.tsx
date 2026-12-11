@@ -444,7 +444,7 @@ export function PlayerDetailsScreen({
 
   return (
     <div style={pageStyle}>
-      <div style={{ maxWidth: 1360, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Header (PlayerDetails.dc.html L19-31) */}
         <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -770,6 +770,11 @@ export function PlayerDetailsScreen({
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {chips.map((c) => {
             const active = filter === c.key;
+            // Needs scores stands out in orange while any player is missing scores (M).
+            const warn = c.key === 'needs_scores' && needsScoresCount > 0;
+            const tone = warn
+              ? { border: S5_BRAND.warnOrange, bg: active ? S5_BRAND.warnOrange : S5_BRAND.warnOrangeBg, fg: active ? '#FFFFFF' : S5_BRAND.warnOrange }
+              : { border: active ? S5_BRAND.navy : S5_BRAND.borderStrong, bg: active ? S5_BRAND.navy : S5_BRAND.surface, fg: active ? '#FFFFFF' : S5_BRAND.ink };
             return (
               <button
                 key={c.key}
@@ -779,13 +784,13 @@ export function PlayerDetailsScreen({
                 style={{
                   font: 'inherit',
                   fontSize: 13,
-                  fontWeight: 600,
                   minHeight: 36,
                   padding: '0 12px',
                   borderRadius: 999,
-                  border: `1.5px solid ${active ? S5_BRAND.navy : S5_BRAND.borderStrong}`,
-                  background: active ? S5_BRAND.navy : S5_BRAND.surface,
-                  color: active ? '#FFFFFF' : S5_BRAND.ink,
+                  border: `1.5px solid ${tone.border}`,
+                  background: tone.bg,
+                  color: tone.fg,
+                  fontWeight: warn ? 700 : 600,
                   cursor: 'pointer',
                 }}
               >

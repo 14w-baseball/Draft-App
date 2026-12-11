@@ -95,7 +95,8 @@ export function setupStepBlocker(
   if (step <= current) return null;
   if (step > current + 1) return 'Finish the stages in order.';
   if (step === 2 && !teamsReady(config)) return 'Every team needs at least one coach first (and at least 2 teams).';
-  if (step === 3 && !playersReady(playerSetupGaps(pool))) return 'Every player needs scores (and pitching, where needed) first.';
+  // Missing scores don't block: the tracker lists them and the commissioner may continue anyway (M).
+  if (step === 3 && pool.length === 0) return 'Upload the players first.';
   return null;
 }
 

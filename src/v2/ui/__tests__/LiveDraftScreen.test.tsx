@@ -161,8 +161,7 @@ describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Pre-draft: coaches’ kids' });
     const label = coachLabel(div, 'team-4');
     const card = within(dialog).getByRole('region', { name: label });
-    // Clear whatever the app found for this team so it starts short.
-    for (const el of within(card).queryAllByRole('checkbox')) if ((el as HTMLInputElement).checked) fireEvent.click(el);
+    // Found kids start unticked, so the team starts short.
     expect(card.getAttribute('data-short')).toBe('true');
     expect(within(card).getByTestId('kid-count-team-4').textContent).toBe('⚠ 0 of 2');
     expect(within(card).getByText('⚠ 2 missing')).toBeTruthy();

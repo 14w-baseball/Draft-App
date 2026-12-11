@@ -21,7 +21,7 @@ const GREEN = '#16A34A';
 
 export interface StageTrackerProps {
   config: DivisionConfig;
-  pool: readonly Pick<ScoredPlayer, 'rawOverall' | 'needsPitchingEval'>[];
+  pool: readonly Pick<ScoredPlayer, 'id' | 'name' | 'rawOverall' | 'needsPitchingEval'>[];
   stage: DivisionStage;
   /** Commissioner or league admin: sees the tracker and its buttons. Coaches see one sentence. */
   canManage: boolean;
@@ -52,6 +52,8 @@ export function StageTracker(props: StageTrackerProps) {
     return () => clearInterval(id);
   }, []);
   const [error, setError] = useState<string | null>(null);
+  // Next: Draft board with players still missing scores: list them and ask first (M).
+  const [confirmMissing, setConfirmMissing] = useState(false);
   const now = (props.now ?? Date.now)();
 
   if (!canManage) {
@@ -71,8 +73,19 @@ export function StageTracker(props: StageTrackerProps) {
     if (stage.key === 'teams_setup' && currentDone) {
       actions.push({ label: 'Next: Player details ›', primary: true, run: () => props.onSetSetupStep(2) });
     }
-    if (stage.key === 'player_setup' && currentDone) {
-      actions.push({ label: 'Next: Draft board ›', primary: true, run: () => props.onSetSetupStep(3) });
+    if (stage.key === 'player_setup') {
+      // Always shown (M): with players missing scores it asks first, and the commissioner may continue anyway.
+      actions.push({
+        label: 'Next: Draft board ›',
+        primary: true,
+        run: async () => {
+          if (!currentDone && pool.length > 0) {
+            setConfirmMissing(true);
+            return null;
+          }
+          return props.onSetSetupStep(3);
+        },
+      });
     }
     if (stage.key === 'board_setup') {
       actions.push({
@@ -178,9 +191,82 @@ export function StageTracker(props: StageTrackerProps) {
           {error}
         </span>
       )}
+      {confirmMissing && (
+        <MissingScoresDialog
+          missing={pool.filter((p) => p.rawOverall === null || p.needsPitchingEval)}
+          pending={pending}
+          onFix={() => setConfirmMissing(false)}
+          onContinue={async () => {
+            // Close first; a refusal shows beside the tracker like any other action's.
+            setConfirmMissing(false);
+            setError(null);
+            setError(await props.onSetSetupStep(3));
+          }}
+        />
+      )}
     </div>
   );
 }
+
+function MissingScoresDialog({
+  missing,
+  pending,
+  onFix,
+  onContinue,
+}: {
+  missing: readonly Pick<ScoredPlayer, 'id' | 'name' | 'rawOverall' | 'needsPitchingEval'>[];
+  pending: boolean;
+  onFix(): void;
+  onContinue(): void;
+}) {
+  const n = missing.length;
+  return (
+    <div
+      onClick={onFix}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 16 }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Players missing scores"
+        onClick={(ev) => ev.stopPropagation()}
+        style={{ background: S5_BRAND.surface, borderRadius: 14, padding: '18px 20px', width: '100%', maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: '0 12px 40px rgba(15, 23, 42, 0.25)' }}
+      >
+        <strong style={{ fontSize: 17, color: S5_BRAND.warnOrange }}>
+          ⚠ {n} player{n === 1 ? ' is' : 's are'} missing scores
+        </strong>
+        <ul style={{ margin: 0, padding: '0 0 0 18px', maxHeight: 260, overflowY: 'auto', fontSize: 14, color: S5_BRAND.ink }}>
+          {missing.map((p) => (
+            <li key={p.id}>
+              {p.name}
+              <span style={{ color: S5_BRAND.inkMuted }}> · {p.rawOverall === null ? 'no scores' : 'no pitching'}</span>
+            </li>
+          ))}
+        </ul>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button type="button" onClick={onFix} style={dialogBtn(false)}>
+            Fix scores
+          </button>
+          <button type="button" disabled={pending} onClick={onContinue} style={dialogBtn(true)}>
+            Continue anyway
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const dialogBtn = (primary: boolean): React.CSSProperties => ({
+  font: 'inherit',
+  fontSize: 14,
+  fontWeight: 700,
+  padding: '7px 14px',
+  borderRadius: 8,
+  cursor: 'pointer',
+  border: primary ? 'none' : `1.5px solid ${S5_BRAND.borderStrong}`,
+  background: primary ? S5_BRAND.navy : S5_BRAND.surface,
+  color: primary ? '#FFFFFF' : S5_BRAND.ink,
+});
 
 export interface DivisionStageTrackerProps {
   divisionId: string;
