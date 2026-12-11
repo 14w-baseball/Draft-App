@@ -131,6 +131,8 @@ export interface StartDraftChecklistModalProps {
   onFilterNeedsScores(): void;
   onStartDraft(): Promise<boolean>;
   onClose(): void;
+  /** The draft is paused with picks: the button reads Restart draft (M). */
+  restart?: boolean;
 }
 
 export function StartDraftChecklistModal({
@@ -141,6 +143,7 @@ export function StartDraftChecklistModal({
   onFilterNeedsScores,
   onStartDraft,
   onClose,
+  restart = false,
 }: StartDraftChecklistModalProps) {
   const profile = profileFor(config);
   const unscored = derived.pool.filter((p) => p.rawOverall === null);
@@ -302,7 +305,7 @@ export function StartDraftChecklistModal({
               cursor: !validation.ok || pending ? 'not-allowed' : 'pointer',
             }}
           >
-            {pending ? 'Starting…' : missingAny ? 'Start anyway' : 'Start draft now'}
+            {pending ? (restart ? 'Restarting…' : 'Starting…') : restart ? 'Restart draft' : missingAny ? 'Start anyway' : 'Start draft now'}
           </button>
         </div>
       </div>

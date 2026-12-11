@@ -109,7 +109,7 @@ export function StageTracker(props: StageTrackerProps) {
     }
   }
   if (isDrafting && (isSuperAdmin || !hasLivePicks)) {
-    actions.push({ label: 'Stop draft', run: props.onStopDraft });
+    actions.push({ label: 'Pause draft', run: props.onStopDraft });
   }
 
   return (

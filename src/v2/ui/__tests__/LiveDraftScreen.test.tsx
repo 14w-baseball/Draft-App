@@ -328,7 +328,7 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(screen.queryByRole('group', { name: 'Draft board actions' })).toBeNull();
   });
 
-  it('says Draft paused, not Pre-draft, after an emergency stop with live picks', async () => {
+  it('says Draft paused, not Pre-draft, after Pause draft with live picks; Restart draft resumes (M)', async () => {
     // Once picks exist only a league admin can stop the draft.
     const { backend } = renderLiveDraft({ signedInAs: MOCK_SUPER_ADMIN });
     const cmds = backend.draftCommands(MOCK_AAA_ID);
@@ -340,6 +340,12 @@ describe('LiveDraftScreen — board preview (M)', () => {
     expect(await screen.findByText('Draft paused')).toBeTruthy();
     expect(screen.getByText('Picks resume when the draft restarts')).toBeTruthy();
     expect(screen.queryByText('Pre-draft')).toBeNull();
+    // Paused with picks: Restart draft, here and in the checklist (M).
+    expect(screen.getByText('The draft is paused. Restart draft picks up from the saved picks.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Restart draft ›' }));
+    const checklist = screen.getByRole('dialog', { name: 'Get ready to draft' });
+    expect(within(checklist).getByRole('button', { name: 'Restart draft' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Start draft/ })).toBeNull();
   });
 });
 
@@ -596,8 +602,12 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
       expect(within(screen.getByRole('region', { name: 'Draft board' })).getByText('Cardinals')).toBeTruthy();
     });
 
+    // Live shows a pulsing green dot (M); offline replaces it.
+    expect(screen.getByRole('status').textContent).toBe('Live');
+    expect(screen.getByRole('status').querySelector('[data-live-dot="true"]')).toBeTruthy();
     act(() => backend.setOffline(true));
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Offline'));
+    expect(screen.getByRole('status').querySelector('[data-live-dot]')).toBeNull();
   });
 
   it('shows IntegrityBanner and disables drafting when integrityIssues exist during drafting', () => {
@@ -723,6 +733,10 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     // Pick 1/4: team 0 on clock (green), team 1 on deck, teams 2 & 3 trailing.
     const orderRegion = screen.getByRole('region', { name: 'Draft order' });
     expect(orderRegion.textContent).toContain('R1 · pick 1/4');
+    // The round and pick count stand out as a navy pill (M).
+    const pickCount = within(orderRegion).getByTestId('order-pick-count');
+    expect(pickCount.textContent).toBe('R1 · pick 1/4');
+    expect(pickCount.style.background).toBe('rgb(31, 58, 104)');
     expect(within(orderRegion).getByTestId('order-on-clock').textContent).toBe(`▶ ${labelOf(r1Order[0])} · on the clock`);
     expect(within(orderRegion).getByTestId('order-on-deck').textContent).toBe(`${labelOf(r1Order[1])} · on deck`);
     expect(orderRegion.textContent).toContain(labelOf(r1Order[2]));

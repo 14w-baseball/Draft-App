@@ -205,7 +205,6 @@ export function PlayerDetailsScreen({
   const siblingsCount = pool.filter((p) => siblingNamesByPlayerId.has(p.id)).length;
   const needsScoresCount = pool.filter((p) => p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval)).length;
   const openFlagsCount = roundSuggestions.filter((s) => s.status === 'open').length;
-  const adjustedCount = pool.filter((p) => typeof p.commishAdjustment === 'number' && p.commishAdjustment !== 0).length;
 
   const q = search.trim().toLowerCase();
   const matchesSearch = detailsSearchMatcher(q); // not a hook: this runs after the early returns
@@ -889,21 +888,6 @@ export function PlayerDetailsScreen({
             </span>
           )}
 
-          {adjustedCount > 0 && (
-            <span
-              style={{
-                marginLeft: 'auto',
-                fontSize: 13,
-                fontWeight: 600,
-                color: S5_BRAND.warnOrangeDark,
-                background: S5_BRAND.warnAmberPillBg,
-                padding: '6px 12px',
-                borderRadius: 999,
-              }}
-            >
-              {adjustedCount} {adjustedCount === 1 ? 'player moved by the commissioner' : 'players moved by the commissioner'}
-            </span>
-          )}
         </div>
 
         {/* Player Details table: the eval sheet's columns in the sheet's order; # and Player pinned. */}

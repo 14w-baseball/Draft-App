@@ -194,7 +194,16 @@ export function RoundOrderLine({
         overflow: 'hidden',
       }}
     >
-      <strong ref={prefixRef} style={{ flexShrink: 0, color: BRAND.ink }}>
+      <strong
+        ref={prefixRef}
+        data-testid={preview ? undefined : 'order-pick-count'}
+        style={
+          preview
+            ? { flexShrink: 0, color: BRAND.ink }
+            : // Live: the round and pick count stand out as a navy pill (M).
+              { flexShrink: 0, padding: '4px 12px', borderRadius: 999, background: BRAND.navy, color: '#FFFFFF', fontWeight: 800 }
+        }
+      >
         {prefix}
       </strong>
 

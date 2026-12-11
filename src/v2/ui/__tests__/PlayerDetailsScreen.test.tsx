@@ -86,10 +86,10 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
       expect(updated.rawOverall).toBe(originalRaw); // raw never changes
     });
 
-    // "Moved ↑N" tag (eval rank → now) and the moved counter appear
+    // "Moved ↑N" tag (eval rank → now) appears; there's no moved counter (M)
     const movedTag = screen.getByText(/^Moved ↑\d+ ✕$/);
     expect(movedTag.getAttribute('title')).toMatch(/^Eval rank \d+ → now \d+/);
-    expect(screen.getByText('1 player moved by the commissioner')).toBeTruthy();
+    expect(screen.queryByText(/moved by the commissioner/)).toBeNull();
 
     // Undo restores original round. The button stays disabled until the move's save settles
     // (the backend can update first), so wait for it rather than clicking a disabled button.

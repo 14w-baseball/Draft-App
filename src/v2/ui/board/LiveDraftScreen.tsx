@@ -258,6 +258,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     : draft.hasPendingWrites
       ? '● Syncing…'
       : '● Live';
+  const isLiveConnection = !draft.offline && !draft.hasPendingWrites;
   const connectionColor =
     draft.offline || draft.hasPendingWrites ? BRAND.warnOrange : BRAND.navyDark;
 
@@ -291,7 +292,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
       onClick={() => setChecklistOpen(true)}
       style={{ ...smallActionBtnStyle, background: BRAND.navy, borderColor: BRAND.navy, color: '#FFFFFF' }}
     >
-      Start draft ›
+      {hasLivePicks ? 'Restart draft ›' : 'Start draft ›'}
     </button>
   );
 
@@ -361,9 +362,20 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         </button>
         {/* Before the draft the dot shows only when there is news (offline, syncing), to keep the tab row on one line (agy #52). */}
         {(showUndo || !inTabRow || draft.offline || draft.hasPendingWrites) && (
-          <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor, whiteSpace: 'nowrap' }}>
-            {connectionLabel}
+          <>
+          {isLiveConnection && <style>{LIVE_DOT_KEYFRAMES}</style>}
+          <span role="status" style={{ fontSize: 12, fontWeight: 600, color: connectionColor, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {isLiveConnection ? (
+              <>
+                {/* Live: a slowly pulsing green dot (M). */}
+                <span aria-hidden data-live-dot="true" style={liveDotStyle} />
+                Live
+              </>
+            ) : (
+              connectionLabel
+            )}
           </span>
+          </>
         )}
       </div>
     );
@@ -556,7 +568,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
         >
           {hasLivePicks && (
             <span style={{ flex: '1 1 260px', fontSize: 14, color: BRAND.inkMuted }}>
-              The draft is stopped. Start draft resumes from the saved picks.
+              The draft is paused. Restart draft picks up from the saved picks.
             </span>
           )}
           {!hasLivePicks && initiatePreDraftBtn}
@@ -837,6 +849,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           derived={derived}
           pending={status.startDraft.pending}
           error={status.startDraft.error}
+          restart={hasLivePicks}
           onFilterNeedsScores={() => {
             setChecklistOpen(false);
             onOpenPlayerDetails?.();
@@ -900,6 +913,19 @@ const tabRowBtnStyle = {
   color: BRAND.ink,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
+} as const;
+
+/** Live dot: green, slowly pulsing; still for reduced motion (M). */
+const LIVE_DOT_KEYFRAMES = `@keyframes liveDotPulse{0%,100%{box-shadow:0 0 0 0 rgba(22,163,74,.6)}50%{box-shadow:0 0 0 5px rgba(22,163,74,0)}}
+[data-live-dot="true"]{animation:liveDotPulse 1.8s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){[data-live-dot="true"]{animation:none}}`;
+
+const liveDotStyle = {
+  display: 'inline-block',
+  width: 8,
+  height: 8,
+  borderRadius: '50%',
+  background: '#16A34A',
 } as const;
 
 /** Slow blue pulse on Initiate pre-draft until the first coach's kid is placed (M). Still for reduced motion. */

@@ -129,7 +129,7 @@ Each person signs in with Google or an emailed link. With one role they go strai
 
 ## 4. Commissioner: the six stages (D20)
 
-Every division page shows a thin **stage tracker** at the right of the tab row: the six steps (*Teams — Players — Board — Open — Locked — Draft*), a ✓ on finished ones, and the current step's number. It is not clickable. A set-up stage turns ✓ when its work is done but **stays** until you press its Next button: **Next: Player details ›** (stage 1 done) or **Next: Draft board ›** (always shown on stage 2: if players are still missing scores it lists them, and you pick **Fix scores** or **Continue anyway**); Next opens that tab. The other buttons are the current stage's actions: **Open to coaches ›** (stage 3), **Hide from coaches** and **Lock now** (stage 4), **Re-open suggestions** (stage 5, if locked early) and **Stop draft** (stage 6). **Start draft** stays on the Draft board. Coaches see no tracker, only *Suggestions close in …* while suggestions are open.
+Every division page shows a thin **stage tracker** at the right of the tab row: the six steps (*Teams — Players — Board — Open — Locked — Draft*), a ✓ on finished ones, and the current step's number. It is not clickable. A set-up stage turns ✓ when its work is done but **stays** until you press its Next button: **Next: Player details ›** (stage 1 done) or **Next: Draft board ›** (always shown on stage 2: if players are still missing scores it lists them, and you pick **Fix scores** or **Continue anyway**); Next opens that tab. The other buttons are the current stage's actions: **Open to coaches ›** (stage 3), **Hide from coaches** and **Lock now** (stage 4), **Re-open suggestions** (stage 5, if locked early) and **Pause draft** (stage 6; once the draft starts the six steps go away and only the button stays). **Start draft** stays on the Draft board. Coaches see no tracker, only *Suggestions close in …* while suggestions are open.
 
 | Stage | What to do | What locks |
 | :--- | :--- | :--- |
@@ -170,11 +170,11 @@ Every division page shows a thin **stage tracker** at the right of the tab row: 
 Picks are refused with *"Board has integrity issues (…). Undo or resolve before making new picks."* Shown when the saved picks don't add up, for example a pick naming a player who was deleted by hand. **Picks are blocked** until it is fixed. Usually the fix is to **Undo** the last pick. If that doesn't clear it, call the league admin (see Emergency stop).
 
 ### Emergency stop
-- **Before the first live pick**, a commissioner can **Stop draft**, which goes back to the stage before (`review`). Use it when Start draft was pressed too early, or a player's scores turn out to be missing or wrong:
-  1. Stop draft.
+- **Before the first live pick**, a commissioner can **Pause draft**, which goes back to the stage before (`review`). Use it when Start draft was pressed too early, or a player's scores turn out to be missing or wrong:
+  1. Pause draft.
   2. Fix the player: score them, set pitching, or remove them.
   3. Start draft again.
-- **After picks exist**, only a **league admin** can stop the draft. While stopped with picks, players' ratings, order and the board stay frozen. Only **name, notes, special considerations, availability, field position and potential pick** can be edited. Then Start draft resumes from the same pick log.
+- **After picks exist**, only a **league admin** can stop the draft. While stopped with picks, players' ratings, order and the board stay frozen. Only **name, notes, special considerations, availability, field position and potential pick** can be edited. Then **Restart draft** (on the Draft board) picks up from the same pick log.
 
 ---
 
