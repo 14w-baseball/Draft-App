@@ -67,6 +67,8 @@ export function StageTracker(props: StageTrackerProps) {
   }
 
   const isDrafting = config.phase === 'drafting';
+  // Shown only while it still applies: closes itself if someone finishes scoring or moves the stage (agy #58).
+  const missingScores = pool.filter((p) => p.rawOverall === null || p.needsPitchingEval);
   const currentDone = stage.step <= 2 && setupStepDone(stage.step as SetupStep, config, pool);
   const actions: Action[] = [];
   if (!isDrafting && !hasLivePicks) {
@@ -191,9 +193,9 @@ export function StageTracker(props: StageTrackerProps) {
           {error}
         </span>
       )}
-      {confirmMissing && (
+      {confirmMissing && stage.key === 'player_setup' && missingScores.length > 0 && (
         <MissingScoresDialog
-          missing={pool.filter((p) => p.rawOverall === null || p.needsPitchingEval)}
+          missing={missingScores}
           pending={pending}
           onFix={() => setConfirmMissing(false)}
           onContinue={async () => {
