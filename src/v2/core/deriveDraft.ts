@@ -429,16 +429,8 @@ export function deriveDraft(
     i = j;
   }
 
-  // 3. Start-draft race safety (D18): an unscored player must never be drafted around silently
-  if (config.phase === 'drafting') {
-    for (const p of pool) {
-      if (p.rawOverall === null) {
-        integrityIssues.push(`${p.name} has no scores. Stop the draft, score or remove the player, then start again.`);
-      } else if (profile.hasPitching && p.needsPitchingEval) {
-        integrityIssues.push(`${p.name} has no pitching score. Stop the draft, enter it (or mark "Cannot Pitch"), then start again.`);
-      }
-    }
-  }
+  // 3. Unscored players (or missing pitching) no longer stop the draft (M): they rank at the
+  //    bottom (or where the commissioner dragged them) and can be picked like anyone else.
 
   // 4. Team totals (Min-Max) for exports and audit views
   const teamScores: Record<string, number> = {};
@@ -603,18 +595,8 @@ export function validateStartDraft(config: DivisionConfig, derived: DerivedDraft
     return fail(`Cannot start draft with integrity issues (${derived.integrityIssues[0]}). Resolve pre-draft assignments first.`);
   }
 
-  const unscored = derived.pool.filter((p) => p.rawOverall === null);
-  if (unscored.length > 0) {
-    return fail(`${unscored.length} player(s) have no scores yet (${unscored.map((p) => p.name).join(', ')}).`);
-  }
-  if (profileFor(config).hasPitching) {
-    const noPitching = derived.pool.filter((p) => p.needsPitchingEval);
-    if (noPitching.length > 0) {
-      return fail(
-        `${noPitching.length} player(s) need a pitching score or "Cannot Pitch" (${noPitching.map((p) => p.name).join(', ')}).`,
-      );
-    }
-  }
+  // Missing scores (or pitching) don't block (M): the Start draft checklist lists them and the
+  // commissioner may start anyway; they rank at the bottom.
 
   const warnings: string[] = [];
   for (const entry of Object.values(derived.board)) {

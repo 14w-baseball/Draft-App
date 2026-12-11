@@ -117,6 +117,33 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     await waitFor(() => expect(pool().find((p) => p.id === top.id)!.fullPoolRank).toBe(pool().length - 1));
   });
 
+  it('drags an unscored player up: they take the average of their new neighbours and still need scores (M)', async () => {
+    let unscoredId = '';
+    const { backend } = renderDetails({
+      mutate: (f) => {
+        unscoredId = f.players[0].id;
+        Object.assign(f.players[0], { powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '' });
+      },
+    });
+    const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    expect(pool()[pool().length - 1].id).toBe(unscoredId); // at the bottom
+    const [first, second] = pool();
+
+    dragRow(unscoredId, second.id); // dropped between #1 and #2
+    await waitFor(() => expect(pool().find((p) => p.id === unscoredId)!.fullPoolRank).toBe(1));
+    const moved = pool().find((p) => p.id === unscoredId)!;
+    expect(moved.effectiveRating).toBeCloseTo((first.effectiveRating! + second.effectiveRating!) / 2, 3);
+    expect(moved.rawOverall).toBeNull();
+    const row = screen.getByTestId(`player-row-${unscoredId}`);
+    expect(within(row).getByText('Missing scores')).toBeTruthy();
+
+    // ✕ on the Moved tag puts them back at the bottom.
+    const undo = within(row).getByRole('button', { name: `Undo adjustment for ${moved.name}` }) as HTMLButtonElement;
+    await waitFor(() => expect(undo.disabled).toBe(false)); // the drag's save has settled
+    fireEvent.click(undo);
+    await waitFor(() => expect(pool()[pool().length - 1].id).toBe(unscoredId));
+  });
+
   it('keeps an adjustment that nets to no move undoable, as an Adjusted tag (D13)', async () => {
     let adjustedId = '';
     const { backend } = renderDetails({

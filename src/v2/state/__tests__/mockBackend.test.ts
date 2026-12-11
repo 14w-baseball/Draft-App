@@ -134,12 +134,15 @@ describe('mock division access', () => {
 });
 
 describe('mock live draft', () => {
-  it('blocks Start draft while players are unscored (D18)', async () => {
+  it('starts the draft with unscored players; they rank at the bottom (M)', async () => {
     const b = createMockBackend({ now: () => NOW, divisions: [buildAaaFixture({ now: NOW, withOpenItems: true })] });
     b.signInAs(MOCK_COMMISSIONER);
     const res = await b.draftCommands(MOCK_AAA_ID).startDraft();
-    expect(res.ok).toBe(false);
-    expect(res.reason).toMatch(/no scores yet/);
+    expect(res.ok).toBe(true);
+    const pool = b.draftSnapshot(MOCK_AAA_ID).derived!.pool;
+    const firstUnscored = pool.findIndex((p) => p.rawOverall === null);
+    expect(firstUnscored).toBeGreaterThan(0);
+    expect(pool.slice(firstUnscored).every((p) => p.rawOverall === null)).toBe(true);
   });
 
   it('drafts twins together, undoes them together, and only admins stop after picks', async () => {

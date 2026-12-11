@@ -226,7 +226,7 @@ describe('validateLivePick / validateStartDraft', () => {
     expect(validateLivePick(drafting, 'p2')).toEqual({ ok: true, warnings: [] });
   });
 
-  it('blocks Start draft on a stranded pre-draft slot, an unscored player, or missing pitching (AAA only)', () => {
+  it('blocks Start draft on a stranded pre-draft slot, but not on an unscored player or missing pitching (M)', () => {
     const review = makeConfig({ phase: 'review' });
     expect(validateStartDraft(review, deriveDraft(review, NINE, [], []))).toEqual({ ok: true, warnings: [] });
 
@@ -234,10 +234,10 @@ describe('validateLivePick / validateStartDraft', () => {
     expect(validateStartDraft(fewer, deriveDraft(fewer, NINE, [pre(2, 't1', 'p1')], [])).ok).toBe(false);
 
     const withUnscored = [...NINE, makePlayer('new', null, { pitcherStatus: '' })];
-    expect(validateStartDraft(review, deriveDraft(review, withUnscored, [], [])).reason).toMatch(/no scores yet/);
+    expect(validateStartDraft(review, deriveDraft(review, withUnscored, [], [])).ok).toBe(true);
 
     const noPitch = [...NINE, makePlayer('np', 3, { speedP: null, strikesP: null, pitcherStatus: '' })];
-    expect(validateStartDraft(review, deriveDraft(review, noPitch, [], [])).reason).toMatch(/pitching score/);
+    expect(validateStartDraft(review, deriveDraft(review, noPitch, [], [])).ok).toBe(true);
     const aa = makeConfig({ phase: 'review', division: 'aa' });
     expect(validateStartDraft(aa, deriveDraft(aa, noPitch, [], [])).ok).toBe(true);
 
@@ -253,8 +253,8 @@ describe('validateLivePick / validateStartDraft', () => {
   });
 });
 
-describe('Start-draft race safety (D18)', () => {
-  it('drafting with a null-rated or needsPitchingEval player keeps a finite order and reports integrity issues', () => {
+describe('Drafting with unscored players (M)', () => {
+  it('a null-rated or needsPitchingEval player keeps a finite order, ranks last, and does not block picks', () => {
     const players = [
       ...NINE,
       makePlayer('walkup', null, { name: 'Walk Up', pitcherStatus: '' }),
@@ -265,13 +265,8 @@ describe('Start-draft race safety (D18)', () => {
     expect(s.currentRoundOrder).toHaveLength(3);
     expect(Object.values(s.teamScores).every(Number.isFinite)).toBe(true);
     expect(s.pool[s.pool.length - 1].id).toBe('walkup'); // ranked last
-    expect(s.integrityIssues).toEqual([
-      'No Pitch has no pitching score. Stop the draft, enter it (or mark "Cannot Pitch"), then start again.',
-      'Walk Up has no scores. Stop the draft, score or remove the player, then start again.',
-    ]);
-    expect(validateLivePick(s, 'p1').ok).toBe(false);
-    // the same players in review are not integrity issues (Start draft blocks instead)
-    expect(deriveDraft(makeConfig({ phase: 'review' }), players, [], []).integrityIssues).toEqual([]);
+    expect(s.integrityIssues).toEqual([]);
+    expect(validateLivePick(s, 'p1').ok).toBe(true);
   });
 });
 
