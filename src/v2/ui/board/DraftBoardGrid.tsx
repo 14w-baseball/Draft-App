@@ -45,7 +45,7 @@ function coachHeaderLines(col: TeamColumn): string[] {
  * - Teams as columns, rounds as rows
  * - Header rows top-to-bottom: "Practice" + uppercase day -> Team N (or team name) -> centered 1- or 2-line coach last names
  * - The on-the-clock team's coach names header turns solid green with white text
- * - Current round row shows live pick numbers 1..N (light blue circle with white number, navy corner number once picked, green on next pick; no number on coach's kids)
+ * - Current round row shows live pick numbers 1..N (white circle, navy ring and number, navy corner number once picked, green on next pick; no number on coach's kids)
  * - Before the draft, a coach's kid (light blue cell) can be dragged to an empty round in its own column
  * - Finished and future rounds display player names only (zero scores, pick numbers, or team totals; D17)
  */
@@ -372,8 +372,9 @@ export function DraftBoardGrid({
                           height: 22,
                           boxSizing: 'border-box',
                           borderRadius: '50%',
-                          background: '#5B8DEF',
-                          color: '#FFFFFF',
+                          background: BRAND.surface,
+                          border: `1.5px solid ${BRAND.navy}`,
+                          color: BRAND.navy,
                           fontSize: 11,
                           fontWeight: 800,
                           alignItems: 'center',
