@@ -230,6 +230,7 @@ export function PlayerDetailsScreen({
   // Re-rank helpers (D13)
   // Everyone with a place in the ranking: scored players, and unscored ones the commissioner dragged up (M).
   const ratedPool = pool.filter((p) => p.effectiveRating !== null);
+  const firstUnplacedId = pool.find((p) => p.effectiveRating === null)?.id ?? null;
 
   async function movePlayerToIndex(playerId: string, targetRatedIndex: number, direction: -1 | 1 = -1) {
     setActionError(null);
@@ -243,6 +244,10 @@ export function PlayerDetailsScreen({
     let adj = computeAdjustmentBetweenNeighbors(prevEff, nextEff, player.rawOverall ?? 0);
     if (prevEff !== null && nextEff !== null && prevEff === nextEff) {
       adj = Math.round((adj + (direction < 0 ? 0.0001 : -0.0001)) * 10000) / 10000;
+    }
+    // Unscored players use commishAdjustment !== 0 to mark placement; nudge past exact 0 so they don't snap back unplaced.
+    if (player.rawOverall === null && adj === 0 && (prevEff !== null || nextEff !== null)) {
+      adj = direction < 0 ? 0.0001 : -0.0001;
     }
     const res = await commands.setPlayerAdjustment(playerId, adj === 0 ? null : adj);
     if (!res.ok) setActionError(res.reason ?? 'Could not adjust player rank.');
@@ -271,8 +276,12 @@ export function PlayerDetailsScreen({
     setDragOverId(null);
     if (!draggedId || draggedId === targetId || !canRerank) return;
     const others = ratedPool.filter((p) => p.id !== draggedId);
+    if (others.length === 0) return;
     const targetIdx = others.findIndex((p) => p.id === targetId);
-    if (targetIdx < 0) return;
+    if (targetIdx < 0) {
+      if (targetId === firstUnplacedId) void movePlayerToIndex(draggedId, others.length, 1);
+      return;
+    }
     // Dragging down lands below the target (so the last rank is reachable); dragging up lands above it.
     const down = isDraggingDown(draggedId, targetId);
     void movePlayerToIndex(draggedId, down ? targetIdx + 1 : targetIdx, down ? 1 : -1);
@@ -933,10 +942,11 @@ export function PlayerDetailsScreen({
                     const placement = placementByPlayerId.get(p.id);
                     const siblings = siblingNamesByPlayerId.get(p.id);
                     const myOpenSuggestions = openSuggestionsByPlayerId.get(p.id) ?? [];
-                    const isDraggable = canRerank && filter === 'all' && !q;
+                    const isDraggable = canRerank && filter === 'all' && !q && ratedPool.length > 0;
+                    const isDropTarget = isDraggable && (p.effectiveRating !== null || p.id === firstUnplacedId);
                     const rowBg = dragPlayerId === p.id ? '#F1F5FB' : hasAdj ? '#FFFBF5' : S5_BRAND.surface;
                     const dropLine =
-                      dragOverId === p.id && dragPlayerId && dragPlayerId !== p.id ? `3px solid ${S5_BRAND.navy}` : undefined;
+                      isDropTarget && dragOverId === p.id && dragPlayerId && dragPlayerId !== p.id ? `3px solid ${S5_BRAND.navy}` : undefined;
                     const dropEdge = dropLine && dragPlayerId && isDraggingDown(dragPlayerId, p.id) ? 'borderBottom' : 'borderTop';
                     const cell: React.CSSProperties = { ...tdStyle, background: rowBg, ...(dropLine ? { [dropEdge]: dropLine } : {}) };
 
@@ -955,7 +965,7 @@ export function PlayerDetailsScreen({
                             : undefined
                         }
                         onDragOver={
-                          isDraggable
+                          isDropTarget
                             ? (ev) => {
                                 ev.preventDefault();
                                 if (dragOverId !== p.id) setDragOverId(p.id);
@@ -963,7 +973,7 @@ export function PlayerDetailsScreen({
                             : undefined
                         }
                         onDrop={
-                          isDraggable
+                          isDropTarget
                             ? (ev) => {
                                 ev.preventDefault();
                                 handleDropOn(p.id);

@@ -144,7 +144,7 @@ export function StartDraftChecklistModal({
 }: StartDraftChecklistModalProps) {
   const profile = profileFor(config);
   const unscored = derived.pool.filter((p) => p.rawOverall === null);
-  const noPitching = profile.hasPitching ? derived.pool.filter((p) => p.needsPitchingEval) : [];
+  const noPitching = profile.hasPitching ? derived.pool.filter((p) => p.rawOverall !== null && p.needsPitchingEval) : [];
   const validation = validateStartDraft(config, derived);
   // Missing scores warn but don't block (M): those players rank at the bottom.
   const missingAny = unscored.length > 0 || noPitching.length > 0;
@@ -179,7 +179,9 @@ export function StartDraftChecklistModal({
             warn: true,
             label:
               noPitching.length === 0
-                ? 'All players have a pitching score or "Cannot Pitch"'
+                ? unscored.length > 0
+                  ? 'All scored players have a pitching score or "Cannot Pitch"'
+                  : 'All players have a pitching score or "Cannot Pitch"'
                 : `${noPitching.length} ${noPitching.length === 1 ? 'player needs' : 'players need'} a pitching score: ${noPitching.map((p) => p.name).join(', ')}`,
           },
         ]

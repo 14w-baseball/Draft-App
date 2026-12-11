@@ -234,7 +234,8 @@ export function computeAdjustmentBetweenNeighbors(
 /**
  * "Move to Round X" (D13): the adjustment that lands a player in `targetRound` with the
  * smallest move. Moving up lands at the bottom of the round; moving down lands at the top.
- * Returns `null` for an unrated or unknown player, or a round outside the pool.
+ * Works for rated players and unscored players (`rawOverall === null`, placed on a base of 0).
+ * Returns `null` for an unknown player or a round outside what adjustments can reach.
  */
 export function computeAdjustmentForTargetRound(
   pool: readonly ScoredPlayer[],
@@ -244,35 +245,46 @@ export function computeAdjustmentForTargetRound(
 ): number | null {
   const divisor = Math.max(1, Math.floor(teamCount));
   const player = pool.find((p) => p.id === playerId);
-  if (!player || player.rawOverall === null || player.effectiveRating === null) return null;
+  if (!player) return null;
   if (!Number.isInteger(targetRound) || targetRound < 1) return null;
 
-  const others = pool.filter((p) => p.id !== playerId && p.effectiveRating !== null);
+  const allOthers = pool.filter((p) => p.id !== playerId);
   const currentRound = player.fullPoolProjectedRound;
   if (targetRound === currentRound) return player.commishAdjustment ?? 0;
 
+  // Mirror scorePool: an unscored player with adjustment 0 reverts to unplaced (effectiveRating: null).
+  const effectiveFor = (adjustment: number): number | null =>
+    player.rawOverall === null
+      ? adjustment !== 0
+        ? round4(adjustment)
+        : null
+      : round4(player.rawOverall + adjustment);
+  const roundFor = (adjustment: number): number => {
+    const candidate = { id: playerId, name: player.name, effectiveRating: effectiveFor(adjustment) };
+    const rank = allOthers.filter((o) => compareByEffective(o, candidate) < 0).length;
+    return Math.floor(rank / divisor) + 1;
+  };
+
+  const others = allOthers.filter((p) => p.effectiveRating !== null);
   const movingUp = targetRound < currentRound;
-  const index = movingUp ? targetRound * divisor - 1 : (targetRound - 1) * divisor;
-  if (index > others.length) return null;
+  const minIndex = (targetRound - 1) * divisor;
+  if (minIndex > others.length) {
+    return player.rawOverall === null && roundFor(0) === targetRound ? 0 : null;
+  }
+  const index = movingUp ? Math.min(targetRound * divisor - 1, others.length) : minIndex;
 
   const prev = index > 0 ? others[index - 1].effectiveRating : null;
   const next = index < others.length ? others[index].effectiveRating : null;
-  const base = computeAdjustmentBetweenNeighbors(prev, next, player.rawOverall);
+  const base = computeAdjustmentBetweenNeighbors(prev, next, player.rawOverall ?? 0);
 
-  // When both neighbours share one rating, the midpoint ties with them and the `id`
-  // tie-break can leave the player one place outside the round. Nudge by the smallest
-  // stored step (0.0001) and keep whichever lands in `targetRound`.
-  const rawOverall = player.rawOverall;
-  const roundFor = (adjustment: number): number => {
-    const candidate = { id: playerId, effectiveRating: round4(rawOverall + adjustment) };
-    const rank = others.filter((o) => compareByEffective(o, candidate) < 0).length;
-    return Math.floor(rank / divisor) + 1;
-  };
+  // When both neighbours share one rating (or an unscored player lands at exact 0), nudge by
+  // the smallest stored step (0.0001) and keep whichever lands in `targetRound`.
   const nudges = movingUp ? [0, 0.0001, -0.0001] : [0, -0.0001, 0.0001];
   for (const nudge of nudges) {
     const adjustment = round4(base + nudge);
     if (roundFor(adjustment) === targetRound) return adjustment;
   }
+  if (player.rawOverall === null && base === 0) return movingUp ? 0.0001 : -0.0001;
   return base;
 }
 

@@ -241,6 +241,62 @@ describe('drag-to-rerank helpers (D13)', () => {
     expect(computeAdjustmentForTargetRound(pool, 'missing', 2, 2)).toBeNull();
   });
 
+  it('Move to Round X works for unscored players (moving up, re-moving, returning unplaced, and exact-zero midpoints)', () => {
+    const blank = { pitcherStatus: '' as const };
+    const basePlayers = [
+      ...['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => flat(id, 5 - i * 0.5)),
+      flat('u1', null, { ...blank, name: 'Alex Adams' }),
+      flat('u2', null, { ...blank, name: 'Ben Baker' }),
+      flat('u3', null, { ...blank, name: 'Cam Clark' }),
+      flat('u4', null, { ...blank, name: 'Dan Diaz' }),
+    ];
+    const pool = scorePool(basePlayers, AAA, 2).players; // R1..R3 rated, R4: u1,u2, R5: u3,u4
+
+    // 1. Unplaced unscored player (R5) moved up to R2
+    const upR2 = computeAdjustmentForTargetRound(pool, 'u3', 2, 2);
+    expect(upR2).not.toBeNull();
+    const afterR2 = scorePool(basePlayers.map((p) => (p.id === 'u3' ? { ...p, commishAdjustment: upR2! } : p)), AAA, 2).players;
+    expect(afterR2.find((p) => p.id === 'u3')?.fullPoolProjectedRound).toBe(2);
+    expect(afterR2.find((p) => p.id === 'u3')?.rawOverall).toBeNull();
+
+    // 2. Already-placed unscored player moved from R2 to R3
+    const toR3 = computeAdjustmentForTargetRound(afterR2, 'u3', 3, 2);
+    expect(toR3).not.toBeNull();
+    const afterR3 = scorePool(basePlayers.map((p) => (p.id === 'u3' ? { ...p, commishAdjustment: toR3! } : p)), AAA, 2).players;
+    expect(afterR3.find((p) => p.id === 'u3')?.fullPoolProjectedRound).toBe(3);
+
+    // 3. Unplaced unscored player (R5) moved up to R4 where rated block ends at the start of R4
+    const upR4 = computeAdjustmentForTargetRound(pool, 'u4', 4, 2);
+    expect(upR4).not.toBeNull();
+    const afterR4 = scorePool(basePlayers.map((p) => (p.id === 'u4' ? { ...p, commishAdjustment: upR4! } : p)), AAA, 2).players;
+    expect(afterR4.find((p) => p.id === 'u4')?.fullPoolProjectedRound).toBe(4);
+    expect(afterR4.find((p) => p.id === 'u4')?.effectiveRating).not.toBeNull();
+
+    // 4. Placed unscored player moved back to their unplaced round (R5) clears the adjustment (0)
+    const back = computeAdjustmentForTargetRound(afterR2, 'u3', 5, 2);
+    expect(back).toBe(0);
+    const restored = scorePool(basePlayers.map((p) => (p.id === 'u3' ? { ...p, commishAdjustment: back! } : p)), AAA, 2).players;
+    expect(restored.find((p) => p.id === 'u3')?.fullPoolProjectedRound).toBe(5);
+    expect(restored.find((p) => p.id === 'u3')?.effectiveRating).toBeNull();
+
+    // Out of bounds still returns null
+    expect(computeAdjustmentForTargetRound(pool, 'u3', 9, 2)).toBeNull();
+
+    // 5. Exact-zero midpoint still produces a non-zero placement adjustment for an unscored player
+    const zeroBracket = [
+      flat('hi', 1, { newToDivision: true, commishAdjustment: 0.2 }), // effective = 0.2
+      flat('lo', 1, { newToDivision: true, commishAdjustment: -0.2 }), // effective = -0.2
+      flat('uz', null, { ...blank, name: 'Zed Zero' }),
+    ];
+    const zeroPool = scorePool(zeroBracket, AAA, 1).players; // R1 hi, R2 lo, R3 uz
+    const zeroAdj = computeAdjustmentForTargetRound(zeroPool, 'uz', 2, 1);
+    expect(zeroAdj).not.toBeNull();
+    expect(zeroAdj).not.toBe(0);
+    const afterZero = scorePool(zeroBracket.map((p) => (p.id === 'uz' ? { ...p, commishAdjustment: zeroAdj! } : p)), AAA, 1).players;
+    expect(afterZero.find((p) => p.id === 'uz')?.fullPoolProjectedRound).toBe(2);
+    expect(afterZero.find((p) => p.id === 'uz')?.effectiveRating).not.toBeNull();
+  });
+
   it('Move to Round still lands in the round when both neighbours are tied', () => {
     // Same raw ratings; adjustments make c and d tie right at the R2/R3 boundary.
     const adjust: Record<string, number> = { a: 5, b: 4, c: 3, d: 3, e: 1, z: 0 };
