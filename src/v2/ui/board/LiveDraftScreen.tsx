@@ -25,6 +25,7 @@ import { RoundCard } from './RoundCard';
 import { SiblingCard } from './SiblingCard';
 import { ExportMenuModal } from './ExportMenuModal';
 import { RoundOrderLine } from './RoundOrderLine';
+import { RoundStage } from './RoundStage';
 import { TeamNamesModal } from './TeamNamesModal';
 import { SuggestRoundModal } from '../review/SuggestionsDrawer';
 
@@ -82,6 +83,9 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const [coachKidsOpen, setCoachKidsOpen] = useState(false);
   const [pickWarnings, setPickWarnings] = useState<string[]>([]);
   const [dismissedError, setDismissedError] = useState<string | null>(null);
+  // Round | Board (M): while a round is picked, each person chooses the round screen or the grid.
+  // The choice is this screen's own; it never changes what anyone else sees.
+  const [boardView, setBoardView] = useState<'round' | 'board'>('round');
 
   useEffect(() => {
     if (!undoConfirmOpen) return;
@@ -149,9 +153,12 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const isStopped = config.phase !== 'drafting' && derived.phase !== 'complete';
   const isPreview = isStopped && !hasLivePicks;
   const isPaused = isStopped && hasLivePicks;
+  const siblingWaiting = config.phase === 'drafting' && derived.pendingSiblings !== null;
   const onDeckText = isPreview
     ? 'No one is on deck until the draft starts'
-    : isPaused
+    : siblingWaiting
+      ? 'The sibling is placed next'
+      : isPaused
       ? 'Picks resume when the draft restarts'
       : '—';
 
@@ -330,6 +337,32 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   // until the commissioner presses Start Round N.
   const waitingRound = roundAwaitingStart(config, derived);
   const pendingSiblings = derived.pendingSiblings;
+  // The round screen takes the grid's place while a round is picked; between rounds (round card)
+  // everyone is back on the grid (M).
+  // The round must also be the opened one: a sibling that waits after a round's last pick already
+  // moves nextTurn on, and the grid (then the round card) shows until the round is started (agy, PR 67).
+  const showRoundStage =
+    isLiveOrderBar &&
+    boardView === 'round' &&
+    waitingRound === null &&
+    nextTurn !== null &&
+    nextTurn.round <= (config.openedRound ?? 1);
+  const showViewSwitch = config.phase === 'drafting' && !isComplete;
+  const viewSwitch = showViewSwitch ? (
+    <span role="group" aria-label="View" style={viewSwitchGroupStyle}>
+      {(['round', 'board'] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={boardView === v}
+          onClick={() => setBoardView(v)}
+          style={viewSwitchBtnStyle(boardView === v)}
+        >
+          {v === 'round' ? 'Round' : 'Board'}
+        </button>
+      ))}
+    </span>
+  ) : null;
 
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
@@ -385,6 +418,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           </span>
           </>
         )}
+        {viewSwitch}
       </div>
     );
   };
@@ -407,7 +441,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
     >
       {/* Top Banner Strip */}
       <header style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-        {isLiveOrderBar ? (
+        {showRoundStage ? null : isLiveOrderBar ? (
           <RoundOrderLine
             round={nextTurn.round}
             totalRounds={config.rounds}
@@ -468,7 +502,9 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
               >
                 {isComplete
                   ? `DRAFT COMPLETE · ${divisionTitle} DRAFT`
-                  : `BOARD PREVIEW · ${divisionTitle} DRAFT`}
+                  : siblingWaiting
+                    ? `LIVE · ${divisionTitle} DRAFT`
+                    : `BOARD PREVIEW · ${divisionTitle} DRAFT`}
               </span>
               <span
                 style={{
@@ -480,7 +516,9 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
               >
                 {isComplete
                   ? 'All picks recorded'
-                  : isPreview
+                  : siblingWaiting
+                    ? 'Sibling to place'
+                    : isPreview
                     ? 'Pre-draft'
                     : 'Draft paused'}
               </span>
@@ -555,6 +593,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             >
               View only · {draft.offline ? 'Offline' : '● Live'}
             </span>
+            {viewSwitch && <span style={{ marginTop: 4 }}>{viewSwitch}</span>}
           </div>
         )}
       </header>
@@ -661,6 +700,19 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
 
       {/* Main Split: Draft Board Grid + Available Players Panel */}
       <main style={{ flex: 1, minHeight: 0, display: 'flex', gap: 16 }}>
+        {showRoundStage && nextTurn ? (
+          <RoundStage
+            round={nextTurn.round}
+            currentRoundOrder={derived.currentRoundOrder}
+            upcomingTeamIds={derived.upcomingTeamIds}
+            sittingOutTeamIds={columns.filter((c) => !derived.currentRoundOrder.includes(c.team.id)).map((c) => c.team.id)}
+            board={derived.board}
+            playerNameById={playerNameById}
+            teamLabel={(teamId) => teamBannerName(columnByTeamId.get(teamId))}
+            practiceDay={(teamId) => columnByTeamId.get(teamId)?.practiceDay ?? null}
+            youTeamId={isCommissionerMode ? null : (viewer.teamId ?? null)}
+          />
+        ) : (
         <DraftBoardGrid
           columns={columns}
           rounds={config.rounds}
@@ -674,6 +726,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
           onMoveCoachKid={canDragCoachKids ? (id, r) => void moveCoachKid(id, r) : undefined}
           conflictDayBySlot={conflictDayBySlot}
         />
+        )}
 
         <AvailablePlayersPanel
           players={derived.availablePlayers}
@@ -923,6 +976,31 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
       )}
     </div>
   );
+}
+
+const viewSwitchGroupStyle = {
+  display: 'inline-flex',
+  background: '#F1F5F9',
+  border: '1px solid #E2E8F0',
+  borderRadius: 9,
+  padding: 2,
+  marginLeft: 4,
+} as const;
+
+function viewSwitchBtnStyle(active: boolean) {
+  return {
+    font: 'inherit',
+    fontSize: 12,
+    fontWeight: 600,
+    height: 26,
+    padding: '0 12px',
+    border: 'none',
+    borderRadius: 7,
+    background: active ? '#FFFFFF' : 'transparent',
+    color: active ? BRAND.navy : '#64748B',
+    boxShadow: active ? '0 1px 2px rgba(15, 23, 42, 0.12)' : 'none',
+    cursor: 'pointer',
+  } as const;
 }
 
 const centeredShellStyle = {

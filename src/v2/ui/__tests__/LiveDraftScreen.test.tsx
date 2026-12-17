@@ -53,6 +53,12 @@ function renderLiveDraft(opts: {
   return { backend, view };
 }
 
+/** The live round opens on the round screen (M); grid tests switch to Board first. */
+function showBoardView() {
+  const board = screen.queryByRole('button', { name: 'Board' });
+  if (board) fireEvent.click(board);
+}
+
 describe('LiveDraftScreen — board set up: coaches’ kids (M)', () => {
   const coachLabel = (div: { config: { teams: Array<{ id: string; coaches: Array<{ lastName: string }> }> } }, teamId: string) =>
     div.config.teams.find((t) => t.id === teamId)!.coaches.map((c) => c.lastName).join('/');
@@ -414,6 +420,7 @@ describe('LiveDraftScreen — sibling card and live round (M)', () => {
 
   it('shades the round being drafted light green, only while picking live', () => {
     renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting' });
+    showBoardView();
     const board = screen.getByRole('region', { name: 'Draft board' });
     const live = board.querySelectorAll('[data-live-round]');
     expect(live).toHaveLength(1);
@@ -431,6 +438,7 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
       signedInAs: MOCK_COMMISSIONER,
       onOpenPlayerDetails: onOpenDetails,
     });
+    showBoardView();
 
     // Headers: Practice day, Team N, blue coach last names stacked on two centered lines
     const board = screen.getByRole('region', { name: 'Draft board' });
@@ -502,6 +510,7 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
 
   it('triggers Practice day conflict confirmation modal using "Draft to <coaches>" and logs override when confirmed', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER });
+    showBoardView();
     const snap = backend.draftSnapshot(MOCK_AAA_ID);
     const onClockCol = snap.columns.find((c) => c.team.id === snap.derived!.nextTurn!.teamId)!;
     const expectedLabel = `Draft to ${onClockCol.coachLastNames}`;
@@ -677,6 +686,7 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
 
   it('updates post-draft team names and reacts to offline status', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER });
+    showBoardView();
     fireEvent.click(screen.getByRole('button', { name: 'Team names' }));
     const modal = screen.getByRole('dialog', { name: 'Edit team names' });
     fireEvent.change(within(modal).getByLabelText('Team 1 name'), { target: { value: 'Cardinals' } });
@@ -804,6 +814,7 @@ describe('LiveDraftScreen — before the draft (M: Initiate pre-draft and Start 
 describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, current-round numbers, 2-line coach headers)', () => {
   it('rolls the order line left after each pick, drops picked teams, shows Round N+1 next at end of round, and shows +N overflow', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting', teamCount: 4 });
+    showBoardView();
     const div = backend.division(MOCK_AAA_ID)!;
     // Clear pre-draft so all 4 teams pick in Round 1.
     div.preDraft = [];
@@ -852,12 +863,14 @@ describe('LiveDraftScreen — Issue #49 redesign (order line, green next pick, c
     // 12-team division shows +N overflow chip when teams exceed visible pills.
     cleanup();
     renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting', teamCount: 12 });
+    showBoardView();
     const bigOrder = screen.getByRole('region', { name: 'Draft order' });
     expect(within(bigOrder).getByTestId('order-overflow').textContent).toMatch(/^\+\d+$/);
   });
 
   it('shows green next-pick cell and pick numbers 1..N in the current round only (skipping coach’s kids and finished/future rounds)', async () => {
     const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting', teamCount: 4 });
+    showBoardView();
     const div = backend.division(MOCK_AAA_ID)!;
     // Place a coach's kid on team-1 in Round 1 so team-1 skips R1 and R1 has 3 live picks (1, 2, 3).
     const r1Kid = div.players.find((p) => !p.siblingGroupId)!;
@@ -1064,5 +1077,91 @@ describe('LiveDraftScreen — coaches suggest from the board (M)', () => {
     fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^Open details for ${player.name}`) })[0]);
     const after = screen.getByRole('dialog', { name: `Player details: ${player.name}` });
     expect(within(after).queryByRole('button', { name: 'Suggest round' })).toBeNull();
+  });
+});
+
+describe('LiveDraftScreen — round screen and Round | Board switch (M)', () => {
+  it('opens a live round on the round screen: numbered diamonds, on the clock, On deck / In the hole, picks fill in', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting', teamCount: 4 });
+    const div = backend.division(MOCK_AAA_ID)!;
+    div.preDraft = [];
+    act(() => backend.tick());
+    const snap = () => backend.draftSnapshot(MOCK_AAA_ID);
+    const labelOf = (teamId: string) => snap().columns.find((c) => c.team.id === teamId)!.coachLastNames;
+    const order = [...snap().derived!.currentRoundOrder];
+
+    const stage = screen.getByRole('region', { name: 'Round 1 picks' });
+    expect(screen.queryByRole('region', { name: 'Draft board' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Draft order' })).toBeNull();
+    const track = within(stage).getByRole('list', { name: 'Round 1 pick track' });
+    expect(within(track).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(track).getByRole('listitem', { name: 'Pick 1, on the clock' })).toBeTruthy();
+    expect(stage.textContent).toContain('Round 1 · Pick 1 of 4');
+    expect(within(stage).getByRole('heading').textContent!.replace(/\s/g, '')).toBe(labelOf(order[0]).replace(/\s/g, ''));
+
+    const rows = () => within(within(stage).getByRole('list', { name: 'Round 1 pick order' })).getAllByRole('listitem');
+    expect(rows()[0].textContent).toContain('On the clock');
+    expect(rows()[1].textContent).toContain('On deck');
+    expect(rows()[2].textContent).toContain('In the hole');
+
+    const pick = snap().derived!.availablePlayers.find((p) => !p.siblingGroupId)!;
+    await act(async () => {
+      expect((await backend.draftCommands(MOCK_AAA_ID).makePick(pick.id, { conflictOverride: true })).ok).toBe(true);
+    });
+    await waitFor(() => expect(within(track).getByRole('listitem', { name: 'Pick 1, picked' })).toBeTruthy());
+    expect(rows()[0].textContent).toContain(pick.name);
+    expect(stage.textContent).toContain('Round 1 · Pick 2 of 4');
+  });
+
+  it('Round | Board switches between the round screen and the grid, per person', () => {
+    renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting' });
+    const view = screen.getByRole('group', { name: 'View' });
+    expect(within(view).getByRole('button', { name: 'Round' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(view).getByRole('button', { name: 'Board' }));
+    expect(screen.getByRole('region', { name: 'Draft board' })).toBeTruthy();
+    expect(screen.queryByTestId('round-stage')).toBeNull();
+    fireEvent.click(within(view).getByRole('button', { name: 'Round' }));
+    expect(screen.getByTestId('round-stage')).toBeTruthy();
+  });
+
+  it('coaches see the same round screen with their team tagged YOU, and can switch to Board', () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COACH, mode: 'coach' });
+    const stage = screen.getByTestId('round-stage');
+    const youTeam = backend.draftSnapshot(MOCK_AAA_ID).viewer.teamId!;
+    expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.currentRoundOrder).toContain(youTeam);
+    expect(within(stage).getAllByText('YOU').length).toBeGreaterThan(0);
+    fireEvent.click(within(screen.getByRole('group', { name: 'View' })).getByRole('button', { name: 'Board' }));
+    expect(screen.getByRole('region', { name: 'Draft board' })).toBeTruthy();
+  });
+
+  it('keeps the grid behind the sibling card when a sibling waits after the round’s last pick', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting', teamCount: 4 });
+    const div = backend.division(MOCK_AAA_ID)!;
+    div.preDraft = [];
+    act(() => backend.tick());
+    const cmds = () => backend.draftCommands(MOCK_AAA_ID);
+    for (let i = 0; i < 3; i++) {
+      const p = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers.find((x) => !x.siblingGroupId)!;
+      await act(async () => {
+        expect((await cmds().makePick(p.id, { conflictOverride: true })).ok).toBe(true);
+      });
+    }
+    expect(screen.getByTestId('round-stage')).toBeTruthy();
+    const twin = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers.find((x) => x.siblingGroupId)!;
+    await act(async () => {
+      expect((await cmds().makePick(twin.id, { conflictOverride: true })).ok).toBe(true);
+    });
+    const d = backend.draftSnapshot(MOCK_AAA_ID).derived!;
+    expect(d.pendingSiblings).not.toBeNull();
+    expect(d.nextTurn!.round).toBe(2);
+    await screen.findByRole('dialog', { name: 'Sibling' });
+    expect(screen.queryByTestId('round-stage')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Draft board' })).toBeTruthy();
+  });
+
+  it('shows no switch before the draft starts', () => {
+    renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    expect(screen.queryByRole('group', { name: 'View' })).toBeNull();
+    expect(screen.queryByTestId('round-stage')).toBeNull();
   });
 });
