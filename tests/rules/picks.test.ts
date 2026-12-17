@@ -86,7 +86,7 @@ describe('sibling picks: linkedToPick (D9, M)', () => {
     const db = as(env, COMMISH);
     await assertSucceeds(writePicks(db, [twins[0]]));
     await assertSucceeds(writePicks(db, [twins[1]]));
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { phase: 'drafting' });
     await assertSucceeds(writePicks(db, [triplets[0]]));
     await assertSucceeds(writePicks(db, triplets.slice(1)));

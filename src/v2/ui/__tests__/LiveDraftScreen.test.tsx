@@ -375,11 +375,13 @@ describe('LiveDraftScreen — new-round card (M)', () => {
     expect(items[0].textContent).toContain('picks first');
     expect(items[0].style.textTransform).toBe('uppercase');
 
+    // Starting a round that isn't next is refused while Round 2 waits.
+    expect(await backend.draftCommands(MOCK_AAA_ID).startRound(3)).toMatchObject({ ok: false, reason: 'Round 2 is next, not Round 3.' });
     fireEvent.click(within(card).getByRole('button', { name: 'Start Round 2 ›' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Round 2' })).toBeNull());
     expect(backend.division(MOCK_AAA_ID)!.config.openedRound).toBe(2);
-    // Starting a round that isn't next is refused.
-    expect((await backend.draftCommands(MOCK_AAA_ID).startRound(4)).ok).toBe(true); // nothing waiting: no-op
+    // Nothing waiting: Start Round is a no-op.
+    expect((await backend.draftCommands(MOCK_AAA_ID).startRound(4)).ok).toBe(true);
     expect(backend.division(MOCK_AAA_ID)!.config.openedRound).toBe(2);
   });
 

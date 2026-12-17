@@ -76,8 +76,8 @@ export function RoundCard({ round, order, sittingOut, onStart, pending = false, 
             );
           })}
         </ol>
-        {sittingOut.map((label) => (
-          <span key={label} style={{ fontSize: 14, fontWeight: 600, color: '#9CA3AF', textAlign: 'left', paddingLeft: 12 }}>
+        {sittingOut.map((label, i) => (
+          <span key={`${label}-${i}`} style={{ fontSize: 14, fontWeight: 600, color: '#9CA3AF', textAlign: 'left', paddingLeft: 12 }}>
             — <span style={{ textTransform: 'uppercase' }}>{label}</span> already has a Round {round} player
           </span>
         ))}
