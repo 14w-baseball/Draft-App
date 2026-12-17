@@ -69,7 +69,7 @@ describe('single live picks (SPEC §3)', () => {
   });
 });
 
-describe('sibling batches: linkedToPick (D9)', () => {
+describe('sibling picks: linkedToPick (D9, M)', () => {
   const twins = [pick(1, 'p3', 1, 't1'), pick(2, 'p4', 3, 't1', 1)];
   const triplets = [pick(1, 'p3', 1, 't1'), pick(2, 'p4', 2, 't1', 1), pick(3, 'p5', 4, 't1', 1)];
 
@@ -82,10 +82,21 @@ describe('sibling batches: linkedToPick (D9)', () => {
     expect(linked.data()?.linkedToPick).toBe(1);
   });
 
-  it('denies a linked pick written after its trigger, in a separate batch', async () => {
+  it('allows siblings written right after their trigger, from the sibling card (M)', async () => {
     const db = as(env, COMMISH);
     await assertSucceeds(writePicks(db, [twins[0]]));
-    await assertFails(writePicks(db, [twins[1]]));
+    await assertSucceeds(writePicks(db, [twins[1]]));
+    await env.clearFirestore();
+    await seed(env, { phase: 'drafting' });
+    await assertSucceeds(writePicks(db, [triplets[0]]));
+    await assertSucceeds(writePicks(db, triplets.slice(1)));
+    await assertSucceeds(deletePicks(db, triplets));
+  });
+
+  it('denies a sibling once another pick follows its trigger', async () => {
+    const db = as(env, COMMISH);
+    await assertSucceeds(writePicks(db, [twins[0], pick(2, 'p1', 1, 't2')]));
+    await assertFails(writePicks(db, [pick(3, 'p4', 3, 't1', 1)]));
   });
 
   it('denies a linked pick on another team, pointing forward, or more than 2 behind', async () => {

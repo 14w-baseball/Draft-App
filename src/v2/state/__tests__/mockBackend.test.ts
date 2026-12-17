@@ -154,6 +154,11 @@ describe('mock live draft', () => {
 
     const pick = await cmd.makePick('p-021');
     expect(pick.ok).toBe(true);
+    // The twin waits on the sibling card until "Draft to team" (M).
+    expect(b.division(MOCK_AAA_ID)!.picks).toHaveLength(1);
+    expect(b.draftSnapshot(MOCK_AAA_ID).derived?.pendingSiblings?.placements[0].playerId).toBe('p-065');
+    expect((await cmd.makePick('p-001')).ok).toBe(false);
+    expect((await cmd.draftSiblings(1)).ok).toBe(true);
     const picks = b.division(MOCK_AAA_ID)!.picks;
     expect(picks).toHaveLength(2);
     expect(picks[1]).toMatchObject({ playerId: 'p-065', linkedToPick: 1, teamId: picks[0].teamId });
@@ -175,6 +180,7 @@ describe('mock live draft', () => {
       if (!snap.derived?.nextTurn) break;
       const res = await cmd.makePick(snap.derived.availablePlayers[0].id, { conflictOverride: true });
       expect(res.ok).toBe(true);
+      if (b.draftSnapshot(MOCK_AAA_ID).derived?.pendingSiblings) expect((await cmd.draftSiblings()).ok).toBe(true);
     }
     const done = b.draftSnapshot(MOCK_AAA_ID).derived!;
     expect(done.phase).toBe('complete');

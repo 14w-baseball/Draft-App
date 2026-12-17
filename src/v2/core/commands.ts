@@ -80,6 +80,11 @@ export interface DraftCommands {
    * click can't land on the next team if the turn moved on meanwhile.
    */
   makePick(playerId: string, options?: MakePickOptions): Promise<CommandResult>;
+  /**
+   * Sibling card's "Draft to team" (M): places the newest pick's waiting siblings on that team.
+   * Pass `triggerPickNumber` (the pick the card was opened for) so a stale card can't misfire.
+   */
+  draftSiblings(triggerPickNumber?: number): Promise<CommandResult>;
   /** Undoes the last pick and any siblings placed with it, together. */
   undoLastPick(): Promise<CommandResult>;
   /** `review → drafting`, gated by `validateStartDraft` (D10, D18). */

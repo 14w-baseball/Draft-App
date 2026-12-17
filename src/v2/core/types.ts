@@ -284,6 +284,19 @@ export interface DerivedDraftState {
   canUndo: boolean;
   /** Replay and data problems. Any entry blocks further picks until undone or fixed. */
   integrityIssues: string[];
+  /**
+   * The last pick drafted a player whose siblings still wait for the commissioner's
+   * "Draft to team" on the sibling card (M). No other pick can be made until they are placed.
+   * `nextTurn` and the round order already count these slots as filled.
+   */
+  pendingSiblings: PendingSiblings | null;
+}
+
+export interface PendingSiblings {
+  triggerPickNumber: number;
+  triggerPlayerId: string;
+  teamId: string;
+  placements: SiblingPlacement[];
 }
 
 export interface ValidationResult {
@@ -295,7 +308,7 @@ export interface ValidationResult {
 
 /** Everything a client needs to write one live pick batch. */
 export interface LivePickPlan extends ValidationResult {
-  /** The trigger pick first, then any auto-slotted siblings (`linkedToPick` set). */
+  /** The trigger pick only; its siblings follow from the sibling card (`planSiblingPicks`). */
   picks: LivePick[];
 }
 
