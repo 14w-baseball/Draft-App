@@ -42,12 +42,16 @@ function coachHeaderLines(col: TeamColumn): string[] {
     : [];
 }
 
+/** Light green behind the round being drafted live (M). */
+const LIVE_ROUND_BG = '#E8F7EC';
+
 /**
  * Spreadsheet-style Live Draft Board Grid (`docs/mocks/redesign/draft-board-live.png`):
  * - Teams as columns, rounds as rows
  * - Header rows top-to-bottom: "Practice" + uppercase day -> Team N (or team name) -> centered 1- or 2-line coach last names
  * - A filled cell whose kid can't make the team's practice day keeps a red outline
  * - Coach names in capitals; the on-the-clock team's coach names header turns solid green with white text
+ * - While picking live, the current round row is light green with a solid green R<N> label
  * - Current round row shows live pick numbers 1..N (white circle, navy ring and number, navy corner number once picked, green on next pick; no number on coach's kids)
  * - Before the draft, a coach's kid (light blue cell) can be dragged to an empty round in its own column
  * - Finished and future rounds display player names only (zero scores, pick numbers, or team totals; D17)
@@ -237,16 +241,19 @@ export function DraftBoardGrid({
         {Array.from({ length: rounds }, (_, idx) => idx + 1).map((round) => {
           // Live: the round being picked. Before the draft (no one on the clock): Round 1, when its order is passed in (M).
           const isCurrentRound = currentRound === round && (nextTurn !== null || currentRoundOrder.length > 0);
+          // While picking live, the round being drafted is light green for everyone (M).
+          const isLiveRound = isCurrentRound && nextTurn !== null;
           return (
             <div
               key={`r-${round}`}
               data-round={round}
+              data-live-round={isLiveRound ? 'true' : undefined}
               style={{
                 display: 'grid',
                 gridTemplateColumns: colTemplate,
                 padding: '0 10px',
                 borderBottom: `1px solid ${BRAND.border}`,
-                background: isCurrentRound ? BRAND.navyRow : BRAND.surface,
+                background: isLiveRound ? LIVE_ROUND_BG : isCurrentRound ? BRAND.navyRow : BRAND.surface,
               }}
             >
               <span
@@ -256,6 +263,7 @@ export function DraftBoardGrid({
                   justifyContent: 'center',
                   alignItems: 'center',
                   padding: '4px 0',
+                  ...(isLiveRound ? { marginLeft: -10, paddingLeft: 10, background: '#16A34A', color: '#FFFFFF' } : {}),
                 }}
               >
                 <span style={{ fontSize: 13, fontWeight: 700 }}>R{round}</span>

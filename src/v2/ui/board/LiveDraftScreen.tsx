@@ -22,6 +22,7 @@ import { CoachKidsModal } from './CoachKidsModal';
 import { ConflictConfirmModal } from './ConflictConfirmModal';
 import { DraftBoardGrid } from './DraftBoardGrid';
 import { RoundCard } from './RoundCard';
+import { SiblingCard } from './SiblingCard';
 import { ExportMenuModal } from './ExportMenuModal';
 import { RoundOrderLine } from './RoundOrderLine';
 import { TeamNamesModal } from './TeamNamesModal';
@@ -328,6 +329,7 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   // New-round card (M): after the last pick of a round, everyone sees the next round's order
   // until the commissioner presses Start Round N.
   const waitingRound = roundAwaitingStart(config, derived);
+  const pendingSiblings = derived.pendingSiblings;
 
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
@@ -834,6 +836,21 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             </div>
           </div>
         </div>
+      )}
+
+      {pendingSiblings && config.phase === 'drafting' && (
+        <SiblingCard
+          triggerName={derived.pool.find((p) => p.id === pendingSiblings.triggerPlayerId)?.name ?? ''}
+          siblings={pendingSiblings.placements.map((s) => {
+            const idx = derived.pool.findIndex((p) => p.id === s.playerId);
+            return { name: derived.pool[idx]?.name ?? s.playerId, rank: idx + 1, round: s.round };
+          })}
+          teamLabel={teamBannerName(columnByTeamId.get(pendingSiblings.teamId))}
+          onDraft={isCommissionerMode ? () => void commands.draftSiblings(pendingSiblings.triggerPickNumber) : undefined}
+          onUndo={isCommissionerMode ? () => void handleConfirmUndo() : undefined}
+          pending={status.draftSiblings.pending || status.undoLastPick.pending}
+          error={isCommissionerMode ? (status.draftSiblings.error ?? status.undoLastPick.error) : null}
+        />
       )}
 
       {waitingRound !== null && (

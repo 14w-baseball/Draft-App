@@ -82,7 +82,7 @@ function division(email: string, viewer: ReturnType<typeof makeViewer>) {
 }
 
 describe('division store (useDraft)', () => {
-  it('commissioner: board, columns and viewer; start, twins batch, then undo as one group', async () => {
+  it('commissioner: board, columns and viewer; start, twins via the sibling card, then undo as one group', async () => {
     await seed(env, 'review');
     const d = division(MOCK_COMMISSIONER, commissioner);
     const s = await d.until(live, 'first live snapshot');
@@ -97,6 +97,8 @@ describe('division store (useDraft)', () => {
     await d.until((x) => x.config?.phase === 'drafting', 'drafting');
     const pick = await d.store.commands.makePick('p-021');
     expect(pick.ok).toBe(true);
+    await d.until((x) => x.derived?.pendingSiblings?.triggerPickNumber === 1 && !x.hasPendingWrites, 'sibling waiting');
+    expect((await d.store.commands.draftSiblings(1)).ok).toBe(true);
     const after = await d.until((x) => (x.derived?.undoGroup.length ?? 0) === 2 && !x.hasPendingWrites, 'twins placed');
     expect(after.derived!.undoGroup.map((p) => p.playerId).sort()).toEqual(['p-021', 'p-065']);
     expect((await d.store.commands.undoLastPick()).ok).toBe(true);

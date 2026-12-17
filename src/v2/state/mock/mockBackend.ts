@@ -21,6 +21,7 @@ import {
   makeSlotKey,
   MemberRole,
   planLivePick,
+  planSiblingPicks,
   roundAwaitingStart,
   Player,
   RoundSuggestion,
@@ -404,6 +405,15 @@ export class MockBackend {
           if (!plan.ok) return { ok: false, reason: plan.reason, warnings: plan.warnings };
           d.picks.push(...plan.picks);
           return ok(plan.warnings);
+        }),
+
+      draftSiblings: (triggerPickNumber) =>
+        manage((d, v) => {
+          if (d.config.tradesOpen) return fail('Trades are open; close them before drafting.');
+          const plan = planSiblingPicks(this.derive(d), { by: v.email, at: this.now(), triggerPickNumber });
+          if (!plan.ok) return { ok: false, reason: plan.reason, warnings: plan.warnings };
+          d.picks.push(...plan.picks);
+          return ok();
         }),
 
       undoLastPick: () =>

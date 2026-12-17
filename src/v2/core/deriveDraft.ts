@@ -8,6 +8,7 @@ import {
   LivePick,
   LivePickPlan,
   NextTurn,
+  PendingSiblings,
   Player,
   PreDraftPick,
   ScoredPlayer,
@@ -352,6 +353,7 @@ export function deriveDraft(
     return true;
   };
 
+  let pendingSiblings: PendingSiblings | null = null;
   let i = 0;
   while (i < sorted.length) {
     const trigger = sorted[i];
@@ -421,7 +423,15 @@ export function deriveDraft(
       j++;
     }
 
-    if (k < expectedSiblings.length) {
+    if (k === 0 && expectedSiblings.length > 0 && j === sorted.length) {
+      // The newest pick's siblings wait for "Draft to team" on the sibling card (M).
+      pendingSiblings = {
+        triggerPickNumber: trigger.n,
+        triggerPlayerId: trigger.playerId,
+        teamId: trigger.teamId,
+        placements: expectedSiblings,
+      };
+    } else if (k < expectedSiblings.length) {
       const missing = expectedSiblings.slice(k).map((s) => `${nameOf(s.playerId)} (round ${s.round})`);
       integrityIssues.push(`Pick #${trigger.n} is missing its sibling pick(s): ${missing.join(', ')}.`);
     }
@@ -453,8 +463,19 @@ export function deriveDraft(
 
   // 5. Remaining players and the current turn
   const availablePlayers = pool.filter((p) => !takenPlayerIds.has(p.id));
-  const nextPickNumber = lastLivePick ? lastLivePick.n + 1 : 1;
-  const turn = evaluateTurn(snap, nextPickNumber, availablePlayers.length);
+  let nextPickNumber = lastLivePick ? lastLivePick.n + 1 : 1;
+  let turn: TurnEvaluation;
+  if (pendingSiblings) {
+    // Count the waiting siblings' slots as filled, so the order is what it will be once placed.
+    const withSiblings: Record<string, BoardEntry> = { ...board };
+    for (const s of pendingSiblings.placements) {
+      withSiblings[s.slotKey] = { source: 'live', slotKey: s.slotKey, round: s.round, teamId: s.teamId, playerId: s.playerId };
+    }
+    nextPickNumber += pendingSiblings.placements.length;
+    turn = evaluateTurn({ ...snap, board: withSiblings }, nextPickNumber, availablePlayers.length - pendingSiblings.placements.length);
+  } else {
+    turn = evaluateTurn(snap, nextPickNumber, availablePlayers.length);
+  }
 
   // 6. Undo group: the last trigger pick and its trailing linked sibling picks
   let undoStart = sorted.length;
@@ -482,6 +503,7 @@ export function deriveDraft(
     undoGroup,
     canUndo: undoGroup.length > 0,
     integrityIssues,
+    pendingSiblings,
   };
 }
 
@@ -512,6 +534,9 @@ export function validateLivePick(derived: DerivedDraftState, playerId: string): 
   if (derived.phase !== 'drafting') {
     return { ok: false, reason: `Cannot make live pick in phase "${derived.phase}".`, warnings: [] };
   }
+  if (derived.pendingSiblings) {
+    return { ok: false, reason: pendingSiblingsReason(derived), warnings: [] };
+  }
   if (!derived.nextTurn) {
     return { ok: false, reason: 'No active turn remaining (draft is complete).', warnings: [] };
   }
@@ -528,11 +553,6 @@ export function validateLivePick(derived: DerivedDraftState, playerId: string): 
   return { ok: true, warnings };
 }
 
-/**
- * Builds the full batch for one live pick: the trigger pick for the team on the clock, then
- * any auto-slotted siblings as `picks/{n+1}`, `picks/{n+2}` with `linkedToPick: n`.
- * The data layer writes all of them (with their `taken`/`slots` locks) in one batch.
- */
 /** `makePick` was opened for a turn that has since been taken. */
 export const STALE_TURN_MESSAGE =
   'The board moved on while this was open. Check who is on the clock and try again.';
@@ -543,13 +563,51 @@ export const STALE_TURN_MESSAGE =
  */
 export function roundAwaitingStart(
   config: Pick<DivisionConfig, 'phase' | 'openedRound'>,
-  derived: Pick<DerivedDraftState, 'nextTurn'>,
+  derived: Pick<DerivedDraftState, 'nextTurn' | 'pendingSiblings'>,
 ): number | null {
-  if (config.phase !== 'drafting' || !derived.nextTurn) return null;
+  // The sibling card comes first; the round card follows once the siblings are placed.
+  if (config.phase !== 'drafting' || !derived.nextTurn || derived.pendingSiblings) return null;
   const round = derived.nextTurn.round;
   return round > (config.openedRound ?? 1) ? round : null;
 }
 
+function pendingSiblingsReason(derived: DerivedDraftState): string {
+  const names = (derived.pendingSiblings?.placements ?? []).map(
+    (s) => derived.pool.find((p) => p.id === s.playerId)?.name ?? s.playerId,
+  );
+  return `Draft ${names.join(' and ')} to the team first (sibling card).`;
+}
+
+/**
+ * The sibling card's "Draft to team" (M): the waiting siblings of the newest pick, as picks
+ * `n+1`, `n+2` with `linkedToPick: n`, in the rounds `resolveSiblingAutoSlots` chose.
+ */
+export function planSiblingPicks(
+  derived: DerivedDraftState,
+  meta: { by: string; at: number; triggerPickNumber?: number },
+): LivePickPlan {
+  const pending = derived.pendingSiblings;
+  if (derived.phase !== 'drafting') return { ok: false, reason: 'The draft is not running.', warnings: [], picks: [] };
+  if (!pending) return { ok: false, reason: 'No sibling is waiting to be drafted.', warnings: [], picks: [] };
+  if (meta.triggerPickNumber !== undefined && meta.triggerPickNumber !== pending.triggerPickNumber) {
+    return { ok: false, reason: STALE_TURN_MESSAGE, warnings: [], picks: [] };
+  }
+  const picks: LivePick[] = pending.placements.map((s, idx) => ({
+    n: pending.triggerPickNumber + idx + 1,
+    round: s.round,
+    teamId: s.teamId,
+    playerId: s.playerId,
+    linkedToPick: pending.triggerPickNumber,
+    by: meta.by,
+    at: meta.at,
+  }));
+  return { ok: true, warnings: [], picks };
+}
+
+/**
+ * Plans one live pick for the team on the clock. Only the pick itself is written: a drafted
+ * player's siblings then wait on the sibling card (`pendingSiblings`, `planSiblingPicks`).
+ */
 export function planLivePick(
   config: DivisionConfig,
   derived: DerivedDraftState,
@@ -578,17 +636,7 @@ export function planLivePick(
     currentRound: round,
   });
 
-  const linked: LivePick[] = siblings.placements.map((s, idx) => ({
-    n: n + idx + 1,
-    round: s.round,
-    teamId: s.teamId,
-    playerId: s.playerId,
-    linkedToPick: n,
-    by: meta.by,
-    at: meta.at,
-  }));
-
-  return { ok: true, warnings: [...check.warnings, ...siblings.warnings], picks: [trigger, ...linked] };
+  return { ok: true, warnings: [...check.warnings, ...siblings.warnings], picks: [trigger] };
 }
 
 /**
