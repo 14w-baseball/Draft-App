@@ -27,7 +27,7 @@ function staticStore<S, C>(snapshot: S, commands: C) {
 
 /** Every command name; a `Record` so the compiler flags a command added to the contract. */
 const DRAFT_NAMES: Record<keyof DraftCommands, true> = {
-  makePick: true, undoLastPick: true, startDraft: true, stopDraft: true, updateTeamNames: true, setPhase: true,
+  makePick: true, undoLastPick: true, startDraft: true, stopDraft: true, startRound: true, updateTeamNames: true, setPhase: true,
   saveTeams: true, assignPreDraft: true, placeCoachKids: true, removePreDraft: true, rerollTieBreakSeed: true, setDraftAt: true,
   setCoachLockedEarly: true, setSetupStep: true, setCoachesCanView: true, importPlayers: true, recordUpload: true, updatePlayer: true, deletePlayer: true,
   setPlayerAdjustment: true, submitRoundSuggestion: true, deleteRoundSuggestion: true, resolveRoundSuggestion: true,

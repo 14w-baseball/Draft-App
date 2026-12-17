@@ -86,6 +86,8 @@ export interface DraftCommands {
   startDraft(): Promise<CommandResult>;
   /** `drafting → review`: commissioner while no live picks; super admin only after (SPEC §3). */
   stopDraft(): Promise<CommandResult>;
+  /** Round card's Start Round N (M): marks `round` (the round now on the clock) as started. */
+  startRound(round: number): Promise<CommandResult>;
   /** Post-draft names (D17); allowed during and after the draft. */
   updateTeamNames(names: Record<string, string>): Promise<CommandResult>;
 

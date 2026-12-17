@@ -537,6 +537,19 @@ export function validateLivePick(derived: DerivedDraftState, playerId: string): 
 export const STALE_TURN_MESSAGE =
   'The board moved on while this was open. Check who is on the clock and try again.';
 
+/**
+ * The round waiting for the commissioner to press Start Round N on the round card (M), or null.
+ * A new round (2 and later) waits until it is started; Round 1 starts with Start draft.
+ */
+export function roundAwaitingStart(
+  config: Pick<DivisionConfig, 'phase' | 'openedRound'>,
+  derived: Pick<DerivedDraftState, 'nextTurn'>,
+): number | null {
+  if (config.phase !== 'drafting' || !derived.nextTurn) return null;
+  const round = derived.nextTurn.round;
+  return round > (config.openedRound ?? 1) ? round : null;
+}
+
 export function planLivePick(
   config: DivisionConfig,
   derived: DerivedDraftState,

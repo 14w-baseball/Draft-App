@@ -350,7 +350,7 @@ export function PlayerDetailsScreen({
 
   async function saveSiblings(changed: Player[]) {
     setActionError(null);
-    if (changed.length === 0) return;
+    if (changed.length === 0) return true;
     const res = await commands.importPlayers(changed);
     if (!res.ok) setActionError(res.reason ?? 'Could not save siblings.');
     return res.ok;
@@ -412,6 +412,15 @@ export function PlayerDetailsScreen({
       setActionError(res.reason ?? 'Could not link the names.');
       return;
     }
+    // The enrolled kid's family keys now belong to the eval player.
+    setSiblingFamilyKeys((prev) => {
+      const keys = prev.get(check.enrolled.id);
+      if (!keys) return prev;
+      const next = new Map(prev);
+      next.delete(check.enrolled.id);
+      next.set(check.evaluated.id, [...new Set([...(prev.get(check.evaluated.id) ?? []), ...keys])]);
+      return next;
+    });
     const del = await commands.deletePlayer(check.enrolled.id);
     if (!del.ok) setActionError(del.reason ?? `Linked, but could not remove the extra ${check.enrolled.name}.`);
   }

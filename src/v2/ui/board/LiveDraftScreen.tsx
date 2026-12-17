@@ -6,6 +6,7 @@ import {
   getPracticeConflicts,
   profileFor,
   resolveSiblingAutoSlots,
+  roundAwaitingStart,
   type DayOfWeek,
   type ScoredPlayer,
 } from '../../core';
@@ -20,6 +21,7 @@ import { BRAND } from '../shared/theme';
 import { CoachKidsModal } from './CoachKidsModal';
 import { ConflictConfirmModal } from './ConflictConfirmModal';
 import { DraftBoardGrid } from './DraftBoardGrid';
+import { RoundCard } from './RoundCard';
 import { ExportMenuModal } from './ExportMenuModal';
 import { RoundOrderLine } from './RoundOrderLine';
 import { TeamNamesModal } from './TeamNamesModal';
@@ -322,6 +324,10 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
       if (day) conflictDayBySlot.set(entry.slotKey, day);
     }
   }
+
+  // New-round card (M): after the last pick of a round, everyone sees the next round's order
+  // until the commissioner presses Start Round N.
+  const waitingRound = roundAwaitingStart(config, derived);
 
   const undoPlayerNames = derived.undoGroup.map((p) => playerNameById.get(p.playerId) ?? p.playerId);
 
@@ -828,6 +834,17 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
             </div>
           </div>
         </div>
+      )}
+
+      {waitingRound !== null && (
+        <RoundCard
+          round={waitingRound}
+          order={derived.currentRoundOrder.map((id) => teamBannerName(columnByTeamId.get(id)))}
+          sittingOut={columns.filter((c) => !derived.currentRoundOrder.includes(c.team.id)).map((c) => teamBannerName(c))}
+          onStart={isCommissionerMode ? () => void commands.startRound(waitingRound) : undefined}
+          pending={status.startRound.pending}
+          error={isCommissionerMode ? status.startRound.error : null}
+        />
       )}
 
       {coachKidsOpen && (

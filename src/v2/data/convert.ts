@@ -77,6 +77,7 @@ export function divisionFromDoc(id: string, d: DocumentData): DivisionConfig {
     draftAt: toMillis(d.draftAt),
     coachLockAt: toMillis(d.coachLockAt),
     coachLockedEarly: d.coachLockedEarly === true,
+    openedRound: typeof d.openedRound === 'number' ? d.openedRound : undefined,
     setupStep: d.setupStep === 1 || d.setupStep === 2 || d.setupStep === 3 ? d.setupStep : undefined,
     tradesOpen: d.tradesOpen === true,
     tieBreakSeed: typeof d.tieBreakSeed === 'string' ? d.tieBreakSeed : '',
