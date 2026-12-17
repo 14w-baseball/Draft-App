@@ -21,6 +21,7 @@ import {
   makeSlotKey,
   MemberRole,
   planLivePick,
+  roundAwaitingStart,
   Player,
   RoundSuggestion,
   SeasonType,
@@ -429,6 +430,16 @@ export class MockBackend {
           if (d.config.phase !== 'drafting') return fail('The draft is not running.');
           if (d.picks.length > 0 && !v.isSuperAdmin) return fail('Picks exist; only a league admin can stop the draft now.');
           d.config = { ...d.config, phase: 'review' };
+          return ok();
+        }),
+
+      startRound: (round) =>
+        manage((d) => {
+          if (d.config.phase !== 'drafting') return fail('The draft is not running.');
+          const waiting = roundAwaitingStart(d.config, this.derive(d));
+          if (waiting === null) return ok();
+          if (waiting !== round) return fail(`Round ${waiting} is next, not Round ${round}.`);
+          d.config = { ...d.config, openedRound: round };
           return ok();
         }),
 

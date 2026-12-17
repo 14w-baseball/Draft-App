@@ -67,7 +67,7 @@ describe('store-backed hooks', () => {
     const { result } = renderHook(() => hooks.useDraft(MOCK_AAA_ID));
     expect(result.current.error).toBe('Sign in to see this division.');
     expect(result.current.status.makePick).toEqual({ pending: false, error: null });
-    expect(Object.keys(result.current.status)).toHaveLength(23);
+    expect(Object.keys(result.current.status)).toHaveLength(24);
     let r: CommandResult | undefined;
     await act(async () => {
       r = await result.current.commands.undoLastPick();

@@ -258,6 +258,20 @@ describe('division config and phase changes (D10, D17, D20)', () => {
     await assertSucceeds(updateDoc(doc(db, D), { teamNames: { t1: 'Cubs' } }));
   });
 
+  it('drafting: the commissioner starts a round from the round card (openedRound only, 2..rounds) (M)', async () => {
+    await seed(env, { phase: 'drafting', livePicks: true });
+    const db = as(env, COMMISH);
+    await assertSucceeds(updateDoc(doc(db, D), { openedRound: 2 }));
+    await assertFails(updateDoc(doc(db, D), { openedRound: 2, coachesCanView: false }));
+    await assertFails(updateDoc(doc(db, D), { openedRound: 1 }));
+    await assertFails(updateDoc(doc(db, D), { openedRound: 5 })); // seeded with 4 rounds
+    await assertFails(updateDoc(doc(db, D), { openedRound: '3' }));
+    await assertFails(updateDoc(doc(as(env, COACH), D), { openedRound: 3 }));
+    await env.clearFirestore();
+    await seed(env, { phase: 'review' });
+    await assertFails(updateDoc(doc(as(env, COMMISH), D), { openedRound: 2, phase: 'drafting' }));
+  });
+
   it('players: frozen while drafting; only 7 order-neutral fields after a stop', async () => {
     await seed(env, { phase: 'drafting' });
     await assertFails(updateDoc(doc(as(env, COMMISH), P('p1')), { notes: 'x' }));

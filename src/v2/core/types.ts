@@ -140,6 +140,11 @@ export interface DivisionConfig {
   /** "Lock now" pressed by a commissioner (D20). */
   coachLockedEarly?: boolean;
   /**
+   * The last round the commissioner started with the round card's Start Round N (M).
+   * Missing means Round 1 (Start draft starts it).
+   */
+  openedRound?: number;
+  /**
    * Set-up stage the commissioner has moved to with Next (M): 1 Teams & coaches, 2 Player
    * details, 3 Draft board. Missing on older divisions: 1 in `setup`, 3 in `review`.
    */

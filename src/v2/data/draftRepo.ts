@@ -33,6 +33,7 @@ import {
   LivePick,
   makeSlotKey,
   planLivePick,
+  roundAwaitingStart,
   Player,
   PreDraftPick,
   RoundSuggestion,
@@ -367,6 +368,16 @@ export function createDraftCommands(
         if (d.config.phase !== 'drafting') return fail('The draft is not running.');
         if (d.picks.length > 0 && !actor.isSuperAdmin) return fail('Picks exist; only a league admin can stop the draft now.');
         await updateDoc(divisionRef, { phase: 'review' });
+        return ok();
+      }),
+
+    startRound: (round) =>
+      run(true, async (d) => {
+        if (d.config.phase !== 'drafting') return fail('The draft is not running.');
+        const waiting = roundAwaitingStart(d.config, derive(d));
+        if (waiting === null) return ok();
+        if (waiting !== round) return fail(`Round ${waiting} is next, not Round ${round}.`);
+        await updateDoc(divisionRef, { openedRound: round });
         return ok();
       }),
 

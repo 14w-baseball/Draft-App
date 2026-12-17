@@ -190,6 +190,15 @@ service cloud.firestore {
             && changedKeys().hasOnly(['phase'])
             && (isSuperAdmin() || (isCommissioner(divisionId) && !hasLivePicks(divisionId)))
           ) ||
+          // During the draft: the round card's Start Round N (M).
+          (
+            canManage(divisionId)
+            && resource.data.phase == 'drafting'
+            && changedKeys().hasOnly(['openedRound'])
+            && request.resource.data.openedRound is int
+            && request.resource.data.openedRound >= 2
+            && request.resource.data.openedRound <= resource.data.rounds
+          ) ||
           // During and after the draft: post-draft team names only (D17).
           (
             canManage(divisionId)

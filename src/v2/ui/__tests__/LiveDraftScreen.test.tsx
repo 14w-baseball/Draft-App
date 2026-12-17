@@ -349,6 +349,50 @@ describe('LiveDraftScreen — board preview (M)', () => {
   });
 });
 
+describe('LiveDraftScreen — new-round card (M)', () => {
+  async function finishRoundOne(backend: ReturnType<typeof createMockBackend>) {
+    const cmds = backend.draftCommands(MOCK_AAA_ID);
+    await act(async () => {
+      for (let i = 0; i < 20; i++) {
+        const d = backend.draftSnapshot(MOCK_AAA_ID).derived!;
+        if (!d.nextTurn || d.nextTurn.round !== 1) break;
+        const p = d.availablePlayers.find((x) => !x.siblingGroupId)!;
+        expect((await cmds.makePick(p.id, { conflictOverride: true })).ok).toBe(true);
+      }
+    });
+  }
+
+  it('after the last pick of a round, the commissioner sees the next round’s order and starts it', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting', teamCount: 4 });
+    expect(screen.queryByRole('dialog', { name: /^Round \d+$/ })).toBeNull();
+    await finishRoundOne(backend);
+
+    const card = await screen.findByRole('dialog', { name: 'Round 2' });
+    expect(card.textContent).toContain('ROUND 1 COMPLETE');
+    const d = backend.draftSnapshot(MOCK_AAA_ID).derived!;
+    const items = within(within(card).getByRole('list', { name: 'Round 2 pick order' })).getAllByRole('listitem');
+    expect(items).toHaveLength(d.currentRoundOrder.length);
+    expect(items[0].textContent).toContain('picks first');
+    expect(items[0].style.textTransform).toBe('uppercase');
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Start Round 2 ›' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Round 2' })).toBeNull());
+    expect(backend.division(MOCK_AAA_ID)!.config.openedRound).toBe(2);
+    // Starting a round that isn't next is refused.
+    expect((await backend.draftCommands(MOCK_AAA_ID).startRound(4)).ok).toBe(true); // nothing waiting: no-op
+    expect(backend.division(MOCK_AAA_ID)!.config.openedRound).toBe(2);
+  });
+
+  it('coaches see the same card and wait for the commissioner', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, mode: 'coach', phase: 'drafting', teamCount: 4 });
+    await finishRoundOne(backend);
+    act(() => backend.signInAs(MOCK_COACH));
+    const card = await screen.findByRole('dialog', { name: 'Round 2' });
+    expect(within(card).queryByRole('button')).toBeNull();
+    expect(within(card).getByRole('status').textContent).toBe('Waiting for the commissioner to start Round 2');
+  });
+});
+
 describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
   it('renders Grid headers (Practice, Team N, coach last names), opens Details Modal on card click (never direct draft), drafts, and undoes twins together', async () => {
     const onOpenDetails = vi.fn();

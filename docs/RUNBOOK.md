@@ -157,6 +157,9 @@ Every division page shows a thin **stage tracker** at the right of the tab row: 
 - **Siblings (D9)**: drafting one sibling places up to 2 others on the same team in later open rounds, in the **same save**. The preview lists any sibling who couldn't be placed.
 - **Two commissioners click at once**: one pick saves; the other sees *"Another pick was saved first. The board has updated; check who is on the clock and try again."* Nothing is double-filled.
 
+### New round
+When a round's last pick is made, a **Round N** card covers the board on every screen. It lists the teams in pick order for the new round (first one in green) and any team sitting the round out because it already has a player there (a coach's kid or a sibling). Read the order out, then press **Start Round N ›**. Coaches see *Waiting for the commissioner to start Round N* until you do. No picks happen while the card is up.
+
 ### Undo
 **Undo last pick**, **Export** and **Team names** sit in the tab row while the Draft board is open. **Undo last pick** removes the last pick **and any siblings placed with it**, together. Repeat it to go further back, including across rounds.
 
