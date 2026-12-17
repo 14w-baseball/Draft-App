@@ -37,16 +37,15 @@ describe('LeagueHQScreen (D23)', () => {
     expect(screen.getByRole('alert').textContent).toContain('league admins');
   });
 
-  it('renders 4 division cards, 6-step stage bar, roster + team counts, commissioners, and league admins', () => {
+  it('renders 4 division rows, thin 6-step stage bar, roster + team counts, commissioners, and league admins', () => {
     const onOpenDivision = vi.fn();
     renderHQ(MOCK_SUPER_ADMIN, { onOpenDivision });
 
-    expect(screen.getByText('LEAGUE ADMIN')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'League HQ · Spring 2027' })).toBeTruthy();
 
     const aaaCard = screen.getByRole('region', { name: 'AAA division' });
-    expect(within(aaaCard).getByText('Open to coaches')).toBeTruthy(); // stage badge
-    expect(within(aaaCard).getByTitle('Open to coaches').textContent).toBe('Open'); // 6-step bar, short label
+    expect(within(aaaCard).getByText('Open to coaches')).toBeTruthy(); // stage label
+    expect(within(aaaCard).getByTitle('Open to coaches')).toBeTruthy(); // 6-step bar segment
     expect(within(aaaCard).getByText('120 players · 12 teams')).toBeTruthy();
     expect(within(aaaCard).getByText('2 coach suggestions waiting')).toBeTruthy();
     expect(within(aaaCard).getByText('Pat Subramanian')).toBeTruthy();
@@ -66,7 +65,7 @@ describe('LeagueHQScreen (D23)', () => {
 
     // Create Majors division
     const majorsCard = screen.getByRole('region', { name: 'Majors division' });
-    fireEvent.click(within(majorsCard).getByRole('button', { name: '+ Create Majors division' }));
+    fireEvent.click(within(majorsCard).getByRole('button', { name: '+ Set up Majors' }));
     fireEvent.change(within(majorsCard).getByLabelText('Majors number of teams'), { target: { value: '8' } });
     fireEvent.change(within(majorsCard).getByLabelText('Majors rounds'), { target: { value: '12' } });
     fireEvent.change(within(majorsCard).getByLabelText('New Majors commissioner name'), { target: { value: 'Maj Commish' } });
@@ -118,7 +117,7 @@ describe('LeagueHQScreen (D23)', () => {
 
     // A division created afterwards gets the same draft time.
     const ponyCard = screen.getByRole('region', { name: 'Pony division' });
-    fireEvent.click(within(ponyCard).getByRole('button', { name: '+ Create Pony division' }));
+    fireEvent.click(within(ponyCard).getByRole('button', { name: '+ Set up Pony' }));
     fireEvent.change(within(ponyCard).getByLabelText('Pony number of teams'), { target: { value: '6' } });
     fireEvent.click(within(ponyCard).getByRole('button', { name: 'Create Pony' }));
     await waitFor(() => expect(within(ponyCard).getByText('0 players · 6 teams')).toBeTruthy());

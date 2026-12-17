@@ -6,27 +6,14 @@ import {
   type DivisionId,
   type SeasonType,
 } from '../../core';
-import { useAppHooks, type DivisionCard } from '../../state';
+import { useAppHooks } from '../../state';
 import { DraftTimeModal } from '../review/DraftModals';
-import { formatCountdown, formatDateTime, S5_BRAND, STAGE_BADGE_COLORS } from '../s5Tokens';
+import { formatDateTime, S5_BRAND } from '../s5Tokens';
 
 export interface LeagueHQScreenProps {
   onOpenDivision?: (divisionId: string) => void;
   /** Optional clock override for deterministic countdown rendering in tests. */
   now?: () => number;
-}
-
-function lockSummary(card: DivisionCard, currentNow: number): string {
-  if (!card.draftAt || !card.coachLockAt) return 'Coach lock sets 24 h before draft';
-  if (card.coachLockedEarly) return 'Locked early for coaches';
-  if (card.stage?.key === 'locked_for_coaches' || currentNow >= card.coachLockAt) {
-    return `Locked for coaches since ${formatDateTime(card.coachLockAt)}`;
-  }
-  const remaining = card.coachLockAt - currentNow;
-  if (remaining > 0 && remaining < 7 * 24 * 60 * 60 * 1000) {
-    return `Locks for coaches in ${formatCountdown(remaining)}`;
-  }
-  return `Locks for coaches ${formatDateTime(card.coachLockAt)}`;
 }
 
 /**
@@ -83,7 +70,6 @@ export function LeagueHQScreen({
   }
 
   const activeSeason = hq.seasons.find((s) => s.id === hq.activeSeasonId) ?? null;
-  const currentNow = now();
 
   const firstCommandError =
     actionError ??
@@ -183,53 +169,92 @@ export function LeagueHQScreen({
     if (!res.ok) setActionError(res.reason ?? 'Could not remove league admin.');
   }
 
+  const lockNote =
+    activeSeason && typeof activeSeason.draftAt === 'number'
+      ? `Coach suggestions lock ${formatDateTime(activeSeason.draftAt - 24 * 60 * 60 * 1000)}`
+      : 'Every division drafts at this time. Coach suggestions lock 24 h before it.';
+
   return (
     <div style={pageStyle}>
-      <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {/* Header */}
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
+      <div style={{ maxWidth: 1200, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {/* Header + shared draft night */}
+        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: S5_BRAND.redAccent, letterSpacing: '0.04em' }}>
-              LEAGUE ADMIN
-            </span>
-            <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, color: S5_BRAND.ink }}>
-              League HQ{activeSeason ? ` · ${activeSeason.label}` : ''}
-            </h1>
-            <span style={{ fontSize: 14, color: S5_BRAND.inkMuted }}>
-              4 divisions · only league admins can add or remove commissioners
-            </span>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+              <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700, letterSpacing: '-0.02em', color: S5_BRAND.ink }}>
+                League HQ{activeSeason ? ` · ${activeSeason.label}` : ''}
+              </h1>
+              <span style={{ fontSize: 13, color: S5_BRAND.inkSubtle }}>
+                {hq.divisions.length} divisions
+              </span>
+            </div>
+            {activeSeason && (
+              <section
+                aria-label="Season draft night"
+                style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13, color: S5_BRAND.inkMuted }}
+              >
+                <span>Draft night:</span>
+                {activeSeason.draftAt ? (
+                  <>
+                    <strong style={{ color: S5_BRAND.ink }}>{formatDateTime(activeSeason.draftAt)}</strong>
+                    <span style={{ color: S5_BRAND.inkSubtle }}>· {lockNote}</span>
+                  </>
+                ) : (
+                  <span style={{ color: S5_BRAND.warnOrange, fontWeight: 600 }}>Not scheduled yet</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionError(null);
+                    setDraftTimeOpen(true);
+                  }}
+                  style={{
+                    font: 'inherit',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: S5_BRAND.navy,
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                    textUnderlineOffset: 2,
+                  }}
+                >
+                  {activeSeason.draftAt ? 'Change draft time' : 'Set draft time'}
+                </button>
+              </section>
+            )}
           </div>
 
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: S5_BRAND.inkMuted }}>
-              Season
-              <select
-                aria-label="Season"
-                value={hq.activeSeasonId ?? ''}
-                disabled={hq.seasons.length === 0 || hq.status.setActiveSeason.pending}
-                onChange={(ev) => {
-                  setActionError(null);
-                  setNotice(null);
-                  setCreatingDiv(null);
-                  void hq.commands.setActiveSeason(ev.target.value);
-                }}
-                style={selectStyle}
-              >
-                {hq.seasons.length === 0 && <option value="">No seasons yet</option>}
-                {hq.seasons.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              aria-label="Season"
+              value={hq.activeSeasonId ?? ''}
+              disabled={hq.seasons.length === 0 || hq.status.setActiveSeason.pending}
+              onChange={(ev) => {
+                setActionError(null);
+                setNotice(null);
+                setCreatingDiv(null);
+                setAddingCommishDiv(null);
+                void hq.commands.setActiveSeason(ev.target.value);
+              }}
+              style={{ ...selectStyle, height: 36, fontSize: 13, borderRadius: 8, border: `1px solid ${S5_BRAND.borderStrong}` }}
+            >
+              {hq.seasons.length === 0 && <option value="">No seasons yet</option>}
+              {hq.seasons.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => {
                 setActionError(null);
                 setNewSeasonOpen((v) => !v);
               }}
-              style={primaryButtonStyle}
+              style={{ ...secondaryButtonStyle, minHeight: 36, borderRadius: 8, border: `1px solid ${S5_BRAND.borderStrong}` }}
             >
               + New season
             </button>
@@ -245,7 +270,7 @@ export function LeagueHQScreen({
               background: S5_BRAND.surface,
               border: `1px solid ${S5_BRAND.navyBorder}`,
               borderRadius: 12,
-              padding: '14px 18px',
+              padding: '12px 16px',
               display: 'flex',
               alignItems: 'flex-end',
               gap: 12,
@@ -262,7 +287,7 @@ export function LeagueHQScreen({
                 value={newYear}
                 onChange={(ev) => setNewYear(ev.target.value)}
                 required
-                style={{ ...inputStyle, width: 110 }}
+                style={{ ...inputStyle, width: 100, height: 36 }}
               />
             </label>
             <label style={fieldLabelStyle}>
@@ -271,66 +296,19 @@ export function LeagueHQScreen({
                 aria-label="Season term"
                 value={newType}
                 onChange={(ev) => setNewType(ev.target.value as SeasonType)}
-                style={selectStyle}
+                style={{ ...selectStyle, height: 36 }}
               >
                 <option value="SPRING">Spring</option>
                 <option value="FALL">Fall</option>
               </select>
             </label>
-            <button
-              type="submit"
-              disabled={hq.status.createSeason.pending}
-              style={primaryButtonStyle}
-            >
+            <button type="submit" disabled={hq.status.createSeason.pending} style={{ ...primaryButtonStyle, minHeight: 36, borderRadius: 8 }}>
               Create season
             </button>
-            <button
-              type="button"
-              onClick={() => setNewSeasonOpen(false)}
-              style={secondaryButtonStyle}
-            >
+            <button type="button" onClick={() => setNewSeasonOpen(false)} style={{ ...secondaryButtonStyle, minHeight: 36, borderRadius: 8 }}>
               Cancel
             </button>
           </form>
-        )}
-
-        {/* Season draft night: one date for every division (D20) */}
-        {activeSeason && (
-          <section
-            aria-label="Season draft night"
-            style={{
-              background: S5_BRAND.surface,
-              border: `1px solid ${S5_BRAND.border}`,
-              borderRadius: 12,
-              padding: '12px 18px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 14,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 260px' }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: S5_BRAND.inkMuted, letterSpacing: '0.04em' }}>
-                DRAFT NIGHT · ALL DIVISIONS
-              </span>
-              <span style={{ fontSize: 16, fontWeight: 700 }}>
-                {activeSeason.draftAt ? formatDateTime(activeSeason.draftAt) : 'Not scheduled yet'}
-              </span>
-              <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>
-                Every division drafts at this time. Coach suggestions lock 24 h before it.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setActionError(null);
-                setDraftTimeOpen(true);
-              }}
-              style={activeSeason.draftAt ? secondaryButtonStyle : primaryButtonStyle}
-            >
-              {activeSeason.draftAt ? 'Change draft time' : 'Set draft time'}
-            </button>
-          </section>
         )}
 
         {notice && (
@@ -342,53 +320,106 @@ export function LeagueHQScreen({
           </div>
         )}
 
-        {/* Error banner */}
         {firstCommandError && (
           <div role="alert" style={errorBannerStyle}>
             <span>{firstCommandError}</span>
-            <button
-              type="button"
-              onClick={() => setActionError(null)}
-              aria-label="Dismiss error"
-              style={dismissBtnStyle}
-            >
+            <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" style={dismissBtnStyle}>
               ✕
             </button>
           </div>
         )}
 
-        {/* 4 Division Cards (2x2 grid) */}
+        {/* 4 Divisions Compact Table */}
         <div
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))',
-            gap: 16,
+            background: S5_BRAND.surface,
+            border: `1px solid ${S5_BRAND.border}`,
+            borderRadius: 12,
+            overflowX: 'auto',
           }}
         >
-          {hq.divisions.map((card) => {
-            if (!card.exists) {
-              return (
-                <section
-                  key={card.divisionId}
-                  aria-label={`${card.divisionLabel} division`}
-                  style={cardStyle}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 22, fontWeight: 700 }}>{card.divisionLabel}</span>
-                    <span style={{ fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 999, background: '#F3F4F6', color: S5_BRAND.inkMuted }}>
-                      Not created yet
-                    </span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: 13, color: S5_BRAND.inkMuted, lineHeight: 1.5 }}>
-                    No {card.divisionLabel} division exists for {activeSeason?.label ?? 'this season'} yet.
-                  </p>
-                  {creatingDiv === card.division ? (
-                    <form
-                      onSubmit={(ev) => void handleCreateDivision(ev, card.division)}
-                      aria-label={`Create ${card.divisionLabel} division`}
-                      style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}
+          <div style={{ minWidth: 900 }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: tableCols,
+                gap: 12,
+                padding: '10px 16px',
+                background: S5_BRAND.surfaceMuted,
+                borderBottom: `1px solid ${S5_BRAND.border}`,
+                fontSize: 12,
+                fontWeight: 600,
+                color: S5_BRAND.inkSubtle,
+              }}
+            >
+              <span>Division</span>
+              <span>Stage</span>
+              <span>Roster</span>
+              <span>Commissioners</span>
+              <span>Status</span>
+              <span />
+            </div>
+
+            {hq.divisions.map((card, idx) => {
+              const rowBorder = idx > 0 ? `1px solid ${S5_BRAND.rowDivider}` : 'none';
+
+              if (!card.exists) {
+                const isCreating = creatingDiv === card.division;
+                return (
+                  <section
+                    key={card.divisionId}
+                    aria-label={`${card.divisionLabel} division`}
+                    style={{ borderTop: rowBorder, background: '#FAFAFB' }}
+                  >
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: tableCols,
+                        gap: 12,
+                        padding: '14px 16px',
+                        alignItems: 'center',
+                        fontSize: 13,
+                      }}
                     >
-                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: 15, color: S5_BRAND.ink }}>{card.divisionLabel}</strong>
+                      <span style={{ color: S5_BRAND.inkSubtle }}>Not created yet</span>
+                      <span style={{ color: '#9CA3AF' }}>—</span>
+                      <span style={{ color: '#9CA3AF' }}>—</span>
+                      <span style={{ color: '#9CA3AF' }}>—</span>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        {!isCreating && (
+                          <button
+                            type="button"
+                            onClick={() => openCreateDivision(card.division)}
+                            style={{
+                              ...smallSecondaryBtnStyle,
+                              height: 32,
+                              border: `1px solid ${S5_BRAND.navy}`,
+                              color: S5_BRAND.navy,
+                              fontWeight: 600,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            + Set up {card.divisionLabel}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isCreating && (
+                      <form
+                        onSubmit={(ev) => void handleCreateDivision(ev, card.division)}
+                        aria-label={`Create ${card.divisionLabel} division`}
+                        style={{
+                          padding: '12px 16px 16px',
+                          borderTop: `1px dashed ${S5_BRAND.border}`,
+                          background: S5_BRAND.surface,
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'flex-end',
+                          gap: 10,
+                        }}
+                      >
                         <label style={fieldLabelStyle}>
                           Teams
                           <input
@@ -399,7 +430,7 @@ export function LeagueHQScreen({
                             value={newTeams}
                             onChange={(ev) => setNewTeams(ev.target.value)}
                             required
-                            style={{ ...inputStyle, width: 90 }}
+                            style={{ ...smallInputStyle, width: 82 }}
                           />
                         </label>
                         <label style={fieldLabelStyle}>
@@ -412,131 +443,157 @@ export function LeagueHQScreen({
                             value={newRounds}
                             onChange={(ev) => setNewRounds(ev.target.value)}
                             required
-                            style={{ ...inputStyle, width: 90 }}
+                            style={{ ...smallInputStyle, width: 82 }}
                           />
                         </label>
-                      </div>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: S5_BRAND.inkMuted, letterSpacing: '0.04em' }}>
-                        COMMISSIONER (OPTIONAL, ADD MORE LATER)
-                      </span>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <input
-                          type="text"
-                          placeholder="Full name"
-                          aria-label={`New ${card.divisionLabel} commissioner name`}
-                          value={newCommishName}
-                          onChange={(ev) => setNewCommishName(ev.target.value)}
-                          style={{ ...smallInputStyle, flex: '1 1 130px' }}
-                        />
-                        <input
-                          type="email"
-                          placeholder="email@example.com"
-                          aria-label={`New ${card.divisionLabel} commissioner email`}
-                          value={newCommishEmail}
-                          onChange={(ev) => setNewCommishEmail(ev.target.value)}
-                          style={{ ...smallInputStyle, flex: '1 1 170px' }}
-                        />
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 10, borderTop: `1px solid ${S5_BRAND.rowDivider}` }}>
-                        <button type="button" onClick={() => setCreatingDiv(null)} style={secondaryButtonStyle}>
-                          Cancel
-                        </button>
-                        <button type="submit" disabled={hq.status.createDivision.pending} style={primaryButtonStyle}>
-                          Create {card.divisionLabel}
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'auto', paddingTop: 10, borderTop: `1px solid ${S5_BRAND.rowDivider}` }}>
-                      <button
-                        type="button"
-                        onClick={() => openCreateDivision(card.division)}
-                        style={primaryButtonStyle}
-                      >
-                        + Create {card.divisionLabel} division
-                      </button>
-                    </div>
-                  )}
-                </section>
-              );
-            }
+                        <label style={{ ...fieldLabelStyle, flex: '1 1 150px' }}>
+                          Commissioner name (optional)
+                          <input
+                            type="text"
+                            placeholder="Full name"
+                            aria-label={`New ${card.divisionLabel} commissioner name`}
+                            value={newCommishName}
+                            onChange={(ev) => setNewCommishName(ev.target.value)}
+                            style={smallInputStyle}
+                          />
+                        </label>
+                        <label style={{ ...fieldLabelStyle, flex: '1 1 180px' }}>
+                          Commissioner email (optional)
+                          <input
+                            type="email"
+                            placeholder="email@example.com"
+                            aria-label={`New ${card.divisionLabel} commissioner email`}
+                            value={newCommishEmail}
+                            onChange={(ev) => setNewCommishEmail(ev.target.value)}
+                            style={smallInputStyle}
+                          />
+                        </label>
+                        <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+                          <button type="button" onClick={() => setCreatingDiv(null)} style={smallSecondaryBtnStyle}>
+                            Cancel
+                          </button>
+                          <button type="submit" disabled={hq.status.createDivision.pending} style={smallPrimaryBtnStyle}>
+                            Create {card.divisionLabel}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </section>
+                );
+              }
 
-            const stage = card.stage ?? DIVISION_STAGES[0];
-            const stageColors = STAGE_BADGE_COLORS[stage.key];
-            const isAddingHere = addingCommishDiv === card.divisionId;
+              const stage = card.stage ?? DIVISION_STAGES[0];
+              const isAddingHere = addingCommishDiv === card.divisionId;
 
-            return (
-              <section
-                key={card.divisionId}
-                aria-label={`${card.divisionLabel} division`}
-                style={cardStyle}
-              >
-                {/* Card top */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 22, fontWeight: 700 }}>{card.divisionLabel}</span>
-                  <span
+              return (
+                <section
+                  key={card.divisionId}
+                  aria-label={`${card.divisionLabel} division`}
+                  style={{ borderTop: rowBorder, background: S5_BRAND.surface }}
+                >
+                  <div
                     style={{
-                      fontSize: 12,
-                      fontWeight: 700,
-                      padding: '4px 10px',
-                      borderRadius: 999,
-                      background: stageColors.bg,
-                      color: stageColors.fg,
+                      display: 'grid',
+                      gridTemplateColumns: tableCols,
+                      gap: 12,
+                      padding: '14px 16px',
+                      alignItems: 'center',
+                      fontSize: 13,
                     }}
                   >
-                    {stage.label}
-                  </span>
-                </div>
+                    <strong style={{ fontSize: 15, color: S5_BRAND.ink }}>{card.divisionLabel}</strong>
 
-                {/* 6-step progress bar */}
-                <div
-                  aria-label={`${card.divisionLabel} stage progress`}
-                  style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 4 }}
-                >
-                  {DIVISION_STAGES.map((step) => {
-                    const isCurrent = step.step === stage.step;
-                    const isDone = step.step < stage.step;
-                    return (
-                      <span key={step.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <span
-                          style={{
-                            height: 6,
-                            borderRadius: 999,
-                            background: isCurrent
-                              ? S5_BRAND.navy
-                              : isDone
-                                ? S5_BRAND.navyStepDone
-                                : S5_BRAND.headerRowGrey,
-                          }}
-                        />
-                        <span
-                          title={step.label}
-                          style={{
-                            fontSize: 11,
-                            fontWeight: isCurrent ? 700 : 500,
-                            color: isCurrent ? S5_BRAND.navyDark : S5_BRAND.inkSubtle,
-                          }}
-                        >
-                          {step.short}
-                        </span>
+                    {/* Stage + thin 6-segment bar */}
+                    <div aria-label={`${card.divisionLabel} stage progress`} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      <span style={{ fontSize: 12, fontWeight: 600, color: S5_BRAND.ink }}>
+                        {stage.label}{' '}
+                        <span style={{ fontWeight: 400, color: S5_BRAND.inkSubtle }}>({stage.step}/6)</span>
                       </span>
-                    );
-                  })}
-                </div>
+                      <div style={{ display: 'flex', gap: 3, maxWidth: 140 }}>
+                        {DIVISION_STAGES.map((step) => {
+                          const isCurrent = step.step === stage.step;
+                          const isDone = step.step < stage.step;
+                          return (
+                            <span
+                              key={step.key}
+                              title={step.label}
+                              style={{
+                                flex: 1,
+                                height: 4,
+                                borderRadius: 999,
+                                background: isCurrent
+                                  ? S5_BRAND.navy
+                                  : isDone
+                                    ? S5_BRAND.navyStepDone
+                                    : S5_BRAND.headerRowGrey,
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                {/* Draft + Roster summary */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, fontSize: 13 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <span style={{ fontSize: 11, color: S5_BRAND.inkSubtle, fontWeight: 600 }}>DRAFT</span>
-                    <span style={{ fontWeight: 700 }}>{formatDateTime(card.draftAt)}</span>
-                    <span style={{ fontSize: 12, color: S5_BRAND.inkMuted }}>{lockSummary(card, currentNow)}</span>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <span style={{ fontSize: 11, color: S5_BRAND.inkSubtle, fontWeight: 600 }}>ROSTER</span>
-                    <span style={{ fontWeight: 700 }}>
+                    {/* Roster */}
+                    <span style={{ color: '#374151', fontVariantNumeric: 'tabular-nums' }}>
                       {card.rosterSize} {card.rosterSize === 1 ? 'player' : 'players'} · {card.teamCount}{' '}
                       {card.teamCount === 1 ? 'team' : 'teams'}
                     </span>
+
+                    {/* Flat commissioner rows */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                      {card.commissioners.length === 0 && !isAddingHere && (
+                        <span style={{ color: S5_BRAND.inkSubtle }}>No commissioner assigned</span>
+                      )}
+                      {card.commissioners.map((c) => (
+                        <div key={c.email} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+                          <span style={{ fontWeight: 600, color: S5_BRAND.ink }}>{c.name}</span>
+                          <span style={{ fontSize: 12, color: S5_BRAND.inkSubtle, overflowWrap: 'anywhere' }}>{c.email}</span>
+                          <span
+                            style={{
+                              fontSize: 12,
+                              fontWeight: c.signedIn ? 600 : 400,
+                              color: c.signedIn ? S5_BRAND.okGreen : S5_BRAND.inkMuted,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {c.signedIn ? '✓ Signed in' : 'Not signed in yet'}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${c.name}`}
+                            disabled={hq.status.removeCommissioner.pending}
+                            onClick={() => void handleRemoveCommissioner(card.divisionId, c.email)}
+                            style={{
+                              ...iconRemoveBtnStyle,
+                              width: 22,
+                              height: 22,
+                              fontSize: 11,
+                              background: 'transparent',
+                              color: S5_BRAND.inkSubtle,
+                              marginLeft: 'auto',
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                      {!isAddingHere && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActionError(null);
+                            setAddingCommishDiv(card.divisionId);
+                            setCommishName('');
+                            setCommishEmail('');
+                          }}
+                          style={{ ...textLinkButtonStyle, fontSize: 12, fontWeight: 600, padding: '2px 0' }}
+                        >
+                          + Add commissioner
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Status */}
                     <span
                       style={{
                         fontSize: 12,
@@ -546,60 +603,35 @@ export function LeagueHQScreen({
                     >
                       {card.topOpenItem ?? 'Nothing missing'}
                     </span>
-                  </div>
-                </div>
 
-                {/* Commissioners list */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: S5_BRAND.inkMuted, letterSpacing: '0.04em' }}>
-                    COMMISSIONERS
-                  </span>
-                  {card.commissioners.length === 0 && (
-                    <span style={{ fontSize: 13, color: S5_BRAND.inkSubtle }}>No commissioner assigned yet.</span>
-                  )}
-                  {card.commissioners.map((c) => (
-                    <div
-                      key={c.email}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        border: `1px solid ${S5_BRAND.border}`,
-                        borderRadius: 8,
-                        padding: '6px 6px 6px 10px',
-                      }}
-                    >
-                      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                        <span style={{ fontSize: 14, fontWeight: 600 }}>{c.name}</span>
-                        <span style={{ fontSize: 12, color: S5_BRAND.inkMuted, overflowWrap: 'anywhere' }}>{c.email}</span>
-                      </div>
-                      <span
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 600,
-                          color: c.signedIn ? S5_BRAND.okGreen : S5_BRAND.inkMuted,
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {c.signedIn ? '✓ Signed in' : 'Not signed in yet'}
-                      </span>
+                    {/* Action */}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                       <button
                         type="button"
-                        aria-label={`Remove ${c.name}`}
-                        disabled={hq.status.removeCommissioner.pending}
-                        onClick={() => void handleRemoveCommissioner(card.divisionId, c.email)}
-                        style={iconRemoveBtnStyle}
+                        onClick={() => onOpenDivision?.(card.divisionId)}
+                        style={{ ...smallPrimaryBtnStyle, height: 32, padding: '0 12px', whiteSpace: 'nowrap' }}
                       >
-                        ✕
+                        Open {card.divisionLabel} ›
                       </button>
                     </div>
-                  ))}
+                  </div>
 
-                  {isAddingHere ? (
+                  {isAddingHere && (
                     <form
                       onSubmit={(ev) => void handleAddCommissioner(ev, card.divisionId)}
-                      style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}
+                      style={{
+                        padding: '10px 16px 14px',
+                        borderTop: `1px dashed ${S5_BRAND.border}`,
+                        background: S5_BRAND.surfaceMuted,
+                        display: 'flex',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                      }}
                     >
+                      <span style={{ fontSize: 12, fontWeight: 600, color: S5_BRAND.inkMuted }}>
+                        Add {card.divisionLabel} commissioner:
+                      </span>
                       <input
                         type="text"
                         placeholder="Full name"
@@ -607,7 +639,7 @@ export function LeagueHQScreen({
                         value={commishName}
                         onChange={(ev) => setCommishName(ev.target.value)}
                         required
-                        style={{ ...smallInputStyle, flex: '1 1 130px' }}
+                        style={{ ...smallInputStyle, flex: '1 1 150px', maxWidth: 220 }}
                       />
                       <input
                         type="email"
@@ -616,13 +648,9 @@ export function LeagueHQScreen({
                         value={commishEmail}
                         onChange={(ev) => setCommishEmail(ev.target.value)}
                         required
-                        style={{ ...smallInputStyle, flex: '1 1 170px' }}
+                        style={{ ...smallInputStyle, flex: '1 1 180px', maxWidth: 260 }}
                       />
-                      <button
-                        type="submit"
-                        disabled={hq.status.addCommissioner.pending}
-                        style={smallPrimaryBtnStyle}
-                      >
+                      <button type="submit" disabled={hq.status.addCommissioner.pending} style={smallPrimaryBtnStyle}>
                         Add
                       </button>
                       <button
@@ -637,44 +665,11 @@ export function LeagueHQScreen({
                         Cancel
                       </button>
                     </form>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActionError(null);
-                        setAddingCommishDiv(card.divisionId);
-                        setCommishName('');
-                        setCommishEmail('');
-                      }}
-                      style={textLinkButtonStyle}
-                    >
-                      + Add commissioner
-                    </button>
                   )}
-                </div>
-
-                {/* Card actions */}
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'flex-end',
-                    gap: 8,
-                    borderTop: `1px solid ${S5_BRAND.rowDivider}`,
-                    paddingTop: 10,
-                    marginTop: 'auto',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onOpenDivision?.(card.divisionId)}
-                    style={primaryButtonStyle}
-                  >
-                    Open {card.divisionLabel} ›
-                  </button>
-                </div>
-              </section>
-            );
-          })}
+                </section>
+              );
+            })}
+          </div>
         </div>
 
         {draftTimeOpen && activeSeason && (
@@ -687,23 +682,21 @@ export function LeagueHQScreen({
           />
         )}
 
-        {/* League Admins strip */}
+        {/* Quiet League Admins Footer */}
         <footer
           aria-label="League admins"
           style={{
-            background: S5_BRAND.surface,
-            border: `1px solid ${S5_BRAND.border}`,
-            borderRadius: 14,
-            padding: '12px 18px',
+            borderTop: `1px solid ${S5_BRAND.border}`,
+            padding: '12px 2px 4px',
             display: 'flex',
             alignItems: 'center',
-            gap: 14,
+            gap: 10,
             flexWrap: 'wrap',
             fontSize: 13,
           }}
         >
-          <span style={{ fontSize: 11, fontWeight: 700, color: S5_BRAND.inkMuted, letterSpacing: '0.04em' }}>
-            LEAGUE ADMINS
+          <span style={{ fontSize: 12, fontWeight: 600, color: S5_BRAND.inkSubtle, marginRight: 4 }}>
+            League admins
           </span>
           {hq.leagueAdmins.map((email) => (
             <span
@@ -712,10 +705,12 @@ export function LeagueHQScreen({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                background: S5_BRAND.surfaceMuted,
+                background: S5_BRAND.surface,
                 border: `1px solid ${S5_BRAND.border}`,
                 borderRadius: 999,
-                padding: '4px 10px',
+                padding: '3px 10px',
+                fontSize: 12,
+                color: S5_BRAND.ink,
               }}
             >
               <strong>{email}</strong>
@@ -728,9 +723,9 @@ export function LeagueHQScreen({
                   style={{
                     border: 'none',
                     background: 'transparent',
-                    color: S5_BRAND.inkMuted,
+                    color: S5_BRAND.inkSubtle,
                     cursor: 'pointer',
-                    fontSize: 12,
+                    fontSize: 11,
                     padding: 0,
                   }}
                 >
@@ -754,11 +749,7 @@ export function LeagueHQScreen({
                 required
                 style={{ ...smallInputStyle, width: 210 }}
               />
-              <button
-                type="submit"
-                disabled={hq.status.addLeagueAdmin.pending}
-                style={smallPrimaryBtnStyle}
-              >
+              <button type="submit" disabled={hq.status.addLeagueAdmin.pending} style={smallPrimaryBtnStyle}>
                 Add
               </button>
               <button
@@ -779,7 +770,7 @@ export function LeagueHQScreen({
                 setActionError(null);
                 setAddingAdmin(true);
               }}
-              style={{ ...textLinkButtonStyle, marginLeft: 'auto' }}
+              style={{ ...textLinkButtonStyle, fontSize: 12, fontWeight: 600, marginLeft: 'auto' }}
             >
               + Add league admin
             </button>
@@ -799,15 +790,7 @@ const pageStyle: React.CSSProperties = {
   boxSizing: 'border-box',
 };
 
-const cardStyle: React.CSSProperties = {
-  background: S5_BRAND.surface,
-  border: `1px solid ${S5_BRAND.border}`,
-  borderRadius: 14,
-  padding: '16px 18px',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 12,
-};
+const tableCols = '100px 185px 150px minmax(240px, 1fr) 170px 128px';
 
 const errorCardStyle: React.CSSProperties = {
   maxWidth: 480,
