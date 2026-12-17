@@ -502,11 +502,22 @@ export function PlayerDetailsScreen({
   const showCoachFlags = config.coachesCanView || openFlagsCount > 0;
   const reviewQueueCount = openFlagsCount + openNameChecks.length + siblingReviewCount;
   const showReviewButton = isCommish && (showCoachFlags || reviewQueueCount > 0);
+  const firstReviewTab = (): ReviewTab | null => {
+    if (openFlagsCount > 0) return 'flags';
+    if (openNameChecks.length > 0) return 'names';
+    if (siblingReviewCount > 0) return 'siblings';
+    if (showCoachFlags) return 'flags';
+    return null;
+  };
+  const effectiveReviewTab: ReviewTab | null =
+    (reviewTab === 'flags' && showCoachFlags) ||
+    (reviewTab === 'names' && openNameChecks.length > 0) ||
+    (reviewTab === 'siblings' && siblingReviewCount > 0)
+      ? reviewTab
+      : firstReviewTab();
   const openReviewDrawer = () => {
-    if (openFlagsCount > 0) setReviewTab('flags');
-    else if (openNameChecks.length > 0) setReviewTab('names');
-    else if (siblingReviewCount > 0) setReviewTab('siblings');
-    else if (showCoachFlags) setReviewTab('flags');
+    const next = firstReviewTab();
+    if (next) setReviewTab(next);
     setActiveDrawer((cur) => (cur === 'review' ? null : 'review'));
   };
 
@@ -612,8 +623,8 @@ export function PlayerDetailsScreen({
           </div>
         </header>
 
-        {/* Error banner */}
-        {actionError && (
+        {/* Error banner (shown inside the drawer when one is open) */}
+        {actionError && !activeDrawer && (
           <div role="alert" style={errorBannerStyle}>
             <span>{actionError}</span>
             <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" style={dismissBtnStyle}>
@@ -1268,6 +1279,17 @@ export function PlayerDetailsScreen({
               </button>
             </div>
 
+            {actionError && (
+              <div style={{ padding: '10px 16px 0' }}>
+                <div role="alert" style={errorBannerStyle}>
+                  <span>{actionError}</span>
+                  <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" style={dismissBtnStyle}>
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
+
             {activeDrawer === 'sheets' ? (
               <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
                 <UploadedSheets
@@ -1308,18 +1330,18 @@ export function PlayerDetailsScreen({
                   {showCoachFlags && (
                     <button
                       type="button"
-                      aria-pressed={reviewTab === 'flags'}
+                      aria-pressed={effectiveReviewTab === 'flags'}
                       onClick={() => setReviewTab('flags')}
                       style={{
                         font: 'inherit',
                         fontSize: 12,
-                        fontWeight: reviewTab === 'flags' ? 700 : 500,
+                        fontWeight: effectiveReviewTab === 'flags' ? 700 : 500,
                         padding: '5px 10px',
                         borderRadius: 7,
                         border: 'none',
                         cursor: 'pointer',
-                        background: reviewTab === 'flags' ? S5_BRAND.navySoft : 'transparent',
-                        color: reviewTab === 'flags' ? S5_BRAND.navy : S5_BRAND.inkMuted,
+                        background: effectiveReviewTab === 'flags' ? S5_BRAND.navySoft : 'transparent',
+                        color: effectiveReviewTab === 'flags' ? S5_BRAND.navy : S5_BRAND.inkMuted,
                       }}
                     >
                       Coach flags ({openFlagsCount} open)
@@ -1328,18 +1350,18 @@ export function PlayerDetailsScreen({
                   {openNameChecks.length > 0 && (
                     <button
                       type="button"
-                      aria-pressed={reviewTab === 'names'}
+                      aria-pressed={effectiveReviewTab === 'names'}
                       onClick={() => setReviewTab('names')}
                       style={{
                         font: 'inherit',
                         fontSize: 12,
-                        fontWeight: reviewTab === 'names' ? 700 : 500,
+                        fontWeight: effectiveReviewTab === 'names' ? 700 : 500,
                         padding: '5px 10px',
                         borderRadius: 7,
                         border: 'none',
                         cursor: 'pointer',
-                        background: reviewTab === 'names' ? S5_BRAND.navySoft : 'transparent',
-                        color: reviewTab === 'names' ? S5_BRAND.navy : S5_BRAND.inkMuted,
+                        background: effectiveReviewTab === 'names' ? S5_BRAND.navySoft : 'transparent',
+                        color: effectiveReviewTab === 'names' ? S5_BRAND.navy : S5_BRAND.inkMuted,
                       }}
                     >
                       Check names ({openNameChecks.length})
@@ -1348,7 +1370,7 @@ export function PlayerDetailsScreen({
                   {siblingReviewCount > 0 && (
                     <button
                       type="button"
-                      aria-pressed={reviewTab === 'siblings'}
+                      aria-pressed={effectiveReviewTab === 'siblings'}
                       onClick={() => {
                         setActiveDrawer(null);
                         setSiblingCheckOpen(true);
@@ -1356,13 +1378,13 @@ export function PlayerDetailsScreen({
                       style={{
                         font: 'inherit',
                         fontSize: 12,
-                        fontWeight: reviewTab === 'siblings' ? 700 : 500,
+                        fontWeight: effectiveReviewTab === 'siblings' ? 700 : 500,
                         padding: '5px 10px',
                         borderRadius: 7,
                         border: 'none',
                         cursor: 'pointer',
-                        background: reviewTab === 'siblings' ? S5_BRAND.navySoft : 'transparent',
-                        color: reviewTab === 'siblings' ? S5_BRAND.navy : S5_BRAND.inkMuted,
+                        background: effectiveReviewTab === 'siblings' ? S5_BRAND.navySoft : 'transparent',
+                        color: effectiveReviewTab === 'siblings' ? S5_BRAND.navy : S5_BRAND.inkMuted,
                       }}
                     >
                       Check siblings ({siblingReviewCount})
@@ -1371,7 +1393,7 @@ export function PlayerDetailsScreen({
                 </div>
 
                 <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
-                  {reviewTab === 'flags' && showCoachFlags && (
+                  {effectiveReviewTab === 'flags' && showCoachFlags && (
                     <MostFlaggedInbox
                       suggestions={roundSuggestions}
                       poolById={poolById}
@@ -1387,7 +1409,7 @@ export function PlayerDetailsScreen({
                       }}
                     />
                   )}
-                  {reviewTab === 'names' && openNameChecks.length > 0 && (
+                  {effectiveReviewTab === 'names' && openNameChecks.length > 0 && (
                     <div
                       role="region"
                       aria-label="Name checks"
@@ -1440,7 +1462,7 @@ export function PlayerDetailsScreen({
                       ))}
                     </div>
                   )}
-                  {reviewTab === 'siblings' && siblingReviewCount > 0 && (
+                  {effectiveReviewTab === 'siblings' && siblingReviewCount > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
                       <span style={{ color: S5_BRAND.inkMuted }}>
                         {siblingReviewCount} possible sibling group{siblingReviewCount === 1 ? '' : 's'} found.

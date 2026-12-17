@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ENROLLMENT_SOURCE } from '../../core';
 import {
   AppHooksProvider,
   buildAaaFixture,
@@ -668,5 +669,57 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     const round = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === a.id)!.fullPoolProjectedRound;
     expect(shown(`r${round} catcher power 5`)).toEqual([a.name]);
     expect(shown(`round ${round + 1} glasses`)).toEqual([]);
+  });
+
+  it('review drawer: falls back to Coach flags after resolving the last name check, and shows errors inside the drawer', async () => {
+    const { backend } = renderDetails({
+      mutate: (f) => {
+        for (const p of f.players) p.enrolled = true;
+        const [evaluated, flagged] = f.players;
+        evaluated.name = 'Jonathan Testkid';
+        evaluated.enrolled = false;
+        f.players.push({
+          ...evaluated,
+          id: 'jon-enrolled',
+          name: 'Jon Testkid',
+          enrolled: true,
+          scoreSource: ENROLLMENT_SOURCE,
+          powerH: null,
+          contactH: null,
+          infieldF: null,
+          outfieldF: null,
+          accuracyT: null,
+          powerT: null,
+          speedB: null,
+          aggrB: null,
+          speedP: null,
+          strikesP: null,
+          pitcherStatus: '',
+          newToDivision: true,
+        });
+        f.suggestions = [
+          { id: 'flag-keep', playerId: flagged.id, suggestedRound: 1, note: 'Keep visible', coachEmail: MOCK_COACH, status: 'open', at: NOW },
+        ];
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Review queue/ }));
+    const drawer = screen.getByRole('dialog', { name: 'Review queue' });
+
+    // Switch to Check names and resolve the only one: pane should fall back to Coach flags (not go blank).
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Check names (1)' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Different players' }));
+    await waitFor(() => expect(within(drawer).queryByRole('button', { name: /Check names/ })).toBeNull());
+    expect(within(drawer).getByRole('region', { name: 'Most-Flagged Inbox' })).toBeTruthy();
+
+    // If a save fails while the drawer is open, the error renders inside the drawer (not hidden behind it).
+    backend.division(MOCK_AAA_ID)!.suggestions = [];
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Resolve' }));
+    expect(await within(drawer).findByRole('alert')).toBeTruthy();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Dismiss error' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close drawer' }));
+    expect(screen.queryByRole('dialog', { name: 'Review queue' })).toBeNull();
   });
 });
