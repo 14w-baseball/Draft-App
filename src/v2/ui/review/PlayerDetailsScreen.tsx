@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   computeAdjustmentBetweenNeighbors,
   computeAdjustmentForTargetRound,
@@ -68,7 +68,9 @@ export interface PlayerDetailsScreenProps {
   readSpreadsheet?: ReadSpreadsheet;
 }
 
-type FilterKey = 'all' | 'new' | 'siblings' | 'needs_scores';
+type FilterKey = 'all' | 'needs_scores';
+type DrawerKind = 'sheets' | 'review';
+type ReviewTab = 'flags' | 'names' | 'siblings';
 
 /**
  * Player Details & Drag-to-Rerank screen
@@ -89,17 +91,26 @@ export function PlayerDetailsScreen({
   const [dragPlayerId, setDragPlayerId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
-  const [showInbox, setShowInbox] = useState(false);
+  const [activeDrawer, setActiveDrawer] = useState<DrawerKind | null>(null);
+  const [reviewTab, setReviewTab] = useState<ReviewTab>('flags');
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [suggestPlayerId, setSuggestPlayerId] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<EvalImportPreview | null>(null);
   const [enrollmentPreview, setEnrollmentPreview] = useState<EnrollmentPreview | null>(null);
-  const [showNameChecks, setShowNameChecks] = useState(false);
   // Parent-email keys from the enrollment just applied: in memory only, gone on reload (M).
   const [siblingFamilyKeys, setSiblingFamilyKeys] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
   const [siblingCheckOpen, setSiblingCheckOpen] = useState(false);
   const [linkSiblingsOpen, setLinkSiblingsOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeDrawer) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setActiveDrawer(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeDrawer]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const enrollmentInputRef = useRef<HTMLInputElement | null>(null);
@@ -201,16 +212,12 @@ export function PlayerDetailsScreen({
 
   // Filter counts
   const pool = derived.pool;
-  const newCount = pool.filter(isNewToDivision).length;
-  const siblingsCount = pool.filter((p) => siblingNamesByPlayerId.has(p.id)).length;
   const needsScoresCount = pool.filter((p) => p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval)).length;
   const openFlagsCount = roundSuggestions.filter((s) => s.status === 'open').length;
 
   const q = search.trim().toLowerCase();
   const matchesSearch = detailsSearchMatcher(q); // not a hook: this runs after the early returns
   const visiblePool = pool.filter((p) => {
-    if (filter === 'new' && !isNewToDivision(p)) return false;
-    if (filter === 'siblings' && !siblingNamesByPlayerId.has(p.id)) return false;
     if (filter === 'needs_scores' && !(p.rawOverall === null || (profile.hasPitching && p.needsPitchingEval))) return false;
     if (
       q &&
@@ -452,9 +459,7 @@ export function PlayerDetailsScreen({
 
   const chips: Array<{ key: FilterKey; label: string }> = [
     { key: 'all', label: `All ${pool.length}` },
-    { key: 'new', label: `New to ${DIVISION_LABELS[config.division]} ${newCount}` },
-    { key: 'siblings', label: `Siblings ${siblingsCount}` },
-    { key: 'needs_scores', label: `Needs scores ${needsScoresCount}` },
+    { key: 'needs_scores', label: `Needs scores (${needsScoresCount})` },
   ];
 
   // Enrollment columns appear once enrollment data (practice days, special needs) is in.
@@ -487,25 +492,48 @@ export function PlayerDetailsScreen({
   // A per-player source tag only helps once players' scores come from more than one sheet.
   const showSourceTag = scoresFromList.length > 1;
 
+  const uploadsMap = config.uploads ?? {};
+  const uploadedSheetsCount =
+    seasonChoices.filter((s) => Boolean(uploadsMap[s.id]) || (scoresFrom.get(s.id) ?? 0) > 0).length +
+    (uploadsMap.enrollment || hasEnrollment ? 1 : 0);
+  const totalSheetsCount = seasonChoices.length + 1;
+  const allSheetsDone = uploadedSheetsCount === totalSheetsCount;
+  const siblingReviewCount = canRerank ? siblingCands.length : 0;
+  const showCoachFlags = config.coachesCanView || openFlagsCount > 0;
+  const reviewQueueCount = openFlagsCount + openNameChecks.length + siblingReviewCount;
+  const showReviewButton = isCommish && (showCoachFlags || reviewQueueCount > 0);
+  const firstReviewTab = (): ReviewTab | null => {
+    if (openFlagsCount > 0) return 'flags';
+    if (openNameChecks.length > 0) return 'names';
+    if (siblingReviewCount > 0) return 'siblings';
+    if (showCoachFlags) return 'flags';
+    return null;
+  };
+  const effectiveReviewTab: ReviewTab | null =
+    (reviewTab === 'flags' && showCoachFlags) ||
+    (reviewTab === 'names' && openNameChecks.length > 0) ||
+    (reviewTab === 'siblings' && siblingReviewCount > 0)
+      ? reviewTab
+      : firstReviewTab();
+  const openReviewDrawer = () => {
+    const next = firstReviewTab();
+    if (next) setReviewTab(next);
+    setActiveDrawer((cur) => (cur === 'review' ? null : 'review'));
+  };
+
   return (
     <div style={pageStyle}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {/* Header (PlayerDetails.dc.html L19-31) */}
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: S5_BRAND.navy, letterSpacing: '0.04em' }}>
-              {DIVISION_LABELS[config.division]} · {config.seasonType} · {isCommish ? 'COMMISSIONER' : 'COACH'}
-            </span>
-            <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700 }}>Player Details</h1>
-            <span style={{ fontSize: 14, color: S5_BRAND.inkMuted }}>
-              {pool.length} players · {config.teams.length} teams · {config.rounds} rounds
-              {canRerank && ' · drag a row (⋮⋮) to change the draft order — eval scores never change'}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {/* Compact Header */}
+        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, letterSpacing: '-0.015em' }}>Players</h1>
+            <span style={{ fontSize: 13, color: S5_BRAND.inkSubtle }}>
+              {pool.length} {hasEnrollment ? 'enrolled' : pool.length === 1 ? 'player' : 'players'} · {config.teams.length} teams · {config.rounds} rounds
             </span>
           </div>
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-
-
             {canRerank && readSpreadsheet && (
               <>
                 <input
@@ -527,37 +555,76 @@ export function PlayerDetailsScreen({
               </>
             )}
 
+            {isCommish && (
+              <button
+                type="button"
+                aria-expanded={activeDrawer === 'sheets'}
+                onClick={() => setActiveDrawer((cur) => (cur === 'sheets' ? null : 'sheets'))}
+                style={{
+                  font: 'inherit',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  height: 36,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${activeDrawer === 'sheets' ? S5_BRAND.navy : S5_BRAND.borderStrong}`,
+                  background: activeDrawer === 'sheets' ? S5_BRAND.navySoft : S5_BRAND.surface,
+                  color: S5_BRAND.ink,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                Sheets · {uploadedSheetsCount}/{totalSheetsCount}
+                {allSheetsDone && <span style={{ color: S5_BRAND.okGreen, fontWeight: 700 }}>✓</span>}
+              </button>
+            )}
 
+            {showReviewButton && (
+              <button
+                type="button"
+                aria-expanded={activeDrawer === 'review'}
+                onClick={openReviewDrawer}
+                style={{
+                  font: 'inherit',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  height: 36,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${activeDrawer === 'review' ? S5_BRAND.navy : S5_BRAND.borderStrong}`,
+                  background: activeDrawer === 'review' ? S5_BRAND.navySoft : S5_BRAND.surface,
+                  color: S5_BRAND.ink,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                Review queue
+                {reviewQueueCount > 0 && (
+                  <span
+                    style={{
+                      background: S5_BRAND.warnOrangeBg,
+                      color: S5_BRAND.warnOrange,
+                      border: `1px solid ${S5_BRAND.warnOrangeBorder}`,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '1px 6px',
+                      borderRadius: 999,
+                    }}
+                  >
+                    {reviewQueueCount}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </header>
 
-
-        {isCommish && (
-          <UploadedSheets
-            slots={seasonChoices}
-            uploads={config.uploads ?? {}}
-            scoresUsed={scoresFrom}
-            olderSeasons={scoresFromList.filter(([id]) => !seasonChoices.some((c) => c.id === id))}
-            currentSeasonId={currentSeasonId}
-            hasEnrollment={hasEnrollment}
-            enrolledCount={pool.length}
-            onUpload={
-              canRerank && readSpreadsheet
-                ? (key) => {
-                    if (key === 'enrollment') {
-                      enrollmentInputRef.current?.click();
-                      return;
-                    }
-                    uploadSlotRef.current = key;
-                    fileInputRef.current?.click();
-                  }
-                : undefined
-            }
-          />
-        )}
-
-        {/* Error banner */}
-        {actionError && (
+        {/* Error banner (shown inside the drawer when one is open) */}
+        {actionError && !activeDrawer && (
           <div role="alert" style={errorBannerStyle}>
             <span>{actionError}</span>
             <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" style={dismissBtnStyle}>
@@ -706,197 +773,95 @@ export function PlayerDetailsScreen({
           </div>
         )}
 
-        {/* Commissioner utility toggles: Most-Flagged Inbox + Coach's Kid Auto-Suggest / Pre-Draft */}
-        {isCommish && (
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            {/* Coach flags only exist once coaches can see this page (stage 3). */}
-            {(config.coachesCanView || openFlagsCount > 0) && (
-              <button
-                type="button"
-                aria-expanded={showInbox}
-                onClick={() => setShowInbox((v) => !v)}
-                style={{
-                  ...secondaryButtonStyle,
-                  borderColor: openFlagsCount > 0 ? S5_BRAND.warnOrangeBorder : S5_BRAND.borderStrong,
-                  background: showInbox ? S5_BRAND.navySoft : S5_BRAND.surface,
-                }}
-              >
-                Coach flags ({openFlagsCount} open)
-              </button>
-            )}
-            {openNameChecks.length > 0 && (
-              <button
-                type="button"
-                aria-expanded={showNameChecks}
-                onClick={() => setShowNameChecks((v) => !v)}
-                style={{
-                  ...secondaryButtonStyle,
-                  borderColor: S5_BRAND.warnOrangeBorder,
-                  background: showNameChecks ? S5_BRAND.navySoft : S5_BRAND.surface,
-                }}
-              >
-                Check names ({openNameChecks.length})
-              </button>
-            )}
-            {notEnrolledCount > 0 && (
-              <span style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
-                {notEnrolledCount} evaluated player{notEnrolledCount === 1 ? ' isn’t' : 's aren’t'} enrolled this season (hidden).
-              </span>
-            )}
-
-          </div>
-        )}
-
-        {isCommish && showInbox && (config.coachesCanView || openFlagsCount > 0) && (
-          <MostFlaggedInbox
-            suggestions={roundSuggestions}
-            poolById={poolById}
-            canEdit={canRerank}
-            pending={status.resolveRoundSuggestion.pending || status.setPlayerAdjustment.pending}
-            onMovePlayerToRound={async (playerId, targetRound, reason) => {
-              await movePlayerToRound(playerId, targetRound, reason);
-            }}
-            onResolve={async (id, nextStatus) => {
-              setActionError(null);
-              const res = await commands.resolveRoundSuggestion(id, nextStatus);
-              if (!res.ok) setActionError(res.reason ?? 'Could not update suggestion.');
-            }}
-          />
-        )}
-
-
-        {isCommish && showNameChecks && openNameChecks.length > 0 && (
+        {/* Clean single toolbar: segmented filters left, search + action right */}
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <div
-            role="region"
-            aria-label="Name checks"
+            role="group"
+            aria-label="Filter players"
             style={{
-              background: S5_BRAND.surface,
-              border: `1px solid ${S5_BRAND.warnOrangeBorder}`,
-              borderRadius: 12,
-              padding: '12px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              fontSize: 13,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 3,
+              background: S5_BRAND.headerRowGrey,
+              padding: 3,
+              borderRadius: 9,
             }}
           >
-            <span style={{ color: S5_BRAND.inkMuted }}>
-              Enrolled with no evals, but close to the name of an evaluated player who isn’t enrolled. Same kid? Their evals
-              come back and the enrollment name is kept.
-            </span>
-            {openNameChecks.map((c) => (
-              <div key={c.enrolled.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span>
-                  <strong>{c.enrolled.name}</strong> (enrolled) — could be <strong>{c.evaluated.name}</strong> (
-                  {c.evaluated.scoreSource ?? 'evals'})
-                </span>
+            {chips.map((c) => {
+              const active = filter === c.key;
+              // Needs scores stands out in orange while any player is missing scores (M).
+              const warn = c.key === 'needs_scores' && needsScoresCount > 0;
+              return (
                 <button
+                  key={c.key}
                   type="button"
-                  disabled={!canRerank || status.importPlayers.pending || status.deletePlayer.pending}
-                  onClick={() => void resolveNameCheckSame(c)}
-                  style={smallPrimaryBtnStyle}
+                  aria-pressed={active}
+                  onClick={() => setFilter(c.key)}
+                  style={{
+                    font: 'inherit',
+                    fontSize: 13,
+                    minHeight: 30,
+                    padding: '4px 12px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: active ? S5_BRAND.surface : 'transparent',
+                    color: warn ? S5_BRAND.warnOrange : active ? S5_BRAND.ink : S5_BRAND.inkMuted,
+                    fontWeight: active || warn ? 700 : 500,
+                    boxShadow: active ? '0 1px 2px rgba(15, 23, 42, 0.08)' : 'none',
+                    cursor: 'pointer',
+                  }}
                 >
-                  Same player
+                  {c.label}
                 </button>
-                <button
-                  type="button"
-                  disabled={!canRerank || status.updatePlayer.pending}
-                  onClick={() => void resolveNameCheckDifferent(c)}
-                  style={smallSecondaryBtnStyle}
-                >
-                  Different players
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
-        )}
 
-        {/* Filter chips + name filter + adjusted count */}
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          {chips.map((c) => {
-            const active = filter === c.key;
-            // Needs scores stands out in orange while any player is missing scores (M).
-            const warn = c.key === 'needs_scores' && needsScoresCount > 0;
-            const tone = warn
-              ? { border: S5_BRAND.warnOrange, bg: active ? S5_BRAND.warnOrange : S5_BRAND.warnOrangeBg, fg: active ? '#FFFFFF' : S5_BRAND.warnOrange }
-              : { border: active ? S5_BRAND.navy : S5_BRAND.borderStrong, bg: active ? S5_BRAND.navy : S5_BRAND.surface, fg: active ? '#FFFFFF' : S5_BRAND.ink };
-            return (
-              <button
-                key={c.key}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setFilter(c.key)}
-                style={{
-                  font: 'inherit',
-                  fontSize: 13,
-                  minHeight: 36,
-                  padding: '0 12px',
-                  borderRadius: 999,
-                  border: `1.5px solid ${tone.border}`,
-                  background: tone.bg,
-                  color: tone.fg,
-                  fontWeight: warn ? 700 : 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {c.label}
-              </button>
-            );
-          })}
-
-          {canRerank && siblingCands.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setSiblingCheckOpen(true)}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {q && (
+              <span aria-live="polite" style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
+                {visiblePool.length} match{visiblePool.length === 1 ? '' : 'es'}
+              </span>
+            )}
+            <input
+              type="search"
+              aria-label="Search players"
+              placeholder="Search players, r2, not tue…"
+              value={search}
+              onChange={(ev) => setSearch(ev.target.value)}
               style={{
                 font: 'inherit',
                 fontSize: 13,
-                fontWeight: 700,
-                minHeight: 36,
+                height: 36,
                 padding: '0 12px',
-                borderRadius: 999,
-                border: `1.5px solid ${S5_BRAND.warnOrange}`,
-                background: S5_BRAND.warnOrangeBg,
-                color: S5_BRAND.warnOrange,
-                cursor: 'pointer',
+                border: `1px solid ${S5_BRAND.borderStrong}`,
+                borderRadius: 8,
+                background: S5_BRAND.surface,
+                minWidth: 260,
+                boxSizing: 'border-box',
               }}
-            >
-              Check siblings ({siblingCands.length})
-            </button>
-          )}
-          {canRerank && (
-            <button
-              type="button"
-              onClick={() => setLinkSiblingsOpen(true)}
-              style={{ font: 'inherit', fontSize: 13, fontWeight: 600, minHeight: 36, padding: '0 8px', border: 'none', background: 'transparent', color: S5_BRAND.navyDark, cursor: 'pointer' }}
-            >
-              + Link siblings
-            </button>
-          )}
-
-          <input
-            type="search"
-            aria-label="Search players"
-            placeholder="Search: name, catcher, pitched, new, r2, power 4+, not tue…"
-            value={search}
-            onChange={(ev) => setSearch(ev.target.value)}
-            style={{
-              font: 'inherit',
-              fontSize: 13,
-              height: 36,
-              padding: '0 12px',
-              border: `1.5px solid ${S5_BRAND.borderStrong}`,
-              borderRadius: 999,
-              background: S5_BRAND.surface,
-              minWidth: 340,
-            }}
-          />
-          {q && (
-            <span aria-live="polite" style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>
-              {visiblePool.length} match{visiblePool.length === 1 ? '' : 'es'}
-            </span>
-          )}
-
+            />
+            {canRerank && (
+              <button
+                type="button"
+                onClick={() => setLinkSiblingsOpen(true)}
+                style={{
+                  font: 'inherit',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  height: 36,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${S5_BRAND.borderStrong}`,
+                  background: S5_BRAND.surface,
+                  color: S5_BRAND.ink,
+                  cursor: 'pointer',
+                }}
+              >
+                + Link siblings
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Player Details table: the eval sheet's columns in the sheet's order; # and Player pinned. */}
@@ -1246,8 +1211,283 @@ export function PlayerDetailsScreen({
             ? 'Raw Overall = 30% hitting + 20% fielding + 10% throwing + 10% base running + 30% pitching, −1 if new to division — it never changes when you move a player.'
             : 'Raw Overall = 40% hitting + 30% fielding + 20% throwing + 10% base running, −1 if new to division — it never changes when you move a player.'}{' '}
           Moving saves an adjustment (with your name) so the player lands between their new neighbours; the adjusted score sets rank, projected round, Min-Max and draft order. Min-Max uses the raw high and low of the whole pool, so moving one player never shifts anyone else’s score. Adjustments lock when the draft starts.
+          {isCommish && notEnrolledCount > 0 && (
+            <>
+              {' '}
+              · {notEnrolledCount} evaluated player{notEnrolledCount === 1 ? ' isn’t' : 's aren’t'} enrolled this season (hidden).
+            </>
+          )}
         </p>
       </div>
+
+      {/* Slide-over drawer: Sheets or Review queue */}
+      {isCommish && activeDrawer && (
+        <div
+          onClick={() => setActiveDrawer(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.35)',
+            zIndex: 45,
+            display: 'flex',
+            justifyContent: 'flex-end',
+          }}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeDrawer === 'sheets' ? 'Uploaded sheets' : 'Review queue'}
+            onClick={(ev) => ev.stopPropagation()}
+            style={{
+              width: 'min(520px, 100%)',
+              height: '100%',
+              background: S5_BRAND.surface,
+              borderLeft: `1px solid ${S5_BRAND.border}`,
+              boxShadow: '-12px 0 36px rgba(15, 23, 42, 0.16)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                padding: '16px 20px',
+                borderBottom: `1px solid ${S5_BRAND.border}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <strong style={{ fontSize: 16, color: S5_BRAND.ink }}>
+                {activeDrawer === 'sheets' ? 'Uploaded sheets' : 'Review queue'}
+              </strong>
+              <button
+                type="button"
+                aria-label="Close drawer"
+                onClick={() => setActiveDrawer(null)}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  fontSize: 18,
+                  color: S5_BRAND.inkSubtle,
+                  cursor: 'pointer',
+                  padding: '2px 6px',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {actionError && (
+              <div style={{ padding: '10px 16px 0' }}>
+                <div role="alert" style={errorBannerStyle}>
+                  <span>{actionError}</span>
+                  <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" style={dismissBtnStyle}>
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeDrawer === 'sheets' ? (
+              <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
+                <UploadedSheets
+                  alwaysExpanded
+                  slots={seasonChoices}
+                  uploads={uploadsMap}
+                  scoresUsed={scoresFrom}
+                  olderSeasons={scoresFromList.filter(([id]) => !seasonChoices.some((c) => c.id === id))}
+                  currentSeasonId={currentSeasonId}
+                  hasEnrollment={hasEnrollment}
+                  enrolledCount={pool.length}
+                  onUpload={
+                    canRerank && readSpreadsheet
+                      ? (key) => {
+                          setActiveDrawer(null);
+                          if (key === 'enrollment') {
+                            enrollmentInputRef.current?.click();
+                            return;
+                          }
+                          uploadSlotRef.current = key;
+                          fileInputRef.current?.click();
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+            ) : (
+              <>
+                <div
+                  style={{
+                    padding: '10px 16px',
+                    borderBottom: `1px solid ${S5_BRAND.rowDivider}`,
+                    display: 'flex',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  {showCoachFlags && (
+                    <button
+                      type="button"
+                      aria-pressed={effectiveReviewTab === 'flags'}
+                      onClick={() => setReviewTab('flags')}
+                      style={{
+                        font: 'inherit',
+                        fontSize: 12,
+                        fontWeight: effectiveReviewTab === 'flags' ? 700 : 500,
+                        padding: '5px 10px',
+                        borderRadius: 7,
+                        border: 'none',
+                        cursor: 'pointer',
+                        background: effectiveReviewTab === 'flags' ? S5_BRAND.navySoft : 'transparent',
+                        color: effectiveReviewTab === 'flags' ? S5_BRAND.navy : S5_BRAND.inkMuted,
+                      }}
+                    >
+                      Coach flags ({openFlagsCount} open)
+                    </button>
+                  )}
+                  {openNameChecks.length > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={effectiveReviewTab === 'names'}
+                      onClick={() => setReviewTab('names')}
+                      style={{
+                        font: 'inherit',
+                        fontSize: 12,
+                        fontWeight: effectiveReviewTab === 'names' ? 700 : 500,
+                        padding: '5px 10px',
+                        borderRadius: 7,
+                        border: 'none',
+                        cursor: 'pointer',
+                        background: effectiveReviewTab === 'names' ? S5_BRAND.navySoft : 'transparent',
+                        color: effectiveReviewTab === 'names' ? S5_BRAND.navy : S5_BRAND.inkMuted,
+                      }}
+                    >
+                      Check names ({openNameChecks.length})
+                    </button>
+                  )}
+                  {siblingReviewCount > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={effectiveReviewTab === 'siblings'}
+                      onClick={() => {
+                        setActiveDrawer(null);
+                        setSiblingCheckOpen(true);
+                      }}
+                      style={{
+                        font: 'inherit',
+                        fontSize: 12,
+                        fontWeight: effectiveReviewTab === 'siblings' ? 700 : 500,
+                        padding: '5px 10px',
+                        borderRadius: 7,
+                        border: 'none',
+                        cursor: 'pointer',
+                        background: effectiveReviewTab === 'siblings' ? S5_BRAND.navySoft : 'transparent',
+                        color: effectiveReviewTab === 'siblings' ? S5_BRAND.navy : S5_BRAND.inkMuted,
+                      }}
+                    >
+                      Check siblings ({siblingReviewCount})
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
+                  {effectiveReviewTab === 'flags' && showCoachFlags && (
+                    <MostFlaggedInbox
+                      suggestions={roundSuggestions}
+                      poolById={poolById}
+                      canEdit={canRerank}
+                      pending={status.resolveRoundSuggestion.pending || status.setPlayerAdjustment.pending}
+                      onMovePlayerToRound={async (playerId, targetRound, reason) => {
+                        await movePlayerToRound(playerId, targetRound, reason);
+                      }}
+                      onResolve={async (id, nextStatus) => {
+                        setActionError(null);
+                        const res = await commands.resolveRoundSuggestion(id, nextStatus);
+                        if (!res.ok) setActionError(res.reason ?? 'Could not update suggestion.');
+                      }}
+                    />
+                  )}
+                  {effectiveReviewTab === 'names' && openNameChecks.length > 0 && (
+                    <div
+                      role="region"
+                      aria-label="Name checks"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                        fontSize: 13,
+                      }}
+                    >
+                      <span style={{ color: S5_BRAND.inkMuted }}>
+                        Enrolled with no evals, but close to the name of an evaluated player who isn’t enrolled. Same kid? Their evals
+                        come back and the enrollment name is kept.
+                      </span>
+                      {openNameChecks.map((c) => (
+                        <div
+                          key={c.enrolled.id}
+                          style={{
+                            border: `1px solid ${S5_BRAND.border}`,
+                            borderRadius: 10,
+                            padding: '10px 12px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 8,
+                          }}
+                        >
+                          <span>
+                            <strong>{c.enrolled.name}</strong> (enrolled) — could be <strong>{c.evaluated.name}</strong> (
+                            {c.evaluated.scoreSource ?? 'evals'})
+                          </span>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              type="button"
+                              disabled={!canRerank || status.importPlayers.pending || status.deletePlayer.pending}
+                              onClick={() => void resolveNameCheckSame(c)}
+                              style={smallPrimaryBtnStyle}
+                            >
+                              Same player
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canRerank || status.updatePlayer.pending}
+                              onClick={() => void resolveNameCheckDifferent(c)}
+                              style={smallSecondaryBtnStyle}
+                            >
+                              Different players
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {effectiveReviewTab === 'siblings' && siblingReviewCount > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+                      <span style={{ color: S5_BRAND.inkMuted }}>
+                        {siblingReviewCount} possible sibling group{siblingReviewCount === 1 ? '' : 's'} found.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveDrawer(null);
+                          setSiblingCheckOpen(true);
+                        }}
+                        style={{ ...smallPrimaryBtnStyle, alignSelf: 'flex-start' }}
+                      >
+                        Check siblings ({siblingReviewCount})
+                      </button>
+                    </div>
+                  )}
+                  {reviewQueueCount === 0 && (
+                    <span style={{ fontSize: 13, color: S5_BRAND.inkMuted }}>Nothing waiting to review.</span>
+                  )}
+                </div>
+              </>
+            )}
+          </aside>
+        </div>
+      )}
 
       {/* Modals */}
       {siblingCheckOpen && (
@@ -1444,18 +1684,6 @@ const errorBannerStyle: React.CSSProperties = {
 };
 
 
-const secondaryButtonStyle: React.CSSProperties = {
-  font: 'inherit',
-  fontSize: 13,
-  fontWeight: 600,
-  minHeight: 40,
-  padding: '0 14px',
-  borderRadius: 10,
-  border: `1.5px solid ${S5_BRAND.borderStrong}`,
-  background: S5_BRAND.surface,
-  color: S5_BRAND.ink,
-  cursor: 'pointer',
-};
 
 const smallPrimaryBtnStyle: React.CSSProperties = {
   font: 'inherit',
@@ -1501,6 +1729,7 @@ function hasAnyRating(p: Player): boolean {
 
 /** What's been uploaded for this division (M): the three eval sheets and the enrollment. */
 function UploadedSheets({
+  alwaysExpanded = false,
   slots,
   uploads,
   scoresUsed,
@@ -1510,6 +1739,7 @@ function UploadedSheets({
   enrolledCount,
   onUpload,
 }: {
+  alwaysExpanded?: boolean;
   slots: readonly { id: string; label: string }[];
   uploads: Record<string, UploadRecord>;
   scoresUsed: ReadonlyMap<string, number>;
@@ -1539,8 +1769,8 @@ function UploadedSheets({
     status: enr ? `${enr.fileName} · ${enrolledCount} enrolled${when(enr)}` : hasEnrollment ? `Uploaded · ${enrolledCount} enrolled` : 'Not uploaded yet',
   });
   const remaining = rows.filter((r) => !r.done).length;
-  // Once every sheet is in, the list folds to one line so the player table gets the space (M).
-  const folded = remaining === 0 && !showAll;
+  // Once every sheet is in, the list folds to one line unless shown inside the drawer.
+  const folded = !alwaysExpanded && remaining === 0 && !showAll;
   return (
     <section
       aria-label="Sheets to upload"
@@ -1558,14 +1788,16 @@ function UploadedSheets({
       {remaining === 0 ? (
         <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700, color: '#15803D' }}>
           ✓ {rows.length} of {rows.length} sheets uploaded
-          <button
-            type="button"
-            aria-expanded={!folded}
-            onClick={() => setShowAll(!showAll)}
-            style={{ font: 'inherit', fontSize: 13, fontWeight: 600, border: 'none', background: 'transparent', color: S5_BRAND.navy, cursor: 'pointer', padding: 0 }}
-          >
-            · {folded ? 'Show ▾' : 'Hide ▴'}
-          </button>
+          {!alwaysExpanded && (
+            <button
+              type="button"
+              aria-expanded={!folded}
+              onClick={() => setShowAll(!showAll)}
+              style={{ font: 'inherit', fontSize: 13, fontWeight: 600, border: 'none', background: 'transparent', color: S5_BRAND.navy, cursor: 'pointer', padding: 0 }}
+            >
+              · {folded ? 'Show ▾' : 'Hide ▴'}
+            </button>
+          )}
         </span>
       ) : (
         <span style={{ fontSize: 15, fontWeight: 700, color: S5_BRAND.ink }}>

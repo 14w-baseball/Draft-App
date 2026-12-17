@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ENROLLMENT_SOURCE } from '../../core';
 import {
   AppHooksProvider,
   buildAaaFixture,
@@ -210,6 +211,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
         f.suggestions = [{ id: 'flag-u', playerId: u.id, suggestedRound: 1, note: 'Move up', coachEmail: MOCK_COACH, status: 'open', at: NOW }];
       },
     });
+    fireEvent.click(await screen.findByRole('button', { name: /Review queue/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Coach flags \(1 open\)/ }));
     const inbox = screen.getByRole('region', { name: 'Most-Flagged Inbox' });
     fireEvent.click(within(inbox).getByRole('button', { name: 'Move to R1' }));
@@ -239,7 +241,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     );
   });
 
-  it('shows the eval sheet columns in sheet order, with only All / New / Siblings / Needs scores filters', () => {
+  it('shows the eval sheet columns in sheet order, with only All and Needs scores filters', () => {
     renderDetails();
     const table = screen.getByRole('table', { name: 'Player details' });
     const groups = within(table)
@@ -255,11 +257,16 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     }
     for (const gone of ['MIN-MAX', 'PRIOR TEAM', 'POTENTIAL DRAFT PICK']) expect(groups).not.toContain(gone);
 
-    const filters = screen.getAllByRole('button', { pressed: false }).concat(screen.getAllByRole('button', { pressed: true }));
-    const labels = filters.map((b) => b.textContent ?? '');
-    expect(labels.some((l) => l.startsWith('All '))).toBe(true);
-    expect(labels.some((l) => l.startsWith('Needs scores'))).toBe(true);
-    for (const gone of ['Pitchers', 'Catchers', 'Coach flags']) expect(labels.some((l) => l.startsWith(gone))).toBe(false);
+    const filterGroup = screen.getByRole('group', { name: 'Filter players' });
+    const labels = within(filterGroup)
+      .getAllByRole('button')
+      .map((b) => b.textContent ?? '');
+    expect(labels).toHaveLength(2);
+    expect(labels[0]).toMatch(/^All /);
+    expect(labels[1]).toMatch(/^Needs scores/);
+    for (const gone of ['New to', 'Siblings', 'Pitchers', 'Catchers', 'Coach flags']) {
+      expect(labels.some((l) => l.startsWith(gone))).toBe(false);
+    }
   });
 
   it('shows Needs scores in orange while any player is missing scores, and plain once everyone is scored (M)', () => {
@@ -268,11 +275,11 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
       mutate: (f) =>
         Object.assign(f.players[0], { powerH: null, contactH: null, infieldF: null, outfieldF: null, accuracyT: null, powerT: null, speedB: null, aggrB: null, speedP: null, strikesP: null, pitcherStatus: '' }),
     });
-    expect(chip().textContent).toBe('Needs scores 1');
+    expect(chip().textContent).toBe('Needs scores (1)');
     expect(chip().style.color).toBe('rgb(180, 83, 9)'); // warnOrange
     cleanup();
     renderDetails();
-    expect(chip().textContent).toBe('Needs scores 0');
+    expect(chip().textContent).toBe('Needs scores (0)');
     expect(chip().style.color).not.toBe('rgb(180, 83, 9)');
   });
 
@@ -314,7 +321,8 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     ];
     backend.tick();
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /Coach flags \(1 open\)/ })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Review queue/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Review queue/ }));
     fireEvent.click(screen.getByRole('button', { name: /Coach flags \(1 open\)/ }));
     const inbox = screen.getByRole('region', { name: 'Most-Flagged Inbox' });
     expect(within(inbox).getByText(new RegExp(p2.name))).toBeTruthy();
@@ -413,18 +421,20 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(players.find((p) => p.name === 'Gap Year')).toMatchObject({ powerH: 2, evalSeasonId: '2026_SPRING' });
 
     // Sheets to upload: each sheet's file, size and how many players use its scores (M).
+    fireEvent.click(screen.getByRole('button', { name: /Sheets · 3\/4/ }));
     const uploaded = screen.getByRole('region', { name: 'Sheets to upload' });
     await waitFor(() =>
       expect(within(uploaded).getByTestId('upload-2027_SPRING').textContent).toMatch(/Spring 2027 – pre-season.*evals\.csv · 1 player · .* · scores used for 1 player$/),
     );
     expect(within(uploaded).getByTestId('upload-2026_FALL').textContent).toMatch(/evals\.csv · 2 players/);
     expect(within(uploaded).getByTestId('upload-2026_SPRING').textContent).toMatch(/evals\.csv · 2 players · .* · scores used for 1 player$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
     expect(backend.division(MOCK_AAA_ID)!.config.uploads?.['2027_SPRING']).toMatchObject({ fileName: 'evals.csv', count: 1 });
     const row = screen.getByTestId(`player-row-${existing.id}`);
     expect(within(row).getByText("Pre '27").getAttribute('title')).toBe('Spring 2027 – pre-season evals');
   });
 
-  it('folds the sheets to one line once all are uploaded, each with its own ✓ (M)', () => {
+  it('shows Sheets · 4/4 ✓ in the header and opens all 4 rows expanded in the drawer (M)', () => {
     const rec = (fileName: string) => ({ fileName, count: 12, at: NOW, by: 'pat.commissioner@example.com' });
     renderDetails({
       mutate: (f) => {
@@ -436,23 +446,25 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
         };
       },
     });
+    const trigger = screen.getByRole('button', { name: /Sheets · 4\/4 ✓/ });
+    expect(screen.queryByRole('region', { name: 'Sheets to upload' })).toBeNull();
+    fireEvent.click(trigger);
     const box = screen.getByRole('region', { name: 'Sheets to upload' });
     expect(box.textContent).toContain('✓ 4 of 4 sheets uploaded');
-    expect(within(box).queryAllByRole('listitem')).toHaveLength(0);
-    fireEvent.click(within(box).getByRole('button', { name: /Show/ }));
     const items = within(box).getAllByRole('listitem');
     expect(items).toHaveLength(4);
     for (const li of items) expect(within(li).getByLabelText('Uploaded').textContent).toBe('✓');
     // No numbered list, so a copy never reads "1. 1)".
     expect(box.querySelector('ol')).toBeNull();
-    fireEvent.click(within(box).getByRole('button', { name: /Hide/ }));
-    expect(within(box).queryAllByRole('listitem')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
+    expect(screen.queryByRole('region', { name: 'Sheets to upload' })).toBeNull();
   });
 
   it('lists the sheets to upload as a to-do, and an Upload button pre-picks its sheet (M)', async () => {
     const HEADER = 'Player Name,Unavailable,Power,Contact,Infield,Outfield,Accuracy,Power,Speed,Aggresiveness,Pitcher,Speed,Strikes,Catcher';
     const sheet = [HEADER, 'Pill Kid,,3,3,3,3,3,3,3,3,No,,,No'].map((r) => r.split(','));
     const { backend } = renderDetails({ phase: 'setup', coachesCanView: false, readSpreadsheet: async () => sheet });
+    fireEvent.click(screen.getByRole('button', { name: /Sheets ·/ }));
     const todo = screen.getByRole('region', { name: 'Sheets to upload' });
     expect(todo.textContent).toContain('Please upload the below to prepare the player details:');
     expect(within(todo).getAllByRole('listitem').map((li) => li.textContent?.match(/^\d\) [^U]*?(evals|Enrollment)/)?.[0])).toEqual([
@@ -470,8 +482,11 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     const preview = await screen.findByRole('region', { name: 'Players import preview' });
     expect((within(preview).getByLabelText('Eval season') as HTMLSelectElement).value).toBe('2026_FALL');
     fireEvent.click(within(preview).getByRole('button', { name: 'Apply import' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Players import preview' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /Sheets ·/ }));
+    const reopened = screen.getByRole('region', { name: 'Sheets to upload' });
     await waitFor(() => expect(within(screen.getByTestId('upload-2026_FALL')).getByLabelText('Uploaded')).toBeTruthy());
-    expect(within(todo).getByRole('button', { name: 'Replace Fall 2026 – post-season evals' })).toBeTruthy();
+    expect(within(reopened).getByRole('button', { name: 'Replace Fall 2026 – post-season evals' })).toBeTruthy();
     expect(backend.division(MOCK_AAA_ID)!.config.uploads?.['2026_FALL']).toMatchObject({ fileName: 'fall.csv', count: 1 });
   });
 
@@ -507,7 +522,9 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
       'Jon,Testkid,AAA,Active,,,family@example.com',
     ].map((r) => r.split(','));
 
+    fireEvent.click(screen.getByRole('button', { name: /Sheets ·/ }));
     expect(screen.getByTestId('upload-enrollment').textContent).toMatch(/Not uploaded yet$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
     fireEvent.change(screen.getByLabelText('Upload enrollment spreadsheet'), { target: { files: [new File(['x'], 'enrollment.csv')] } });
     const preview = await screen.findByRole('region', { name: 'Enrollment preview' });
     expect(within(preview).getByLabelText('Enrollment summary').textContent).toContain(`${total - 1} enrolled in AAA · ${total - 2} matched by name · 1 new (no evals)`);
@@ -517,7 +534,9 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     fireEvent.click(within(preview).getByRole('button', { name: 'Apply enrollment' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Enrollment preview' })).toBeNull());
     expect(backend.division(MOCK_AAA_ID)!.players.find((p) => p.id === kept.id)?.notes).toBe('Edited while previewing');
+    fireEvent.click(screen.getByRole('button', { name: /Sheets ·/ }));
     await waitFor(() => expect(screen.getByTestId('upload-enrollment').textContent).toContain(`enrollment.csv · ${total - 1} enrolled`));
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
 
     const pool = () => backend.draftSnapshot(MOCK_AAA_ID).derived!.pool;
     expect(pool()).toHaveLength(total - 1);
@@ -525,12 +544,11 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(pool().find((p) => p.id === kept.id)).toMatchObject({ unavailableDays: ['TUE'], specialNeeds: 'Inhaler' });
     // No family contact data is stored.
     expect(JSON.stringify(backend.division(MOCK_AAA_ID)!.players)).not.toContain('example.com');
-    const newCount = pool().filter((p) => p.newToDivision || p.name === 'Jon Testkid').length;
-    expect(screen.getByRole('button', { name: `New to AAA ${newCount}` })).toBeTruthy();
     expect(screen.getByText(/2 evaluated players aren’t enrolled this season/)).toBeTruthy();
     expect(screen.getByText('Name check')).toBeTruthy();
 
     // "Same player": Jonathan's evals come back under the enrollment name; the duplicate goes.
+    fireEvent.click(screen.getByRole('button', { name: /Review queue/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Check names (1)' }));
     const checks = screen.getByRole('region', { name: 'Name checks' });
     expect(checks.textContent).toContain('Jon Testkid (enrolled) — could be Jonathan Testkid');
@@ -539,6 +557,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     await waitFor(() => expect(pool()).toHaveLength(total - 1));
     expect(pool().find((p) => p.id === renamed.id)!.rawOverall).not.toBeNull();
     expect(screen.queryByRole('button', { name: /Check names/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
   });
   it('Check siblings after enrollment: same parent email or last name, Link and Not related; + Link siblings for misses (M)', async () => {
     let sheet: string[][] = [];
@@ -592,8 +611,7 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     expect(stored(a.id).siblingGroupId).toBeUndefined();
     await waitFor(() => expect(within(dialog).getByRole('status').textContent).toContain('Nothing left to check'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-    expect(screen.queryByRole('button', { name: /Check siblings/ })).toBeNull();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Siblings 2' })).toBeTruthy());
+    expect(screen.queryByRole('button', { name: /Review queue/ })).toBeNull();
 
     // + Link siblings: for kids the app can't find (different last names, no shared email).
     fireEvent.click(screen.getByRole('button', { name: '+ Link siblings' }));
@@ -607,7 +625,6 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Link siblings' })).toBeNull());
     expect(stored(e.id).siblingGroupId).toBeTruthy();
     expect(stored(f.id).siblingGroupId).toBe(stored(e.id).siblingGroupId);
-    expect(screen.getByRole('button', { name: 'Siblings 4' })).toBeTruthy();
   });
 
   it('Check siblings finds same last names across eval sheets without enrollment (M)', () => {
@@ -619,7 +636,8 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
         fx.players[5].evalSeasonId = '2026_FALL';
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Check siblings (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: /Review queue/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Check siblings (1)' })[0]);
     const dialog = screen.getByRole('dialog', { name: 'Check siblings' });
     expect(within(dialog).getByRole('group', { name: 'Avery Quillon, Blake Quillon' })).toBeTruthy();
   });
@@ -651,5 +669,57 @@ describe('PlayerDetailsScreen (D10, D11, D13, D18, D20)', () => {
     const round = backend.draftSnapshot(MOCK_AAA_ID).derived!.pool.find((p) => p.id === a.id)!.fullPoolProjectedRound;
     expect(shown(`r${round} catcher power 5`)).toEqual([a.name]);
     expect(shown(`round ${round + 1} glasses`)).toEqual([]);
+  });
+
+  it('review drawer: falls back to Coach flags after resolving the last name check, and shows errors inside the drawer', async () => {
+    const { backend } = renderDetails({
+      mutate: (f) => {
+        for (const p of f.players) p.enrolled = true;
+        const [evaluated, flagged] = f.players;
+        evaluated.name = 'Jonathan Testkid';
+        evaluated.enrolled = false;
+        f.players.push({
+          ...evaluated,
+          id: 'jon-enrolled',
+          name: 'Jon Testkid',
+          enrolled: true,
+          scoreSource: ENROLLMENT_SOURCE,
+          powerH: null,
+          contactH: null,
+          infieldF: null,
+          outfieldF: null,
+          accuracyT: null,
+          powerT: null,
+          speedB: null,
+          aggrB: null,
+          speedP: null,
+          strikesP: null,
+          pitcherStatus: '',
+          newToDivision: true,
+        });
+        f.suggestions = [
+          { id: 'flag-keep', playerId: flagged.id, suggestedRound: 1, note: 'Keep visible', coachEmail: MOCK_COACH, status: 'open', at: NOW },
+        ];
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Review queue/ }));
+    const drawer = screen.getByRole('dialog', { name: 'Review queue' });
+
+    // Switch to Check names and resolve the only one: pane should fall back to Coach flags (not go blank).
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Check names (1)' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Different players' }));
+    await waitFor(() => expect(within(drawer).queryByRole('button', { name: /Check names/ })).toBeNull());
+    expect(within(drawer).getByRole('region', { name: 'Most-Flagged Inbox' })).toBeTruthy();
+
+    // If a save fails while the drawer is open, the error renders inside the drawer (not hidden behind it).
+    backend.division(MOCK_AAA_ID)!.suggestions = [];
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Resolve' }));
+    expect(await within(drawer).findByRole('alert')).toBeTruthy();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Dismiss error' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close drawer' }));
+    expect(screen.queryByRole('dialog', { name: 'Review queue' })).toBeNull();
   });
 });
