@@ -39,7 +39,7 @@ export function AvailablePlayersPanel({
   onSelectPlayer,
   onOpenPlayerDetails,
 }: AvailablePlayersPanelProps) {
-  const [viewMode, setViewMode] = useState<'cards' | 'list'>('cards');
+  const [viewMode, setViewMode] = useState<'cards' | 'list'>('list');
   const [query, setQuery] = useState('');
 
   const siblingLookup = useMemo(() => {
@@ -408,7 +408,12 @@ export function AvailablePlayersPanel({
                 display: 'grid',
                 gridTemplateColumns: `minmax(0, 1fr) 38px repeat(${statColsCount}, 24px)`,
                 gap: 4,
-                padding: '0 9px 2px',
+                padding: '4px 9px 4px',
+                margin: '-8px -8px 0',
+                position: 'sticky',
+                top: -8,
+                zIndex: 1,
+                background: BRAND.poolBg,
                 fontSize: 8,
                 textTransform: 'uppercase',
                 color: '#64748B',
@@ -457,12 +462,9 @@ export function AvailablePlayersPanel({
                   <span style={{ textAlign: 'left', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
                     <span
                       style={{
-                        fontSize: 11,
-                        fontWeight: 900,
-                        textTransform: 'uppercase',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
+                        fontSize: 13,
+                        fontWeight: 600,
+                        overflowWrap: 'anywhere',
                       }}
                     >
                       {player.name}
@@ -470,7 +472,7 @@ export function AvailablePlayersPanel({
                     <span
                       style={{
                         fontSize: 9,
-                        fontWeight: 800,
+                        fontWeight: 400,
                         color: hasOut ? BRAND.warnRedBright : BRAND.okEmerald,
                       }}
                     >
@@ -480,7 +482,7 @@ export function AvailablePlayersPanel({
                       </span>
                     </span>
                   </span>
-                  <span style={{ fontSize: 12, fontWeight: 900, color: BRAND.coachBlue }}>{overallText}</span>
+                  <span style={{ fontSize: 12, fontWeight: 400, color: BRAND.coachBlue }}>{overallText}</span>
                   {stats.map((s) => (
                     <span key={s.label} style={{ fontSize: 11, color: s.color }}>
                       {s.short}
