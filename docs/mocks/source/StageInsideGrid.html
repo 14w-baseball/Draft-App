@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stage Inside the Grid — Current Colors</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; padding: 0; }
+    body { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    @keyframes livePulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
+      50% { box-shadow: 0 0 0 5px rgba(22, 163, 74, 0); }
+    }
+    .live-dot { animation: livePulse 1.8s ease-in-out infinite; }
+
+    @keyframes diamondHalo {
+      0%, 100% { transform: rotate(45deg) scale(1.22); opacity: 0.5; }
+      50% { transform: rotate(45deg) scale(1.62); opacity: 0; }
+    }
+    .diamond-halo {
+      position: absolute;
+      inset: 0;
+      border-radius: 3.5px;
+      pointer-events: none;
+      animation: diamondHalo 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .live-dot, .diamond-halo { animation: none; }
+    }
+
+    .thin-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.28); border-radius: 999px; }
+    .thin-scroll::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.48); }
+
+    .ui-btn { transition: filter 0.12s ease; cursor: pointer; }
+    .ui-btn:hover:not(:disabled) { filter: brightness(0.96); }
+
+    .stage-item { transition: border-color 0.1s ease, box-shadow 0.1s ease, background-color 0.1s ease; }
+    .stage-item:hover { border-color: #1F3A68 !important; }
+    .stage-item.is-oc:hover { border-color: #16A34A !important; }
+
+    /* Linked column highlight using exact BRAND.navyRow / BRAND.navyHighlight */
+    .grid-cell { transition: background-color 0.08s ease; }
+    .grid-cell.is-linked { background-color: #EEF3FA !important; }
+    .grid-hdr.is-linked { background-color: #E1E9F6 !important; }
+    .grid-hdr.is-oc-hdr.is-linked { background-color: #15803D !important; }
+
+    .round-btn { transition: background-color 0.08s ease, color 0.08s ease; cursor: pointer; }
+    .round-btn:hover { background-color: #E5E7EB !important; color: #12161C !important; }
+    .round-btn.is-live:hover { background-color: #15803D !important; color: #FFFFFF !important; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased flex flex-col h-full overflow-hidden">
+
+  <!-- Concept Switcher Bar (Host-themed) -->
+  <header class="shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 py-2 flex flex-col gap-1.5">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 max-w-full" id="concept-tabs" role="tablist" aria-label="Stage inside variations"></div>
+      <div class="flex items-center gap-2 shrink-0 text-xs">
+        <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--background)] p-0.5" role="group" aria-label="Role view">
+          <button id="role-comm" type="button" class="px-2 py-1 rounded-md font-semibold transition-colors">Commissioner</button>
+          <button id="role-coach" type="button" class="px-2 py-1 rounded-md font-semibold transition-colors">Coach view</button>
+        </div>
+        <button id="btn-sim-pick" type="button" class="px-2.5 py-1.5 rounded-lg font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition-opacity cursor-pointer">
+          Simulate pick
+        </button>
+        <button id="btn-reset" type="button" class="px-2 py-1.5 rounded-lg font-medium border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors cursor-pointer">
+          Reset
+        </button>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--muted-foreground)]" id="concept-meta"></div>
+  </header>
+
+  <!-- Live Preview Frame -->
+  <main id="preview-root" class="flex-1 min-h-0 overflow-hidden relative"></main>
+
+  <!-- Player Details / Draft Confirm Modal -->
+  <div id="modal-root" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4" style="background: rgba(18, 22, 28, 0.45);"></div>
+
+  <script>
+    // ---------- Exact Current Brand Tokens (src/v2/ui/shared/theme.ts + PR #64) ----------
+    const BRAND = {
+      navy: '#1F3A68',
+      navyDark: '#152A4D',
+      navySoft: '#EEF3FA',
+      navyHighlight: '#E1E9F6',
+      navyRow: '#F4F7FC',
+      navyTint: '#F5F8FC',
+      redAccent: '#B22234',
+      green: '#16A34A',
+      greenSoft: '#DCFCE7',
+      liveRoundBg: '#E8F7EC', // PR #64
+      coachKidBg: '#EEF3FF',
+      okEmerald: '#047857',
+      okBg: '#ECFDF5',
+      warnRed: '#B91C1C',
+      warnRedBright: '#DC2626',
+      warnRedBg: '#FEF2F2',
+      warnRedBorder: '#FEE2E2',
+      coachBlue: '#1D4ED8',
+      practiceBrown: '#7A3A00',
+      pageBg: '#F5F6F8',
+      surface: '#FFFFFF',
+      surfaceMuted: '#F9FAFB',
+      headerRowGrey: '#E5E7EB',
+      border: '#E2E5EA',
+      borderStrong: '#C9CED6',
+      ink: '#12161C',
+      inkMuted: '#4B5563',
+      inkSubtle: '#6B7280',
+      poolBg: '#EAF0F7',
+      poolBorder: '#D3DDEA',
+    };
+
+    const TEAMS = [
+      { id: 't1',  num: 1,  day: 'FRI', coaches: ['Subramanian', 'Jones'] },
+      { id: 't2',  num: 2,  day: 'MON', coaches: ['Rivera', 'Chen'] },
+      { id: 't3',  num: 3,  day: 'TUE', coaches: ['Lee', 'Okafor'] },
+      { id: 't4',  num: 4,  day: 'WED', coaches: ['Patel'] },
+      { id: 't5',  num: 5,  day: 'THU', coaches: ['Nguyen', 'Brooks'] },
+      { id: 't6',  num: 6,  day: 'MON', coaches: ['Garcia'] },
+      { id: 't7',  num: 7,  day: 'TUE', coaches: ['Kim', 'Shah'] },
+      { id: 't8',  num: 8,  day: 'WED', coaches: ['Cohen'] },
+      { id: 't9',  num: 9,  day: 'THU', coaches: ['Lopez', 'Diaz'] },
+      { id: 't10', num: 10, day: 'FRI', coaches: ['Murphy', 'Ali'] },
+      { id: 't11', num: 11, day: 'SAT', coaches: ['Walsh'] },
+      { id: 't12', num: 12, day: 'SAT', coaches: ['Ortiz', 'Green'] },
+    ];
+    const TOTAL_ROUNDS = 11;
+    const COACH_VIEW_TEAM_ID = 't3';
+    const R3_ORDER = ['t6', 't7', 't1', 't4', 't12', 't11', 't3', 't9', 't5', 't10'];
+
+    const INITIAL_BOARD = {
+      '1-t1':  { name: 'Lucas Wright', source: 'pick' },
+      '1-t2':  { name: 'Jack Harper', source: 'pick' },
+      '1-t3':  { name: 'Owen Lewis', source: 'pick' },
+      '1-t4':  { name: 'Ella Foster', source: 'pick' },
+      '1-t5':  { name: 'Ben Carter', source: 'pick' },
+      '1-t6':  { name: 'Ivy Garcia', source: 'pre_draft' },
+      '1-t7':  { name: 'Nora Grant', source: 'pick' },
+      '1-t8':  { name: 'Kai Bennett', source: 'pick' },
+      '1-t9':  { name: 'Liam Ortiz', source: 'pick' },
+      '1-t10': { name: 'Emma Jacobs', source: 'pick' },
+      '1-t11': { name: 'Noah Shaw', source: 'pick' },
+      '1-t12': { name: 'Grace Park', source: 'pick' },
+
+      '2-t1':  { name: 'Ada Vance', source: 'pick' },
+      '2-t2':  { name: 'Leah Quinn', source: 'pick' },
+      '2-t3':  { name: 'Aria Miller', source: 'pick' },
+      '2-t4':  { name: 'Finn Abbott', source: 'pick', conflict: 'WED' },
+      '2-t5':  { name: 'Ruby Dunn', source: 'pick' },
+      '2-t6':  { name: 'Sam Keller', source: 'pick' },
+      '2-t7':  { name: 'Theo Jensen', source: 'pick' },
+      '2-t8':  { name: 'Cole Turner', source: 'pick' },
+      '2-t9':  { name: 'Ezra Moreno', source: 'pick' },
+      '2-t10': { name: 'Maya Ellis', source: 'pick' },
+      '2-t11': { name: 'Jude Walsh', source: 'pre_draft' },
+      '2-t12': { name: 'Lily Rossi', source: 'pick' },
+
+      '3-t2':  { name: 'Mateo Rivera', source: 'pre_draft' },
+      '3-t6':  { name: 'June Kim', source: 'pick' },
+      '3-t7':  { name: 'Hugo Fischer', source: 'pick' },
+      '3-t8':  { name: 'Chloe Cohen', source: 'pre_draft' },
+
+      '4-t1':  { name: 'Priya Subramanian', source: 'pre_draft' },
+      '4-t12': { name: 'Milo Green', source: 'pre_draft' },
+      '5-t9':  { name: 'Diego Lopez', source: 'pre_draft' },
+      '6-t3':  { name: 'Kobe Okafor', source: 'pre_draft' },
+      '7-t5':  { name: 'Clara Brooks', source: 'pre_draft' },
+      '8-t10': { name: 'Zayd Ali', source: 'pre_draft' },
+    };
+
+    const INITIAL_POOL = [
+      { id: 'p27', rank: 27, projR: 3, name: 'Max Reynolds',  out: [],      ovr: '3.12', hit: '4', fld: '3', thr: '3', run: '3', pit: '4', c: false, isNew: false, sib: 'SIB → TESS R. R5' },
+      { id: 'p28', rank: 28, projR: 3, name: 'Omar Delgado',  out: ['FRI'], ovr: '3.08', hit: '3', fld: '5', thr: '4', run: '3', pit: '—', c: true,  isNew: false, sib: null },
+      { id: 'p29', rank: 29, projR: 3, name: 'Zara Patel',    out: [],      ovr: '3.05', hit: '3', fld: '3', thr: '3', run: '4', pit: '5', c: false, isNew: true,  sib: null },
+      { id: 'p30', rank: 30, projR: 3, name: 'Ian Gallagher', out: ['TUE'], ovr: '3.02', hit: '4', fld: '3', thr: '3', run: '5', pit: '2', c: false, isNew: false, sib: null },
+      { id: 'p31', rank: 31, projR: 3, name: 'Rosa Morales',  out: [],      ovr: '2.99', hit: '3', fld: '3', thr: '4', run: '3', pit: '3', c: false, isNew: true,  sib: null },
+      { id: 'p32', rank: 32, projR: 3, name: 'Wes Thornton',  out: ['MON'], ovr: '2.92', hit: '3', fld: '4', thr: '3', run: '3', pit: '2', c: false, isNew: false, sib: null },
+      { id: 'p33', rank: 33, projR: 4, name: 'Cleo Barker',   out: [],      ovr: '2.88', hit: '3', fld: '3', thr: '3', run: '3', pit: '—', c: true,  isNew: false, sib: null },
+      { id: 'p34', rank: 34, projR: 4, name: 'Drew Navarro',  out: ['SAT'], ovr: '2.85', hit: '2', fld: '3', thr: '3', run: '3', pit: '4', c: false, isNew: false, sib: null },
+      { id: 'p35', rank: 35, projR: 4, name: 'Tessa Sato',    out: ['WED'], ovr: '2.81', hit: '3', fld: '3', thr: '2', run: '4', pit: '3', c: false, isNew: false, sib: null },
+      { id: 'p36', rank: 36, projR: 4, name: 'Eli Kowalski',  out: [],      ovr: '2.79', hit: '4', fld: '2', thr: '3', run: '3', pit: '—', c: false, isNew: true,  sib: null },
+      { id: 'p37', rank: 37, projR: 4, name: 'Nina Ibarra',   out: ['FRI'], ovr: '2.74', hit: '3', fld: '4', thr: '3', run: '2', pit: '3', c: false, isNew: false, sib: null },
+      { id: 'p38', rank: 38, projR: 4, name: 'Caleb Weber',   out: ['THU'], ovr: '2.71', hit: '3', fld: '3', thr: '4', run: '3', pit: '2', c: true,  isNew: false, sib: null },
+      { id: 'p39', rank: 39, projR: 4, name: 'Hazel Xu',      out: [],      ovr: '2.68', hit: '2', fld: '4', thr: '3', run: '4', pit: '—', c: false, isNew: false, sib: 'SIB → MILO X. R8' },
+      { id: 'p40', rank: 40, projR: 4, name: 'Rowan Hughes',  out: [],      ovr: '2.64', hit: '3', fld: '2', thr: '3', run: '3', pit: '4', c: false, isNew: false, sib: null },
+      { id: 'p41', rank: 41, projR: 4, name: 'Amara Vance',   out: ['SAT'], ovr: '2.60', hit: '2', fld: '3', thr: '3', run: '3', pit: '2', c: false, isNew: true,  sib: null },
+    ];
+
+    const CONCEPTS = [
+      {
+        id: 'refined',
+        label: '1 · Refined (Recommended)',
+        tagline: 'Exact current palette — tight 2-line team header, calm At Bat / On Deck / In Hole bar, R3 pulled open in #E8F7EC',
+        note: 'Zero extra colors · Click any R1–R11 label to pull it open (or click R3 again to collapse back to a normal row) · Hover a Stage card to trace its column.',
+      },
+      {
+        id: 'minimal',
+        label: '2 · Ultra-Minimal (No Top Bar)',
+        tagline: 'Removes the duplicate top status strip — the pulled-open Stage IS the scoreboard, giving all 11 rounds maximum height',
+        note: 'No boxes-inside-boxes: clean white pick strip inside #E8F7EC with only the solid green At Bat card elevated · Full-height player panel.',
+      },
+      {
+        id: 'classic',
+        label: '3 · Classic 3-Row Header',
+        tagline: 'Minimal change from today’s app — keeps the exact 3-row header (Practice / Team N / Coaches) + navy AppShell',
+        note: 'Same colors & header coaches already know · Simply opens the active round in place as a clean pick-order stage with diamond markers.',
+      },
+    ];
+
+    let state = {
+      concept: 'refined',
+      role: 'commissioner',
+      poolView: 'cards',
+      search: '',
+      board: cloneBoard(INITIAL_BOARD),
+      pool: INITIAL_POOL.map(p => ({ ...p })),
+      history: [],
+      modalPlayerId: null,
+      expandedRound: 3, // number or null (collapsed)
+    };
+
+    function cloneBoard(b) {
+      const out = {};
+      for (const k of Object.keys(b)) out[k] = { ...b[k] };
+      return out;
+    }
+    function getTeam(id) { return TEAMS.find(t => t.id === id); }
+    function coachShort(t) { return t.coaches.join('/'); }
+    function getUpcoming() { return R3_ORDER.filter(tid => !state.board[`3-${tid}`]); }
+    function getOnClock() { const u = getUpcoming(); return u.length ? getTeam(u[0]) : null; }
+    function getPickNum(tid) { const i = R3_ORDER.indexOf(tid); return i >= 0 ? i + 1 : null; }
+    function getSittingOutR3() { return TEAMS.filter(t => !R3_ORDER.includes(t.id)); }
+    function getConflictDay() {
+      if (state.role === 'coach') return getTeam(COACH_VIEW_TEAM_ID).day;
+      const oc = getOnClock();
+      return oc ? oc.day : null;
+    }
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    function renderDiamond(label, opts = {}) {
+      const { size = 19, bg = BRAND.surface, fg = BRAND.navy, border = BRAND.navy, font = 9.5, pulse = false, radius = 3 } = opts;
+      return `
+        <span style="position:relative;display:inline-flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;flex-shrink:0;">
+          ${pulse ? `<span class="diamond-halo" style="border:2px solid #FFFFFF;border-radius:${radius}px;"></span>` : ''}
+          <span style="position:absolute;inset:0;transform:rotate(45deg);border-radius:${radius}px;background:${bg};border:${border === 'none' ? 'none' : `1.5px solid ${border}`};"></span>
+          <span class="tabular" style="position:relative;z-index:1;font-size:${font}px;font-weight:800;color:${fg};line-height:1;">${label}</span>
+        </span>`;
+    }
+
+    function renderDiamondPips() {
+      const oc = getOnClock();
+      return `<div style="display:flex;align-items:center;gap:4px;" aria-label="Round 3 progress">
+        ${R3_ORDER.map(tid => {
+          const filled = Boolean(state.board[`3-${tid}`]);
+          const active = oc && oc.id === tid;
+          const size = active ? 8 : 6;
+          return `<span title="${esc(coachShort(getTeam(tid)))}" style="width:${size}px;height:${size}px;transform:rotate(45deg);border-radius:1.5px;background:${active ? BRAND.green : filled ? BRAND.navy : 'transparent'};border:1.5px solid ${active ? BRAND.green : filled ? BRAND.navy : BRAND.borderStrong};display:inline-block;"></span>`;
+        }).join('')}
+      </div>`;
+    }
+
+    // ---------- Exact Current AppShell Chrome ----------
+    function renderAppShell(compact = false) {
+      const isComm = state.role === 'commissioner';
+      const canUndo = state.history.length > 0;
+      const btn = `font:inherit;font-size:12px;font-weight:600;height:28px;padding:0 10px;border-radius:8px;border:1.5px solid ${BRAND.borderStrong};background:${BRAND.surface};color:${BRAND.ink};white-space:nowrap;`;
+      return `
+        <div style="display:flex;align-items:center;gap:12px;padding:${compact ? '6px 16px' : '9px 16px'};background:${BRAND.navy};color:#FFFFFF;border-bottom:3px solid ${BRAND.redAccent};flex-shrink:0;">
+          <strong style="font-size:14px;">14th Ward Draft</strong>
+          <span style="font-size:12px;opacity:0.9;">${isComm ? 'Commissioner · AAA Spring' : 'Coach · AAA Spring · Team 3'}</span>
+          <span style="flex:1;"></span>
+          <span style="padding:3px 9px;border-radius:7px;border:1px solid rgba(255,255,255,0.45);font-size:12px;">Switch role</span>
+          <span style="padding:3px 9px;border-radius:7px;border:1px solid rgba(255,255,255,0.45);font-size:12px;">Sign out</span>
+        </div>
+        <div style="display:flex;align-items:flex-end;gap:4px;padding:4px 16px 0;border-bottom:1px solid ${BRAND.border};background:${BRAND.surface};flex-shrink:0;overflow-x:auto;">
+          ${isComm ? `<span style="padding:6px 12px;font-size:13px;font-weight:500;color:${BRAND.inkMuted};white-space:nowrap;">Teams &amp; coaches</span>` : ''}
+          <span style="padding:6px 12px;font-size:13px;font-weight:500;color:${BRAND.inkMuted};white-space:nowrap;">Player details</span>
+          <span style="padding:6px 12px;font-size:13px;font-weight:700;color:${BRAND.navy};border-bottom:3px solid ${BRAND.navy};white-space:nowrap;">Draft board</span>
+          ${isComm ? `
+            <div style="display:flex;align-items:center;gap:6px;align-self:center;margin-left:12px;padding-bottom:3px;">
+              <button type="button" data-action="undo" ${canUndo ? '' : 'disabled'} class="ui-btn" style="${btn}${canUndo ? '' : 'opacity:0.48;cursor:not-allowed;'}">↶ Undo last pick</button>
+              <button type="button" class="ui-btn" style="${btn}">Export</button>
+              <button type="button" class="ui-btn" style="${btn}">Team names</button>
+              <span style="font-size:12px;font-weight:600;color:${BRAND.navyDark};display:inline-flex;align-items:center;gap:5px;margin-left:2px;">
+                <span class="live-dot" style="width:7px;height:7px;border-radius:50%;background:${BRAND.green};display:inline-block;"></span> Live
+              </span>
+            </div>
+          ` : `
+            <span style="margin-left:auto;align-self:center;padding-bottom:4px;font-size:12px;font-weight:600;color:${BRAND.inkMuted};display:inline-flex;align-items:center;gap:5px;">
+              View only · <span class="live-dot" style="width:7px;height:7px;border-radius:50%;background:${BRAND.green};display:inline-block;"></span> Live
+            </span>
+          `}
+          ${isComm ? `<span style="flex:1;"></span><button type="button" class="ui-btn" style="${btn}margin-bottom:4px;">Pause draft</button>` : ''}
+        </div>`;
+    }
+
+    // ---------- Exact Right-Hand Available Players Panel (UNTOUCHED) ----------
+    function renderAvailablePlayersPanel() {
+      const refDay = getConflictDay();
+      const q = state.search.trim().toLowerCase();
+      const filtered = state.pool.filter(p => {
+        if (!q) return true;
+        if (q === 'new') return p.isNew;
+        if (q === 'catcher') return p.c;
+        if (q === 'pitcher') return p.pit !== '—';
+        if (['mon','tue','wed','thu','fri','sat','sun'].includes(q)) return p.out.some(d => d.toLowerCase() === q);
+        return p.name.toLowerCase().includes(q) || p.out.some(d => d.toLowerCase().includes(q));
+      });
+      const readOnly = state.role === 'coach';
+
+      const cardsHtml = filtered.length === 0
+        ? `<div style="padding:24px;text-align:center;font-size:13px;color:${BRAND.inkSubtle};">${state.pool.length === 0 ? 'All players have been drafted.' : 'No players match that search.'}</div>`
+        : state.poolView === 'cards'
+          ? filtered.map(p => {
+              const hasConflict = refDay && p.out.includes(refDay);
+              const hasOut = p.out.length > 0;
+              const availLabel = hasOut ? p.out.join('/') : 'NONE';
+              const stats = [
+                { l: 'HIT', v: p.hit, c: '#1E293B' },
+                { l: 'FIELD', v: p.fld, c: '#1E293B' },
+                { l: 'THROW', v: p.thr, c: '#1E293B' },
+                { l: 'RUN', v: p.run, c: '#1E293B' },
+                { l: 'PITCH', v: p.pit, c: '#1E293B' },
+                { l: 'CATCH', v: p.c ? 'YES' : 'NO', c: p.c ? BRAND.okEmerald : '#1E293B' },
+              ];
+              return `
+                <button type="button" data-player-id="${p.id}" style="font:inherit;text-align:left;position:relative;width:100%;background:${BRAND.surface};border:1px solid ${hasConflict ? '#EF4444' : BRAND.poolBorder};border-radius:6px;box-shadow:${hasConflict ? '0 0 10px rgba(239,68,68,0.15)' : '0 1px 2px rgba(15,23,42,0.06)'};padding:7px 10px 6px;cursor:pointer;display:flex;flex-direction:column;gap:3px;color:#0F172A;">
+                  ${hasConflict ? `<span aria-hidden="true" style="position:absolute;top:-5px;right:-5px;width:16px;height:16px;border-radius:999px;background:${BRAND.warnRedBright};color:#FFFFFF;font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 4px rgba(0,0,0,0.2);">!</span>` : ''}
+                  <span style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;width:100%;">
+                    <span style="min-width:0;display:flex;flex-direction:column;gap:2px;">
+                      <span style="display:flex;align-items:center;gap:6px;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:-0.01em;color:${BRAND.coachBlue};">
+                        <span style="padding:0 4px;border-radius:2px;background:${hasOut ? BRAND.warnRedBg : BRAND.okBg};color:${hasOut ? BRAND.warnRedBright : BRAND.okEmerald};border:1px solid ${hasOut ? BRAND.warnRedBorder : BRAND.okBg};">${availLabel}</span>
+                        <span>#${p.rank} • R${p.projR}</span>
+                      </span>
+                      <span style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:-0.01em;line-height:1.15;">
+                        <span>${esc(p.name)}</span>
+                        ${p.isNew ? `<span style="background:#FFEDD5;color:#C2410C;font-size:8px;font-weight:800;padding:1px 4px;border-radius:3px;">NEW</span>` : ''}
+                        ${p.sib ? `<span style="background:#FCE7F3;color:#9D174D;font-size:8px;font-weight:800;padding:1px 4px;border-radius:3px;">${esc(p.sib)}</span>` : ''}
+                      </span>
+                    </span>
+                    <span style="font-size:12px;font-weight:900;color:${BRAND.coachBlue};letter-spacing:-0.02em;flex-shrink:0;">${p.ovr}</span>
+                  </span>
+                  <span style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid #F1F5F9;padding-top:3px;width:100%;">
+                    ${stats.map((s, i) => `
+                      <span style="display:flex;flex-direction:column;align-items:center;border-right:${i === 5 ? 'none' : '1px solid #F1F5F9'};">
+                        <span style="font-size:8px;font-weight:400;text-transform:uppercase;color:#64748B;line-height:1.1;">${s.l}</span>
+                        <span style="font-size:12px;font-weight:400;color:${s.c};line-height:1.15;">${s.v}</span>
+                      </span>
+                    `).join('')}
+                  </span>
+                </button>`;
+            }).join('')
+          : `
+            <div style="display:grid;grid-template-columns:minmax(0,1fr) 36px repeat(6,22px);gap:4px;padding:0 9px 2px;font-size:8px;text-transform:uppercase;color:#64748B;text-align:center;">
+              <span style="text-align:left;">Player</span><span>OVR</span><span>Hit</span><span>Fld</span><span>Thr</span><span>Run</span><span>Pit</span><span>C</span>
+            </div>
+            ${filtered.map(p => {
+              const hasConflict = refDay && p.out.includes(refDay);
+              const hasOut = p.out.length > 0;
+              return `
+                <button type="button" data-player-id="${p.id}" style="font:inherit;color:#0F172A;text-align:center;display:grid;grid-template-columns:minmax(0,1fr) 36px repeat(6,22px);gap:4px;align-items:center;padding:6px 8px;background:${BRAND.surface};border:1px solid ${hasConflict ? '#EF4444' : BRAND.poolBorder};border-radius:6px;cursor:pointer;width:100%;">
+                  <span style="text-align:left;min-width:0;display:flex;flex-direction:column;gap:1px;">
+                    <span style="font-size:11px;font-weight:900;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</span>
+                    <span style="font-size:9px;font-weight:800;color:${hasOut ? BRAND.warnRedBright : BRAND.okEmerald};">${hasOut ? p.out.join('/') : 'NONE'} <span style="color:${BRAND.coachBlue};">#${p.rank} • R${p.projR}</span></span>
+                  </span>
+                  <span style="font-size:12px;font-weight:900;color:${BRAND.coachBlue};">${p.ovr}</span>
+                  <span style="font-size:11px;">${p.hit}</span>
+                  <span style="font-size:11px;">${p.fld}</span>
+                  <span style="font-size:11px;">${p.thr}</span>
+                  <span style="font-size:11px;">${p.run}</span>
+                  <span style="font-size:11px;">${p.pit}</span>
+                  <span style="font-size:11px;color:${p.c ? BRAND.okEmerald : '#1E293B'};">${p.c ? 'Y' : 'N'}</span>
+                </button>`;
+            }).join('')}`;
+
+      const tBtn = (active) => `width:30px;height:28px;border:none;border-radius:6px;background:${active ? '#FFFFFF' : 'transparent'};color:${active ? BRAND.coachBlue : '#64748B'};box-shadow:${active ? '0 1px 2px rgba(15,23,42,0.15)' : 'none'};cursor:pointer;display:flex;align-items:center;justify-content:center;`;
+
+      return `
+        <section aria-label="Available players" style="width:360px;flex:0 0 360px;min-width:300px;min-height:0;background:${BRAND.poolBg};border:1px solid ${BRAND.poolBorder};border-radius:14px;display:flex;flex-direction:column;overflow:hidden;color:${BRAND.ink};">
+          <div style="padding:14px 16px 10px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid ${BRAND.poolBorder};">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span style="display:flex;flex-direction:column;gap:1px;">
+                <span style="font-size:16px;font-weight:700;color:${BRAND.ink};">Available players</span>
+                <span style="font-size:12px;color:${BRAND.inkMuted};">${readOnly ? `${state.pool.length} left · view only · click a player for details` : `${state.pool.length} left · click a player for details`}</span>
+              </span>
+              <div style="display:flex;align-items:center;gap:2px;background:#F1F5F9;border:1px solid #E2E8F0;border-radius:8px;padding:2px;flex-shrink:0;">
+                <button type="button" id="pool-cards-btn" title="Card view" style="${tBtn(state.poolView === 'cards')}">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+                </button>
+                <button type="button" id="pool-list-btn" title="List view" style="${tBtn(state.poolView === 'list')}">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>
+                </button>
+                <span style="width:1px;height:18px;background:#CBD5E1;margin:0 2px;"></span>
+                <button type="button" title="Open Player Details" style="${tBtn(false)}">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+                </button>
+              </div>
+            </div>
+            <input id="pool-search" type="search" value="${esc(state.search)}" placeholder="Search name, ‘pitcher’, ‘catcher’, ‘new’ or ‘mon’" style="font:inherit;font-size:13px;height:38px;padding:0 12px;border:1.5px solid ${BRAND.borderStrong};border-radius:10px;background:${BRAND.surface};color:${BRAND.ink};outline:none;width:100%;" />
+          </div>
+          <div id="pool-list" class="thin-scroll" style="flex:1;overflow-y:auto;padding:8px;background:${BRAND.poolBg};display:flex;flex-direction:column;gap:6px;">
+            ${cardsHtml}
+          </div>
+        </section>`;
+    }
+
+    // ---------- Inline Expanded Stage Band (100% Current Brand Colors) ----------
+    function renderInlineStage(round, variant) {
+      const oc = getOnClock();
+      const up = getUpcoming();
+      const isLive = round === 3;
+      const isCoach = state.role === 'coach';
+      const sitOut = isLive ? getSittingOutR3() : [];
+      const done = isLive ? R3_ORDER.length - up.length : TEAMS.filter(t => state.board[`${round}-${t.id}`]).length;
+      const total = isLive ? R3_ORDER.length : TEAMS.length;
+
+      const items = isLive
+        ? R3_ORDER.map((tid, idx) => ({ t: getTeam(tid), pickNum: idx + 1, entry: state.board[`3-${tid}`] }))
+        : TEAMS.map(t => ({ t, pickNum: null, entry: state.board[`${round}-${t.id}`] }));
+
+      const bandBg = isLive ? BRAND.liveRoundBg : BRAND.navyRow;
+      const bandBorder = isLive ? BRAND.green : BRAND.navy;
+
+      // Ultra-minimal uses a single white unified strip inside #E8F7EC (no boxes-in-boxes)
+      const isMinimal = variant === 'minimal';
+
+      const cardsHtml = items.map(({ t, pickNum, entry }, idx) => {
+        const isOC = isLive && oc && oc.id === t.id && !entry;
+        const isOnDeck = isLive && up.length > 1 && up[1] === t.id;
+        const isInHole = isLive && up.length > 2 && up[2] === t.id;
+        const isMine = isCoach && t.id === COACH_VIEW_TEAM_ID;
+        const isCK = entry && entry.source === 'pre_draft';
+
+        if (isMinimal) {
+          if (isOC) {
+            return `
+              <div data-link-team="${t.id}" class="stage-item is-oc" style="grid-column:span 2;background:${BRAND.green};color:#FFFFFF;border-radius:9px;padding:7px 12px;display:flex;align-items:center;gap:10px;min-width:0;">
+                ${renderDiamond(pickNum, { size: 22, bg: '#FFFFFF', fg: BRAND.green, border: 'none', font: 10.5, pulse: true })}
+                <div style="min-width:0;line-height:1.15;">
+                  <div style="font-size:9px;font-weight:800;letter-spacing:0.06em;opacity:0.92;">AT BAT · T${t.num} · ${t.day}</div>
+                  <div style="font-size:13.5px;font-weight:800;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(coachShort(t))}</div>
+                </div>
+              </div>`;
+          }
+          return `
+            <div data-link-team="${t.id}" class="stage-item" style="background:${isCK ? BRAND.coachKidBg : 'transparent'};border:1px solid ${entry?.conflict ? BRAND.warnRedBright : isMine ? BRAND.navy : 'transparent'};border-bottom:1px solid ${BRAND.border};border-radius:6px;padding:5px 8px;display:flex;align-items:center;gap:8px;min-width:0;">
+              ${pickNum !== null
+                ? renderDiamond(pickNum, { size: 17, bg: entry ? BRAND.navy : BRAND.surface, fg: entry ? '#FFFFFF' : BRAND.navy, border: entry ? 'none' : BRAND.borderStrong, font: 8.5, radius: 2.5 })
+                : `<span style="font-size:9.5px;font-weight:700;color:${BRAND.inkSubtle};width:18px;">T${t.num}</span>`}
+              <div style="min-width:0;line-height:1.15;">
+                <div style="font-size:11px;font-weight:${entry || isOnDeck ? '700' : '600'};color:${entry ? BRAND.ink : isOnDeck ? BRAND.navy : BRAND.inkMuted};${!entry ? 'text-transform:uppercase;' : ''}white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${entry ? esc(entry.name) : esc(coachShort(t))}</div>
+                <div style="font-size:9px;color:${BRAND.inkSubtle};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${entry ? esc(coachShort(t).toUpperCase()) : isOnDeck ? `On deck · ${t.day}` : isInHole ? `In hole · ${t.day}` : t.day}${isMine ? ' · You' : ''}</div>
+              </div>
+            </div>`;
+        }
+
+        // Crisp white cards on #E8F7EC (Refined & Classic)
+        if (isOC) {
+          return `
+            <div data-link-team="${t.id}" class="stage-item is-oc" style="grid-column:span 2;background:${BRAND.green};color:#FFFFFF;border:1.5px solid ${BRAND.green};border-radius:10px;padding:8px 13px;display:flex;align-items:center;gap:11px;min-width:0;box-shadow:0 2px 8px rgba(22,163,74,0.22);">
+              ${renderDiamond(pickNum, { size: 22, bg: '#FFFFFF', fg: BRAND.green, border: 'none', font: 10.5, pulse: true })}
+              <div style="min-width:0;line-height:1.15;">
+                <div style="font-size:9px;font-weight:800;letter-spacing:0.06em;opacity:0.92;">AT BAT · PICK ${pickNum}/${total} · ${t.day}</div>
+                <div style="font-size:14px;font-weight:800;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(coachShort(t))}</div>
+              </div>
+            </div>`;
+        }
+
+        if (entry) {
+          return `
+            <div data-link-team="${t.id}" class="stage-item" style="background:${isCK ? BRAND.coachKidBg : BRAND.surface};border:1px solid ${entry.conflict ? BRAND.warnRedBright : isMine ? BRAND.navy : BRAND.border};border-radius:9px;padding:6px 10px;display:flex;align-items:center;gap:8px;min-width:0;">
+              ${pickNum !== null
+                ? renderDiamond(pickNum, { size: 18, bg: BRAND.navy, fg: '#FFFFFF', border: 'none', font: 8.5, radius: 2.5 })
+                : `<span style="font-size:9.5px;font-weight:700;color:${BRAND.inkSubtle};flex-shrink:0;">T${t.num}</span>`}
+              <div style="min-width:0;line-height:1.15;">
+                <div style="font-size:11.5px;font-weight:700;color:${BRAND.ink};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(entry.name)}</div>
+                <div style="font-size:9px;font-weight:600;color:${BRAND.inkSubtle};text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(coachShort(t))}${isMine ? ' · YOU' : ''}</div>
+              </div>
+            </div>`;
+        }
+
+        return `
+          <div data-link-team="${t.id}" class="stage-item" style="background:${BRAND.surface};border:1px ${isOnDeck ? `solid ${BRAND.navy}` : `dashed ${BRAND.borderStrong}`};border-radius:9px;padding:6px 10px;display:flex;align-items:center;gap:8px;min-width:0;">
+            ${pickNum !== null
+              ? renderDiamond(pickNum, { size: 18, bg: BRAND.surface, fg: BRAND.navy, border: isOnDeck ? BRAND.navy : BRAND.borderStrong, font: 8.5, radius: 2.5 })
+              : `<span style="font-size:9.5px;font-weight:600;color:${BRAND.inkSubtle};flex-shrink:0;">T${t.num}</span>`}
+            <div style="min-width:0;line-height:1.15;">
+              <div style="font-size:11px;font-weight:${isOnDeck ? '700' : '600'};color:${isOnDeck ? BRAND.navy : BRAND.inkMuted};text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(coachShort(t))}</div>
+              <div style="font-size:9px;color:${BRAND.inkSubtle};">${isOnDeck ? `On deck · ${t.day}` : isInHole ? `In hole · ${t.day}` : `T${t.num} · ${t.day}`}</div>
+            </div>
+          </div>`;
+      }).join('');
+
+      return `
+        <div style="display:flex;background:${bandBg};border-top:2px solid ${bandBorder};border-bottom:2px solid ${bandBorder};flex-shrink:0;">
+          <!-- Left Round Spine (click to collapse) -->
+          <button type="button" data-toggle-round="${round}" title="Collapse Round ${round}" class="round-btn ${isLive ? 'is-live' : ''}" style="width:44px;flex:0 0 44px;border:none;background:${bandBorder};color:#FFFFFF;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;font-size:12px;">
+            <span>R${round}</span>
+            <span style="font-size:8px;font-weight:700;opacity:0.9;">${isLive ? 'LIVE' : 'OPEN'}</span>
+          </button>
+
+          <!-- Stage Body -->
+          <div style="flex:1;min-width:0;padding:10px 14px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span style="font-size:11px;font-weight:800;color:${BRAND.navyDark};letter-spacing:0.03em;text-transform:uppercase;">
+                  Round ${round} ${isLive ? `· Pick order (${done}/${total})` : round < 3 ? '· Completed' : '· Upcoming'}
+                </span>
+                ${isLive ? renderDiamondPips() : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                ${sitOut.length ? `<span style="font-size:10.5px;font-weight:600;color:${BRAND.navyDark};background:${BRAND.coachKidBg};border:1px solid #D3DDEA;padding:2px 8px;border-radius:999px;">Sitting out: ${sitOut.map(t => `${esc(state.board[`3-${t.id}`].name)} (${esc(coachShort(t))})`).join(' · ')}</span>` : ''}
+                ${!isLive ? `<button type="button" data-toggle-round="3" style="border:1px solid ${BRAND.green};background:${BRAND.surface};color:${BRAND.green};border-radius:999px;padding:2px 9px;font-size:10px;font-weight:700;cursor:pointer;">↩ Live R3</button>` : ''}
+                <button type="button" data-toggle-round="${round}" style="border:1px solid ${BRAND.borderStrong};background:${BRAND.surface};color:${BRAND.inkMuted};border-radius:6px;padding:2px 7px;font-size:10px;font-weight:600;cursor:pointer;">Collapse</button>
+              </div>
+            </div>
+
+            <div style="${isMinimal ? `background:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:10px;padding:6px;` : ''}display:grid;grid-template-columns:repeat(auto-fill, minmax(146px, 1fr));gap:6px;">
+              ${cardsHtml}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    // ---------- Shared Grid Renderer ----------
+    function renderGrid(variant) {
+      const oc = getOnClock();
+      const isCoach = state.role === 'coach';
+      const isClassic = variant === 'classic';
+      const colTpl = `44px repeat(${TEAMS.length}, minmax(76px, 1fr))`;
+
+      const headerHtml = isClassic
+        ? `
+          <div style="display:grid;grid-template-columns:${colTpl};background:${BRAND.surfaceMuted};border-bottom:1px solid #D5D9E0;flex-shrink:0;">
+            <span></span>
+            ${TEAMS.map(t => `<span class="grid-hdr" data-grid-team="${t.id}" style="padding:4px;border-left:1px solid ${BRAND.border};background:${isCoach && t.id === COACH_VIEW_TEAM_ID ? BRAND.navyHighlight : 'transparent'};display:flex;flex-direction:column;align-items:center;line-height:1.15;"><span style="font-size:9px;color:${BRAND.inkSubtle};">Practice</span><span style="font-size:11px;font-weight:700;color:${BRAND.practiceBrown};">${t.day}</span></span>`).join('')}
+          </div>
+          <div style="display:grid;grid-template-columns:${colTpl};background:${BRAND.surfaceMuted};border-bottom:1px solid #D5D9E0;flex-shrink:0;">
+            <span></span>
+            ${TEAMS.map(t => `<span class="grid-hdr" data-grid-team="${t.id}" style="padding:4px;border-left:1px solid ${BRAND.border};background:${isCoach && t.id === COACH_VIEW_TEAM_ID ? BRAND.navyHighlight : 'transparent'};text-align:center;font-size:11px;font-weight:600;color:#374151;">Team ${t.num}</span>`).join('')}
+          </div>
+          <div style="display:grid;grid-template-columns:${colTpl};background:${BRAND.headerRowGrey};border-bottom:2px solid #9CA3AF;flex-shrink:0;">
+            <span></span>
+            ${TEAMS.map(t => {
+              const isOC = oc && oc.id === t.id;
+              return `<span class="grid-hdr ${isOC ? 'is-oc-hdr' : ''}" data-grid-team="${t.id}" style="padding:3px 4px;min-height:36px;border-left:1px solid #BFC5CE;background:${isOC ? BRAND.green : (isCoach && t.id === COACH_VIEW_TEAM_ID ? BRAND.navyHighlight : 'transparent')};color:${isOC ? '#FFFFFF' : BRAND.coachBlue};display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;font-weight:700;line-height:1.2;text-align:center;overflow:hidden;">${t.coaches.map(c => `<span style="max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase;">${esc(c)}</span>`).join('')}</span>`;
+            }).join('')}
+          </div>
+        `
+        : `
+          <!-- Clean 2-line header using exact BRAND colors (no rainbow) -->
+          <div style="display:grid;grid-template-columns:${colTpl};background:${BRAND.surfaceMuted};border-bottom:1.5px solid ${BRAND.borderStrong};flex-shrink:0;position:sticky;top:0;z-index:5;">
+            <span style="border-right:1px solid ${BRAND.border};display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:${BRAND.inkSubtle};">RD</span>
+            ${TEAMS.map(t => {
+              const isOC = oc && oc.id === t.id;
+              const isMine = isCoach && t.id === COACH_VIEW_TEAM_ID;
+              return `
+                <div class="grid-hdr ${isOC ? 'is-oc-hdr' : ''}" data-grid-team="${t.id}" style="padding:6px 4px 5px;border-left:1px solid ${BRAND.border};background:${isOC ? BRAND.green : isMine ? BRAND.navyHighlight : 'transparent'};display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;">
+                  <span style="font-size:9.5px;font-weight:700;color:${isOC ? 'rgba(255,255,255,0.9)' : BRAND.inkSubtle};">T${t.num} · <span style="color:${isOC ? '#FFFFFF' : BRAND.practiceBrown};">${t.day}</span></span>
+                  <div style="width:100%;text-align:center;font-size:10.5px;font-weight:700;line-height:1.15;color:${isOC ? '#FFFFFF' : BRAND.navy};min-height:24px;display:flex;flex-direction:column;justify-content:center;">
+                    ${t.coaches.map(c => `<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase;display:block;">${esc(c)}</span>`).join('')}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        `;
+
+      const rowsHtml = Array.from({ length: TOTAL_ROUNDS }, (_, i) => i + 1).map(r => {
+        if (state.expandedRound === r) {
+          return renderInlineStage(r, variant);
+        }
+        const isLive = r === 3 && oc !== null;
+        return `
+          <div style="display:grid;grid-template-columns:${colTpl};border-bottom:1px solid ${BRAND.border};background:${isLive ? BRAND.liveRoundBg : (r % 2 === 0 && !isClassic ? BRAND.surfaceMuted : BRAND.surface)};flex:1 1 0;min-height:26px;">
+            <button type="button" data-toggle-round="${r}" title="Pull Round ${r} open" class="round-btn ${isLive ? 'is-live' : ''}" style="border:none;border-right:1px solid ${BRAND.border};background:${isLive ? BRAND.green : 'transparent'};color:${isLive ? '#FFFFFF' : BRAND.ink};font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;">
+              R${r}
+            </button>
+            ${TEAMS.map(t => {
+              const e = state.board[`${r}-${t.id}`];
+              const isOC = isLive && !e && oc && oc.id === t.id;
+              const isCK = e && e.source === 'pre_draft';
+              const rPick = isLive && !isCK ? getPickNum(t.id) : null;
+              const hasConf = e && e.conflict;
+              const isMine = isCoach && t.id === COACH_VIEW_TEAM_ID;
+              const bg = isOC ? BRAND.greenSoft : isCK ? BRAND.coachKidBg : isMine ? BRAND.navyTint : 'transparent';
+              return `
+                <span class="grid-cell" data-grid-team="${t.id}" style="position:relative;padding:2px 6px;display:flex;align-items:center;justify-content:${isOC || (!e && rPick) ? 'center' : 'flex-start'};border-left:1px solid ${BRAND.border};background:${bg};box-shadow:${isOC ? `inset 0 0 0 2px ${BRAND.green}` : hasConf ? `inset 0 0 0 2px ${BRAND.warnRedBright}` : 'none'};min-width:0;">
+                  ${isOC ? renderDiamond(rPick, { size: 17, bg: BRAND.green, fg: '#FFFFFF', border: 'none', font: 8.5, radius: 2.5 })
+                  : (!e && rPick) ? renderDiamond(rPick, { size: 16, bg: BRAND.surface, fg: BRAND.navy, border: BRAND.navy, font: 8.5, radius: 2.5 })
+                  : `
+                    ${e && rPick ? `<span style="position:absolute;top:3px;left:4px;display:inline-flex;align-items:center;justify-content:center;width:11px;height:11px;"><span style="position:absolute;inset:0;transform:rotate(45deg);border-radius:1.5px;background:${BRAND.navy};"></span><span class="tabular" style="position:relative;font-size:7px;font-weight:800;color:#fff;">${rPick}</span></span>` : ''}
+                    <span style="font-size:11px;font-weight:400;line-height:1.15;color:${BRAND.ink};padding-left:${e && rPick ? '12px' : '0'};overflow-wrap:break-word;word-break:normal;min-width:0;">${e ? esc(e.name) : ''}</span>
+                  `}
+                </span>`;
+            }).join('')}
+          </div>`;
+      }).join('');
+
+      return `
+        <div class="thin-scroll" style="flex:1;min-width:0;min-height:0;background:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:14px;overflow:auto;display:flex;flex-direction:column;">
+          <div style="min-width:${44 + TEAMS.length * 78}px;flex:1;display:flex;flex-direction:column;">
+            ${headerHtml}
+            <div style="flex:1;display:flex;flex-direction:column;">
+              ${rowsHtml}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    // ---------- Calm At Bat / On Deck / In Hole Bar (Exact Current Colors) ----------
+    function renderScoreboardBar() {
+      const oc = getOnClock();
+      const up = getUpcoming();
+      const onDeck = up.length > 1 ? getTeam(up[1]) : null;
+      const inHole = up.length > 2 ? getTeam(up[2]) : null;
+      const pickNum = oc ? getPickNum(oc.id) : R3_ORDER.length;
+
+      return `
+        <div style="flex-shrink:0;background:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:12px;padding:5px;display:flex;align-items:stretch;gap:6px;">
+          <div style="padding:4px 12px;display:flex;flex-direction:column;justify-content:center;gap:4px;border-right:1px solid ${BRAND.border};min-width:142px;">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;">
+              <span style="font-size:10px;font-weight:700;color:${BRAND.inkSubtle};letter-spacing:0.06em;">ROUND</span>
+              <span class="tabular" style="font-size:16px;font-weight:800;color:${BRAND.navy};line-height:1;">3 <span style="font-size:11px;font-weight:600;color:${BRAND.inkSubtle};">/ ${TOTAL_ROUNDS}</span></span>
+            </div>
+            ${renderDiamondPips()}
+          </div>
+
+          <div style="flex:1;min-width:0;display:grid;grid-template-columns:1.5fr 1fr 0.9fr;gap:6px;">
+            <div style="background:${BRAND.green};color:#FFFFFF;border-radius:8px;padding:5px 12px;display:flex;align-items:center;gap:9px;min-width:0;">
+              ${renderDiamond(oc ? pickNum : '✓', { size: 19, bg: '#FFFFFF', fg: BRAND.green, border: 'none', font: 9.5, radius: 2.5 })}
+              <div style="min-width:0;line-height:1.15;">
+                <span style="font-size:9px;font-weight:700;letter-spacing:0.06em;opacity:0.9;">AT BAT ${oc ? `· T${oc.num} · ${oc.day}` : ''}</span>
+                <div style="font-size:13px;font-weight:800;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${oc ? esc(coachShort(oc)) : 'Round 3 complete'}</div>
+              </div>
+            </div>
+            <div style="background:${BRAND.surfaceMuted};border:1px solid ${BRAND.border};border-radius:8px;padding:5px 10px;display:flex;flex-direction:column;justify-content:center;min-width:0;">
+              <span style="font-size:9px;font-weight:700;letter-spacing:0.05em;color:${BRAND.inkSubtle};">ON DECK ${onDeck ? `· #${pickNum + 1}` : ''}</span>
+              <span style="font-size:12px;font-weight:700;color:${BRAND.navy};text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${onDeck ? esc(coachShort(onDeck)) : 'Round 4 next'}</span>
+            </div>
+            <div style="background:${BRAND.surface};border:1px solid ${BRAND.border};border-radius:8px;padding:5px 10px;display:flex;flex-direction:column;justify-content:center;min-width:0;">
+              <span style="font-size:9px;font-weight:700;letter-spacing:0.05em;color:${BRAND.inkSubtle};">IN THE HOLE</span>
+              <span style="font-size:11.5px;font-weight:600;color:${BRAND.inkMuted};text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${inHole ? esc(coachShort(inHole)) : '—'}</span>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function renderVariant(variant) {
+      const showTopScoreboard = variant !== 'minimal';
+      return `
+        <div style="height:100%;display:flex;flex-direction:column;background:${BRAND.pageBg};color:${BRAND.ink};">
+          ${renderAppShell(variant === 'minimal')}
+          <div style="flex:1;min-height:0;padding:12px 16px;display:flex;gap:14px;">
+            <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px;">
+              ${showTopScoreboard ? renderScoreboardBar() : ''}
+              ${renderGrid(variant)}
+            </div>
+            ${renderAvailablePlayersPanel()}
+          </div>
+        </div>`;
+    }
+
+    // ---------- Actions & Modal ----------
+    function makePick(playerId) {
+      const oc = getOnClock();
+      if (!oc) return;
+      const idx = state.pool.findIndex(p => p.id === playerId);
+      if (idx === -1) return;
+      const [player] = state.pool.splice(idx, 1);
+      const slotKey = `3-${oc.id}`;
+      state.board[slotKey] = {
+        name: player.name,
+        source: 'pick',
+        conflict: player.out.includes(oc.day) ? oc.day : undefined,
+      };
+      state.history.push({ slotKey, player });
+      state.modalPlayerId = null;
+      render();
+    }
+    function undoPick() {
+      const last = state.history.pop();
+      if (!last) return;
+      delete state.board[last.slotKey];
+      state.pool.push(last.player);
+      state.pool.sort((a, b) => a.rank - b.rank);
+      render();
+    }
+    function simulatePick() {
+      const oc = getOnClock();
+      if (!oc || state.pool.length === 0) return;
+      const clean = state.pool.find(p => !p.out.includes(oc.day)) || state.pool[0];
+      makePick(clean.id);
+    }
+    function resetDraft() {
+      state.board = cloneBoard(INITIAL_BOARD);
+      state.pool = INITIAL_POOL.map(p => ({ ...p }));
+      state.history = [];
+      state.modalPlayerId = null;
+      state.expandedRound = 3;
+      render();
+    }
+
+    function renderModal() {
+      const root = document.getElementById('modal-root');
+      if (!state.modalPlayerId) { root.classList.add('hidden'); root.innerHTML = ''; return; }
+      const p = state.pool.find(x => x.id === state.modalPlayerId);
+      if (!p) { state.modalPlayerId = null; root.classList.add('hidden'); return; }
+      const oc = getOnClock();
+      const canDraft = state.role === 'commissioner' && oc !== null;
+      const conflict = oc && p.out.includes(oc.day);
+      root.classList.remove('hidden');
+      root.innerHTML = `
+        <div style="width:100%;max-width:400px;background:${BRAND.surface};color:${BRAND.ink};border-radius:16px;padding:20px 22px;box-shadow:0 20px 50px rgba(15,23,42,0.25);display:flex;flex-direction:column;gap:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+            <div>
+              <div style="font-size:11px;font-weight:800;color:${BRAND.coachBlue};">#${p.rank} · PROJECTED R${p.projR} · OVR ${p.ovr}</div>
+              <div style="font-size:20px;font-weight:900;text-transform:uppercase;line-height:1.15;margin-top:2px;">${esc(p.name)}</div>
+            </div>
+            <button type="button" id="modal-close" style="border:none;background:#F1F5F9;color:#475569;width:28px;height:28px;border-radius:8px;cursor:pointer;font-weight:700;">✕</button>
+          </div>
+          ${conflict ? `<div style="background:${BRAND.warnRedBg};border:1px solid ${BRAND.warnRedBorder};color:${BRAND.warnRed};border-radius:10px;padding:8px 12px;font-size:12px;font-weight:600;">⚠ Practice-day conflict: ${esc(p.name)} is unavailable on <strong>${oc.day}</strong> (${esc(coachShort(oc))}’s practice day).</div>` : ''}
+          <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;text-align:center;background:${BRAND.surfaceMuted};border:1px solid ${BRAND.border};border-radius:10px;padding:8px 4px;">
+            <div><div style="font-size:9px;color:${BRAND.inkSubtle};">HIT</div><strong style="font-size:14px;">${p.hit}</strong></div>
+            <div><div style="font-size:9px;color:${BRAND.inkSubtle};">FLD</div><strong style="font-size:14px;">${p.fld}</strong></div>
+            <div><div style="font-size:9px;color:${BRAND.inkSubtle};">THR</div><strong style="font-size:14px;">${p.thr}</strong></div>
+            <div><div style="font-size:9px;color:${BRAND.inkSubtle};">RUN</div><strong style="font-size:14px;">${p.run}</strong></div>
+            <div><div style="font-size:9px;color:${BRAND.inkSubtle};">PIT</div><strong style="font-size:14px;">${p.pit}</strong></div>
+            <div><div style="font-size:9px;color:${BRAND.inkSubtle};">CATCH</div><strong style="font-size:14px;color:${p.c ? BRAND.okEmerald : BRAND.ink};">${p.c ? 'YES' : 'NO'}</strong></div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+            <button type="button" id="modal-cancel" style="font:inherit;font-size:13px;font-weight:600;padding:8px 14px;border-radius:10px;border:1.5px solid ${BRAND.borderStrong};background:${BRAND.surface};color:${BRAND.ink};cursor:pointer;">Close</button>
+            ${canDraft ? `<button type="button" id="modal-draft" style="font:inherit;font-size:13px;font-weight:700;padding:8px 16px;border-radius:10px;border:none;background:${conflict ? BRAND.warnRed : BRAND.green};color:#FFFFFF;cursor:pointer;">${conflict ? 'Override & Draft' : 'Draft'} to ${esc(coachShort(oc))}</button>` : ''}
+          </div>
+        </div>`;
+      document.getElementById('modal-close').onclick = () => { state.modalPlayerId = null; renderModal(); };
+      document.getElementById('modal-cancel').onclick = () => { state.modalPlayerId = null; renderModal(); };
+      const dBtn = document.getElementById('modal-draft');
+      if (dBtn) dBtn.onclick = () => makePick(p.id);
+    }
+
+    function bindLinkedHover(root) {
+      const clear = () => root.querySelectorAll('.is-linked').forEach(el => el.classList.remove('is-linked'));
+      root.querySelectorAll('[data-link-team]').forEach(card => {
+        card.onmouseenter = () => {
+          clear();
+          const tid = card.dataset.linkTeam;
+          root.querySelectorAll(`[data-grid-team="${tid}"]`).forEach(el => el.classList.add('is-linked'));
+        };
+        card.onmouseleave = clear;
+      });
+    }
+
+    function render() {
+      const tabsEl = document.getElementById('concept-tabs');
+      tabsEl.innerHTML = CONCEPTS.map(c => {
+        const active = c.id === state.concept;
+        return `<button type="button" role="tab" aria-selected="${active}" data-concept="${c.id}" class="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${active ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--background)]'}">${esc(c.label)}</button>`;
+      }).join('');
+      tabsEl.querySelectorAll('button').forEach(btn => {
+        btn.onclick = () => { state.concept = btn.dataset.concept; render(); };
+      });
+
+      const rComm = document.getElementById('role-comm');
+      const rCoach = document.getElementById('role-coach');
+      rComm.className = `px-2 py-1 rounded-md font-semibold transition-colors cursor-pointer ${state.role === 'commissioner' ? 'bg-[var(--card)] text-[var(--foreground)] shadow-sm' : 'text-[var(--muted-foreground)]'}`;
+      rCoach.className = `px-2 py-1 rounded-md font-semibold transition-colors cursor-pointer ${state.role === 'coach' ? 'bg-[var(--card)] text-[var(--foreground)] shadow-sm' : 'text-[var(--muted-foreground)]'}`;
+
+      const simBtn = document.getElementById('btn-sim-pick');
+      const oc = getOnClock();
+      simBtn.disabled = !oc;
+      simBtn.style.opacity = oc ? '1' : '0.45';
+      simBtn.textContent = oc ? 'Simulate pick' : 'R3 done';
+
+      const ac = CONCEPTS.find(c => c.id === state.concept);
+      document.getElementById('concept-meta').innerHTML = `
+        <span class="font-semibold text-[var(--foreground)]">${esc(ac.tagline)}</span>
+        <span class="hidden lg:inline">—</span>
+        <span>${esc(ac.note)}</span>`;
+
+      const root = document.getElementById('preview-root');
+      root.innerHTML = renderVariant(state.concept);
+
+      // Pool handlers
+      const cBtn = document.getElementById('pool-cards-btn');
+      const lBtn = document.getElementById('pool-list-btn');
+      if (cBtn) cBtn.onclick = () => { state.poolView = 'cards'; render(); };
+      if (lBtn) lBtn.onclick = () => { state.poolView = 'list'; render(); };
+      const searchEl = document.getElementById('pool-search');
+      if (searchEl) {
+        searchEl.oninput = (ev) => {
+          state.search = ev.target.value;
+          const pos = ev.target.selectionStart;
+          render();
+          const next = document.getElementById('pool-search');
+          if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+        };
+      }
+      root.querySelectorAll('[data-player-id]').forEach(el => {
+        el.onclick = () => { state.modalPlayerId = el.dataset.playerId; renderModal(); };
+      });
+      root.querySelectorAll('[data-action="undo"]').forEach(el => { el.onclick = undoPick; });
+      root.querySelectorAll('[data-toggle-round]').forEach(el => {
+        el.onclick = () => {
+          const r = Number(el.dataset.toggleRound);
+          state.expandedRound = state.expandedRound === r ? null : r;
+          render();
+        };
+      });
+
+      bindLinkedHover(root);
+      renderModal();
+    }
+
+    document.getElementById('role-comm').onclick = () => { state.role = 'commissioner'; render(); };
+    document.getElementById('role-coach').onclick = () => { state.role = 'coach'; render(); };
+    document.getElementById('btn-sim-pick').onclick = simulatePick;
+    document.getElementById('btn-reset').onclick = resetDraft;
+    document.getElementById('modal-root').onclick = (ev) => {
+      if (ev.target.id === 'modal-root') { state.modalPlayerId = null; renderModal(); }
+    };
+
+    render();
+  </script>
+</body>
+</html>
