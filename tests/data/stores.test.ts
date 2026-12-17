@@ -13,32 +13,24 @@ import { createLeagueStore, LeagueStore } from '../../src/v2/state/firestore/lea
 import { MOCK_AAA_ID, MOCK_COACH, MOCK_COMMISSIONER, MOCK_SUPER_ADMIN } from '../../src/v2/state/mock/fixtures';
 import { makeViewer } from '../../src/v2/state/views';
 import type { DraftSnapshot, LeagueSnapshot } from '../../src/v2/state/views';
-import { as, setupEnv } from '../rules/helpers';
+import { as, clearFirestore, setupEnv } from '../rules/helpers';
 import { BACKUP, DAY, NOW, seed } from './seed';
 
 let env: RulesTestEnvironment;
+/** Firestore clients opened by the current test; shut down before the next reset or file. */
+const opened: Firestore[] = [];
+const closeOpened = () => Promise.all(opened.splice(0).map((db) => terminate(modular(db))));
+
 beforeAll(async () => {
   env = await setupEnv();
 });
 afterAll(async () => {
+  await closeOpened();
   await env.cleanup();
 });
-/** Firestore clients opened by the current test; shut down before the next reset. */
-const opened: Firestore[] = [];
 beforeEach(async () => {
-  await Promise.all(opened.splice(0).map((db) => terminate(modular(db))));
-  // The emulator can answer a reset with HTTP 500 while it is still closing the streams of
-  // clients the previous test took offline and back ("Stream is already completed" in
-  // firestore-debug.log). That is emulator teardown, not app behaviour: retry the reset.
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await env.clearFirestore();
-      return;
-    } catch (e) {
-      if (attempt === 5) throw e;
-      await new Promise((r) => setTimeout(r, 200 * attempt));
-    }
-  }
+  await closeOpened();
+  await clearFirestore(env);
 });
 
 /** Modular network calls need the SDK instance behind the test wrapper. */
@@ -190,7 +182,9 @@ describe('division store (useDraft)', () => {
 describe('league store (useLeagueHQ)', () => {
   it('one card per division; AAA summarised from live data', async () => {
     await seed(env, 'review');
-    const store: LeagueStore = createLeagueStore(as(env, MOCK_SUPER_ADMIN), MOCK_SUPER_ADMIN);
+    const db = as(env, MOCK_SUPER_ADMIN);
+    opened.push(db);
+    const store: LeagueStore = createLeagueStore(db, MOCK_SUPER_ADMIN);
     const l = open<LeagueSnapshot>(store);
     const s = await l.until((x) => !x.loading && x.divisions.find((d) => d.division === 'aaa')?.rosterSize === 68 && x.divisions.find((d) => d.division === 'aaa')!.commissioners.length === 2 && x.divisions.find((d) => d.division === 'aaa')!.topOpenItem !== null, 'league');
     expect(s.divisions.map((d) => d.division)).toEqual(DIVISION_ORDER);

@@ -2,7 +2,7 @@ import { assertFails, assertSucceeds, RulesTestEnvironment } from '@firebase/rul
 import { deleteDoc, doc, getDoc, setDoc, Timestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import {
-  ADMIN, as, COACH, COMMISH, DIV, divisionData, EVALUATOR, futureExpire, player, seed, setupEnv, STRANGER, ts,
+  ADMIN, as, clearFirestore, COACH, COMMISH, DIV, divisionData, EVALUATOR, futureExpire, player, seed, setupEnv, STRANGER, ts,
 } from './helpers';
 
 let env: RulesTestEnvironment;
@@ -13,7 +13,7 @@ afterAll(async () => {
   await env.cleanup();
 });
 beforeEach(async () => {
-  await env.clearFirestore();
+  await clearFirestore(env);
 });
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -39,10 +39,10 @@ describe('sign-in and reads (SPEC §1.3, §5)', () => {
   it('coaches read players (incl. specialNeeds) only once opened or drafting (D14, D19)', async () => {
     await seed(env, { coachesCanView: false });
     await assertFails(getDoc(doc(as(env, COACH), P('p1'))));
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { coachesCanView: true });
     await assertSucceeds(getDoc(doc(as(env, COACH), P('p1'))));
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { coachesCanView: false, phase: 'drafting' });
     await assertSucceeds(getDoc(doc(as(env, COACH), P('p1'))));
     await assertFails(getDoc(doc(as(env, COACH), M(COMMISH)))); // members stay private
@@ -153,13 +153,13 @@ describe('coach lock: coachLockAt + no live picks (D20)', () => {
     await add();
     await assertSucceeds(deleteDoc(doc(as(env, COMMISH), S('s1'))));
 
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { phase: 'drafting' });
     await add();
     await assertFails(deleteDoc(doc(as(env, COMMISH), S('s1'))));
     await assertFails(deleteDoc(doc(as(env, ADMIN), S('s1'))));
 
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { phase: 'review', livePicks: true }); // emergency stop
     await add();
     await assertFails(deleteDoc(doc(as(env, COMMISH), S('s1'))));
@@ -261,7 +261,7 @@ describe('division config and phase changes (D10, D17, D20)', () => {
   it('players: frozen while drafting; only 7 order-neutral fields after a stop', async () => {
     await seed(env, { phase: 'drafting' });
     await assertFails(updateDoc(doc(as(env, COMMISH), P('p1')), { notes: 'x' }));
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { phase: 'review', livePicks: true });
     const db = as(env, COMMISH);
     await assertSucceeds(updateDoc(doc(db, P('p2')), { name: 'Renamed', notes: 'ok', specialNeeds: 'x' }));

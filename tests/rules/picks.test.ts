@@ -1,7 +1,7 @@
 import { assertFails, assertSucceeds, RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ADMIN, as, COACH, COMMISH, deletePicks, DIV, PickInput, seed, setupEnv, writePicks } from './helpers';
+import { ADMIN, as, clearFirestore, COACH, COMMISH, deletePicks, DIV, PickInput, seed, setupEnv, writePicks } from './helpers';
 
 let env: RulesTestEnvironment;
 beforeAll(async () => {
@@ -11,7 +11,7 @@ afterAll(async () => {
   await env.cleanup();
 });
 beforeEach(async () => {
-  await env.clearFirestore();
+  await clearFirestore(env);
   await seed(env, { phase: 'drafting' });
 });
 
@@ -54,7 +54,7 @@ describe('single live picks (SPEC §3)', () => {
   });
 
   it('denies picks outside drafting', async () => {
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { phase: 'review' });
     await assertFails(writePicks(as(env, COMMISH), [pick(1, 'p1')]));
   });
@@ -75,7 +75,7 @@ describe('sibling batches: linkedToPick (D9)', () => {
 
   it('allows a 2-pick twins batch and a 3-pick triplets batch', async () => {
     await assertSucceeds(writePicks(as(env, COMMISH), twins));
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { phase: 'drafting' });
     await assertSucceeds(writePicks(as(env, COMMISH), triplets));
     const linked = await getDoc(doc(as(env, COMMISH), `divisions/${DIV}/picks/3`));
