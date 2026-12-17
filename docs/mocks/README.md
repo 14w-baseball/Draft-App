@@ -21,5 +21,6 @@ These are the agreed screens for the v2 AAA build. Under `docs/SPEC.md` (D17–D
 | `DraftBoard.png` | Live draft board | commissioner | D19/D21/D22: teams as columns, rounds as rows. Header rows: Practice day, Team N, coach names (blue on grey). Cells show names only. On-the-clock and on-deck banners. Available players use v1-style cards with a card/list toggle and search, and **no filter chips**. Clicking a card opens details with "Draft to {team}". |
 | `CoachView.png` | Live draft board | coach | D21: view only. Own column highlighted. Details have no Draft button. No "My team" panel. |
 | `BoardStyles.png` | Board cell style options | — | Design reference only. **A · Grid** was chosen. |
+| `source/StageInsideGrid.html` | Live draft board — active round opens in place | commissioner & coach | **Proposal, not signed off.** Selected round expands inside the grid as a full-width Stage band of pick-order diamond cards; other rounds stay as normal rows. Click R1–R11 to open, "↩ Back to live" to return. Current BRAND colours only. Mock for review; no app code. |
 
 **Colours (D25):** navy `#1F3A68` is the main colour. Red `#B22234` is a subtle accent only: the sign-in stripe, the League HQ label, and the on-the-clock banner edge. Green is used only for "OK" ticks.
