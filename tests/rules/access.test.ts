@@ -267,7 +267,7 @@ describe('division config and phase changes (D10, D17, D20)', () => {
     await assertFails(updateDoc(doc(db, D), { openedRound: 5 })); // seeded with 4 rounds
     await assertFails(updateDoc(doc(db, D), { openedRound: '3' }));
     await assertFails(updateDoc(doc(as(env, COACH), D), { openedRound: 3 }));
-    await env.clearFirestore();
+    await clearFirestore(env);
     await seed(env, { phase: 'review' });
     await assertFails(updateDoc(doc(as(env, COMMISH), D), { openedRound: 2, phase: 'drafting' }));
   });

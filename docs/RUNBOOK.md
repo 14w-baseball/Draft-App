@@ -154,7 +154,8 @@ Every division page shows a thin **stage tracker** at the right of the tab row: 
 ### Picking
 - Click a player to open **Details**, then **Draft to {team}**. Clicking a card never drafts.
 - **Practice-day conflict**: you are asked to confirm, and the override is recorded on the pick.
-- **Siblings (D9)**: drafting one sibling places up to 2 others on the same team in later open rounds, in the **same save**. The preview lists any sibling who couldn't be placed.
+- **Siblings (D9)**: after you draft a player with a linked sibling, a **sibling card** pops up on every screen: who the sibling is and which round they go in on the same team. Press **Draft <sibling> to <TEAM> ›** to put them on the board (up to 2 siblings at once). No other pick can be made until you do; **Undo last pick** on the card takes the first pick off instead. The player preview lists any sibling who couldn't be placed.
+- **Current round**: the round being drafted is shaded light green on the board, with a green R label.
 - **Two commissioners click at once**: one pick saves; the other sees *"Another pick was saved first. The board has updated; check who is on the clock and try again."* Nothing is double-filled.
 
 ### New round

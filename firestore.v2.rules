@@ -351,8 +351,8 @@ service cloud.firestore {
 
       // ---------------- picks/{n} ----------------
       // Create-only, numbered 1, 2, 3… Each pick is written with its taken/ and slots/ locks.
-      // Auto-slotted siblings (D9) are picks n+1, n+2 with `linkedToPick: n`, written in the
-      // same batch as pick n. Undo deletes only the last pick, and a linked pick only
+      // Siblings (D9) are picks n+1, n+2 with `linkedToPick: n`, written together right after
+      // pick n from the sibling card (M). Undo deletes only the last pick, and a linked pick only
       // together with its trigger, so a sibling group is always undone whole.
       match /picks/{pickNum} {
         allow read: if canRead(divisionId);
@@ -369,8 +369,7 @@ service cloud.firestore {
               d.linkedToPick == n - 1 ||
               getAfter(docPath(divisionId, 'picks', string(n - 1))).data.get('linkedToPick', 0) == d.linkedToPick
             )
-            // Same batch: the trigger did not exist before this write and does after it.
-            && !exists(docPath(divisionId, 'picks', string(d.linkedToPick)))
+            // The trigger exists (written earlier: siblings follow from the sibling card, M).
             && existsAfter(docPath(divisionId, 'picks', string(d.linkedToPick)))
             && getAfter(docPath(divisionId, 'picks', string(d.linkedToPick))).data.teamId == d.teamId
             // The trigger is a regular pick (no chains), and siblings go to later rounds (D9).

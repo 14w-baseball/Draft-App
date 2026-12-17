@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildAaaFixture } from '../mock/fixtures';
-import { deriveDraft, planLivePick } from '../../core/deriveDraft';
+import { deriveDraft, planLivePick, planSiblingPicks } from '../../core/deriveDraft';
 import {
   csvField,
   divisionBackupJson,
@@ -22,6 +22,8 @@ function drafted() {
     const plan = planLivePick(f.config, deriveDraft(f.config, f.players, f.preDraft, picks), playerId, { by: 'x@example.com', at: NOW });
     expect(plan.ok).toBe(true);
     picks.push(...plan.picks);
+    const after = deriveDraft(f.config, f.players, f.preDraft, picks);
+    if (after.pendingSiblings) picks.push(...planSiblingPicks(after, { by: 'x@example.com', at: NOW }).picks);
   }
   f.picks = picks;
   f.config.teamNames = { 'team-1': 'Cubs, "North"' };

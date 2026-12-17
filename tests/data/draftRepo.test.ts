@@ -77,13 +77,17 @@ describe('subscribeDivision', () => {
 });
 
 describe('live draft through the data layer', () => {
-  it('starts the draft, drafts twins as one batch, and undoes them together', async () => {
+  it('starts the draft, drafts twins (pick, then the sibling card), and undoes them together', async () => {
     await seed(env, 'review');
     const s = await screen(COMMISH);
     expect((await s.cmd.startDraft()).ok).toBe(true);
     await s.refresh();
     const res = await s.cmd.makePick('p-021');
     expect(res).toMatchObject({ ok: true });
+    // The twin waits on the sibling card (M) until Draft to team.
+    expect((await s.refresh()).picks.map((p) => p.playerId)).toEqual(['p-021']);
+    expect((await s.cmd.makePick('p-001')).ok).toBe(false);
+    expect((await s.cmd.draftSiblings(1)).ok).toBe(true);
     const data = await s.refresh();
     expect(data.picks.map((p) => [p.n, p.playerId, p.linkedToPick])).toEqual([
       [1, 'p-021', undefined],

@@ -375,11 +375,13 @@ describe('LiveDraftScreen — new-round card (M)', () => {
     expect(items[0].textContent).toContain('picks first');
     expect(items[0].style.textTransform).toBe('uppercase');
 
+    // Starting a round that isn't next is refused while Round 2 waits.
+    expect(await backend.draftCommands(MOCK_AAA_ID).startRound(3)).toMatchObject({ ok: false, reason: 'Round 2 is next, not Round 3.' });
     fireEvent.click(within(card).getByRole('button', { name: 'Start Round 2 ›' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Round 2' })).toBeNull());
     expect(backend.division(MOCK_AAA_ID)!.config.openedRound).toBe(2);
-    // Starting a round that isn't next is refused.
-    expect((await backend.draftCommands(MOCK_AAA_ID).startRound(4)).ok).toBe(true); // nothing waiting: no-op
+    // Nothing waiting: Start Round is a no-op.
+    expect((await backend.draftCommands(MOCK_AAA_ID).startRound(4)).ok).toBe(true);
     expect(backend.division(MOCK_AAA_ID)!.config.openedRound).toBe(2);
   });
 
@@ -390,6 +392,35 @@ describe('LiveDraftScreen — new-round card (M)', () => {
     const card = await screen.findByRole('dialog', { name: 'Round 2' });
     expect(within(card).queryByRole('button')).toBeNull();
     expect(within(card).getByRole('status').textContent).toBe('Waiting for the commissioner to start Round 2');
+  });
+});
+
+describe('LiveDraftScreen — sibling card and live round (M)', () => {
+  it('coaches see the sibling card and wait; the commissioner can undo from it', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, mode: 'coach' });
+    const d0 = backend.draftSnapshot(MOCK_AAA_ID).derived!;
+    const twin = d0.availablePlayers.find((p) => p.siblingGroupId)!;
+    await act(async () => {
+      expect((await backend.draftCommands(MOCK_AAA_ID).makePick(twin.id, { conflictOverride: true })).ok).toBe(true);
+    });
+    const card = await screen.findByRole('dialog', { name: 'Sibling' });
+    expect(within(card).queryByRole('button')).toBeNull();
+    expect(within(card).getByRole('status').textContent).toMatch(/^Waiting for the commissioner to draft /);
+    await act(async () => {
+      expect((await backend.draftCommands(MOCK_AAA_ID).undoLastPick()).ok).toBe(true);
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sibling' })).toBeNull());
+  });
+
+  it('shades the round being drafted light green, only while picking live', () => {
+    renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting' });
+    const board = screen.getByRole('region', { name: 'Draft board' });
+    const live = board.querySelectorAll('[data-live-round]');
+    expect(live).toHaveLength(1);
+    expect(live[0].getAttribute('data-round')).toBe('1');
+    cleanup();
+    renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
+    expect(screen.getByRole('region', { name: 'Draft board' }).querySelectorAll('[data-live-round]')).toHaveLength(0);
   });
 });
 
@@ -437,11 +468,20 @@ describe('LiveDraftScreen — Commissioner view (D17, D21, D25)', () => {
       fireEvent.click(within(conflictDialog).getByRole('button', { name: /^Draft to / }));
     }
 
+    // The sibling card pops up (M): the twin waits until the commissioner drafts them to the team.
+    const sibCard = await screen.findByRole('dialog', { name: 'Sibling' });
+    expect(backend.draftSnapshot(MOCK_AAA_ID).derived!.takenPlayerIds.has(sibling.id)).toBe(false);
+    const sibItems = within(within(sibCard).getByRole('list', { name: 'Siblings to draft' })).getAllByRole('listitem');
+    expect(sibItems).toHaveLength(1);
+    expect(sibItems[0].textContent).toContain(sibling.name);
+    fireEvent.click(within(sibCard).getByRole('button', { name: /^Draft .+ to .+ ›$/ }));
+
     await waitFor(() => {
       const latest = backend.draftSnapshot(MOCK_AAA_ID).derived!;
       expect(latest.takenPlayerIds.has(twin.id)).toBe(true);
       expect(latest.takenPlayerIds.has(sibling.id)).toBe(true);
     });
+    expect(screen.queryByRole('dialog', { name: 'Sibling' })).toBeNull();
 
     // Both names appear on the board grid
     expect(within(board).getByText(twin.name)).toBeTruthy();

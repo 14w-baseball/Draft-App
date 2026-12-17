@@ -33,6 +33,7 @@ import {
   LivePick,
   makeSlotKey,
   planLivePick,
+  planSiblingPicks,
   roundAwaitingStart,
   Player,
   PreDraftPick,
@@ -337,6 +338,27 @@ export function createDraftCommands(
           return ok(plan.warnings);
         },
         'Another pick was saved first. The board has updated; check who is on the clock and try again.',
+      ),
+
+    draftSiblings: (triggerPickNumber) =>
+      run(
+        true,
+        async (d) => {
+          if (d.config.tradesOpen) return fail('Trades are open; close them before drafting.');
+          const plan = planSiblingPicks(derive(d), { by: actor.email, at: now(), triggerPickNumber });
+          if (!plan.ok) return { ok: false, reason: plan.reason, warnings: plan.warnings };
+          const expireAt = computeExpireAt(d.config, now());
+          const batch = writeBatch(db);
+          for (const p of plan.picks) {
+            const slotKey = makeSlotKey(p.round, p.teamId);
+            batch.set(ref(`picks/${p.n}`), clean({ ...p, expireAt }));
+            batch.set(ref(`taken/${p.playerId}`), { playerId: p.playerId, source: 'live', pickNumber: p.n, slotKey, expireAt });
+            batch.set(ref(`slots/${slotKey}`), { slotKey, round: p.round, teamId: p.teamId, source: 'live', pickNumber: p.n, expireAt });
+          }
+          await batch.commit();
+          return ok();
+        },
+        'The board changed before the sibling was saved. Check the board and try again.',
       ),
 
     undoLastPick: () =>
