@@ -38,8 +38,8 @@ const spacedSlash = (s: string) => s.split('/').map((p) => p.trim()).join(' / ')
 /**
  * Live round screen (M, `docs/mocks/source/RoundScreen.html`): while a round is being picked it
  * takes the grid's place. A numbered diamond track on top (picked = navy, on the clock = pulsing
- * green), the team on the clock in the middle, and the round's picks in two columns below
- * (number · team · player, with On deck and In the hole).
+ * green), the team on the clock with On deck and In the hole cards under it, then the round's
+ * picks in two columns (number · team · player).
  */
 export function RoundStage({
   round,
@@ -59,6 +59,10 @@ export function RoundStage({
   const isYou = onClockId !== null && onClockId === youTeamId;
   const pct = (i: number) => (n < 2 ? 50 : (i / (n - 1)) * 100);
   const rowsPerColumn = Math.ceil(n / 2);
+  const nextUp = [
+    { teamId: upcomingTeamIds[1], label: 'On deck', deck: true },
+    { teamId: upcomingTeamIds[2], label: 'In the hole', deck: false },
+  ].filter((x): x is { teamId: string; label: string; deck: boolean } => x.teamId !== undefined);
 
   const playerIn = (teamId: string) => {
     const entry = board[makeSlotKey(round, teamId)];
@@ -123,11 +127,11 @@ export function RoundStage({
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 1080, margin: '0 auto', padding: '0 12px', boxSizing: 'border-box' }}>
-        {/* The team on the clock, centred between the track and the list (M). */}
+        {/* The team on the clock, with the list right under it (M). */}
         <div
           key={`${round}-${picked}`}
           data-stage-hero="true"
-          style={{ flex: '1 0 auto', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '16px 0 18px 46px' }}
+          style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', padding: 'clamp(10px, 2.4vh, 28px) 0 0 46px' }}
         >
           {onClockId && (
             <>
@@ -155,6 +159,47 @@ export function RoundStage({
           )}
         </div>
 
+        {/* On deck and In the hole as cards under the team on the clock, so they are ready (M). */}
+        {nextUp.length > 0 && (
+          <div
+            data-stage-next="true"
+            style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, margin: 'clamp(12px, 2.4vh, 24px) 0 clamp(14px, 3vh, 30px) 46px', maxWidth: 760 }}
+          >
+            {nextUp.map(({ teamId, label, deck }) => {
+              const day = practiceDay(teamId);
+              return (
+                <div
+                  key={label}
+                  role="group"
+                  aria-label={label}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '96px minmax(0, 1fr)',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '10px 14px',
+                    background: BRAND.surface,
+                    border: `1px solid ${LINE}`,
+                    borderLeft: `4px solid ${deck ? BRAND.navy : '#94A3B8'}`,
+                    borderRadius: 12,
+                  }}
+                >
+                  <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: deck ? BRAND.navy : '#64748B' }}>
+                    {label}
+                  </span>
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ display: 'block', fontSize: deck ? 'clamp(17px, 2.6vh, 22px)' : 'clamp(15px, 2.3vh, 19px)', fontWeight: deck ? 650 : 600, letterSpacing: '-0.02em', lineHeight: 1.15, color: BRAND.ink }}>
+                      {spacedSlash(teamLabel(teamId))}
+                      {youTag(teamId)}
+                    </span>
+                    {day && <span style={{ display: 'block', fontSize: 13, color: BRAND.inkMuted, marginTop: 2 }}>{DAY_NAMES[day]} Practice</span>}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* The round's picks in two columns: number · team · player (M). No practice days here. */}
         <ol
           aria-label={`Round ${round} pick order`}
@@ -175,7 +220,7 @@ export function RoundStage({
             const isDone = j < picked;
             const isCur = j === picked;
             const d = j - picked;
-            const meta = isCur ? 'On the clock' : d === 1 ? 'On deck' : d === 2 ? 'In the hole' : '';
+            const meta = isCur ? 'On the clock' : '';
             const fade = isDone || isCur || teamId === youTeamId ? 1 : d === 1 ? 0.8 : d === 2 ? 0.6 : d === 3 ? 0.45 : 0.3;
             return (
               <li
