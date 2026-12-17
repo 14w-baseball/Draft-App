@@ -469,13 +469,23 @@ export function deriveDraft(
     // Count the waiting siblings' slots as filled, so the order is what it will be once placed.
     const withSiblings: Record<string, BoardEntry> = { ...board };
     for (const s of pendingSiblings.placements) {
-      withSiblings[s.slotKey] = { source: 'live', slotKey: s.slotKey, round: s.round, teamId: s.teamId, playerId: s.playerId };
+      withSiblings[s.slotKey] = {
+        source: 'live',
+        slotKey: s.slotKey,
+        round: s.round,
+        teamId: s.teamId,
+        playerId: s.playerId,
+        linkedToPick: pendingSiblings.triggerPickNumber, // a fixed slot: that team sits the round out
+      };
     }
     nextPickNumber += pendingSiblings.placements.length;
     turn = evaluateTurn({ ...snap, board: withSiblings }, nextPickNumber, availablePlayers.length - pendingSiblings.placements.length);
   } else {
     turn = evaluateTurn(snap, nextPickNumber, availablePlayers.length);
   }
+
+  // The draft isn't complete while a sibling still waits to be written, even if it fills the last slot.
+  const isComplete = turn.isComplete && !pendingSiblings;
 
   // 6. Undo group: the last trigger pick and its trailing linked sibling picks
   let undoStart = sorted.length;
@@ -484,7 +494,7 @@ export function deriveDraft(
   const undoGroup = sorted.slice(undoStart);
 
   return {
-    phase: config.phase === 'drafting' && turn.isComplete ? 'complete' : config.phase,
+    phase: config.phase === 'drafting' && isComplete ? 'complete' : config.phase,
     pool,
     rawMin,
     rawMax,
@@ -498,7 +508,7 @@ export function deriveDraft(
     currentRoundOrder: turn.currentRoundOrder,
     upcomingTeamIds: turn.upcomingTeamIds,
     nextTurn: turn.nextTurn,
-    isComplete: turn.isComplete,
+    isComplete,
     lastLivePick,
     undoGroup,
     canUndo: undoGroup.length > 0,

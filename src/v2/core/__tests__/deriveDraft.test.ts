@@ -478,6 +478,42 @@ describe('sibling auto-slotting (D9)', () => {
       );
     });
 
+    it('a sibling that fills the last slot and empties the pool keeps the draft open until it is placed', () => {
+      // 2 teams, 2 rounds. The first team's R2 is pre-drafted; the last R1 pick's sibling fills the final slot.
+      const config = makeConfig({ rounds: 2, teams: [makeTeam('t1', 1), makeTeam('t2', 2)] });
+      const four = [makePlayer('a', 5, { siblingGroupId: 'fam' }), makePlayer('b', 4, { siblingGroupId: 'fam' }), makePlayer('c', 3), makePlayer('low', 1)];
+      const setups = ['t1', 't2'].map((f) => ({ f, preDraft: [pre(2, f, 'low')] }));
+      const { f, preDraft } = setups.find((x) => deriveDraft(config, four, x.preDraft, []).currentRoundOrder[0] === x.f)!;
+      const l = f === 't1' ? 't2' : 't1';
+      const picks = draft(config, four, preDraft, [], 'c');
+      const trigger = planLivePick(config, deriveDraft(config, four, preDraft, picks), 'a', { by: 'c', at: 1 });
+      expect(trigger.picks).toEqual([{ n: 2, round: 1, teamId: l, playerId: 'a', by: 'c', at: 1 }]);
+
+      const waiting = deriveDraft(config, four, preDraft, [...picks, ...trigger.picks]);
+      expect(waiting.pendingSiblings).toMatchObject({ teamId: l, placements: [{ playerId: 'b', round: 2 }] });
+      expect(waiting.phase).toBe('drafting');
+      expect(waiting.isComplete).toBe(false);
+      const sib = planSiblingPicks(waiting, { by: 'c', at: 1, triggerPickNumber: 2 });
+      expect(sib.ok, sib.reason).toBe(true);
+
+      const done = deriveDraft(config, four, preDraft, [...picks, ...trigger.picks, ...sib.picks]);
+      expect(done.integrityIssues).toEqual([]);
+      expect(done.phase).toBe('complete');
+    });
+
+    it('while a sibling waits, its team already sits that round out', () => {
+      const fam = withFamily(['s01', 's05']); // s05 is rank 4 → R2
+      let picks: LivePick[] = [];
+      for (const id of ['s02', 's03']) picks = draft(config4, fam, [], picks, id);
+      const last = deriveDraft(config4, fam, [], picks).nextTurn!.teamId;
+      const trigger = planLivePick(config4, deriveDraft(config4, fam, [], picks), 's01', { by: 'c', at: 1 });
+      const waiting = deriveDraft(config4, fam, [], [...picks, ...trigger.picks]);
+      expect(waiting.pendingSiblings).toMatchObject({ teamId: last, placements: [{ playerId: 's05', round: 2 }] });
+      expect(waiting.currentRound).toBe(2);
+      expect(waiting.currentRoundOrder).not.toContain(last);
+      expect(waiting.currentRoundOrder).toHaveLength(2);
+    });
+
     it('flags a linked pick that is not a sibling (out-of-turn grab)', () => {
       const t = first();
       const result = issues([live(1, 1, t, 's01'), live(2, 3, t, 's02', { linkedToPick: 1 })]);

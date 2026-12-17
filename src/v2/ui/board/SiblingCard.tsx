@@ -43,9 +43,9 @@ export function SiblingCard({ triggerName, siblings, teamLabel, onDraft, onUndo,
           {joinNames(siblings.map((s) => s.name))} go{siblings.length > 1 ? '' : 'es'} with {trigger}
         </span>
         <ul aria-label="Siblings to draft" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {siblings.map((s) => (
+          {siblings.map((s, i) => (
             <li
-              key={s.name}
+              key={`${s.name}-${i}`}
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
@@ -71,8 +71,8 @@ export function SiblingCard({ triggerName, siblings, teamLabel, onDraft, onUndo,
           ))}
         </ul>
         <span style={{ fontSize: 14, color: BRAND.inkMuted, lineHeight: 1.5 }}>
-          {siblings.map((s) => (
-            <span key={s.name} style={{ display: 'block' }}>
+          {siblings.map((s, i) => (
+            <span key={`${s.name}-${i}`} style={{ display: 'block' }}>
               {firstName(s.name)} takes {team}&rsquo;s Round {s.round} pick. {team} sits Round {s.round} out.
             </span>
           ))}
