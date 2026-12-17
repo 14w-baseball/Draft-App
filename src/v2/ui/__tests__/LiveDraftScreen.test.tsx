@@ -1101,8 +1101,10 @@ describe('LiveDraftScreen — round screen and Round | Board switch (M)', () => 
 
     const rows = () => within(within(stage).getByRole('list', { name: 'Round 1 pick order' })).getAllByRole('listitem');
     expect(rows()[0].textContent).toContain('On the clock');
-    expect(rows()[1].textContent).toContain('On deck');
-    expect(rows()[2].textContent).toContain('In the hole');
+    expect(rows()[1].textContent).not.toContain('On deck');
+    // On deck and In the hole are cards under the team on the clock (M).
+    expect(within(stage).getByRole('group', { name: 'On deck' }).textContent).toContain(labelOf(order[1]).split('/').join(' / '));
+    expect(within(stage).getByRole('group', { name: 'In the hole' }).textContent).toContain(labelOf(order[2]).split('/').join(' / '));
 
     const pick = snap().derived!.availablePlayers.find((p) => !p.siblingGroupId)!;
     await act(async () => {
