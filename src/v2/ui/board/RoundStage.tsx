@@ -1,4 +1,4 @@
-import type { BoardEntry, DayOfWeek } from '../../core';
+import { makeSlotKey, type BoardEntry, type DayOfWeek } from '../../core';
 import { BRAND } from '../shared/theme';
 
 export interface RoundStageProps {
@@ -57,11 +57,11 @@ export function RoundStage({
   const onClockId = upcomingTeamIds[0] ?? null;
   const onClockDay = onClockId ? practiceDay(onClockId) : null;
   const isYou = onClockId !== null && onClockId === youTeamId;
-  const pct = (i: number) => (n < 2 ? 0 : (i / (n - 1)) * 100);
+  const pct = (i: number) => (n < 2 ? 50 : (i / (n - 1)) * 100);
   const rowsPerColumn = Math.ceil(n / 2);
 
   const playerIn = (teamId: string) => {
-    const entry = board[`${round}-${teamId}`];
+    const entry = board[makeSlotKey(round, teamId)];
     return entry ? (playerNameById.get(entry.playerId) ?? '') : '';
   };
 

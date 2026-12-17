@@ -1134,6 +1134,31 @@ describe('LiveDraftScreen — round screen and Round | Board switch (M)', () => 
     expect(screen.getByRole('region', { name: 'Draft board' })).toBeTruthy();
   });
 
+  it('keeps the grid behind the sibling card when a sibling waits after the round’s last pick', async () => {
+    const { backend } = renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'drafting', teamCount: 4 });
+    const div = backend.division(MOCK_AAA_ID)!;
+    div.preDraft = [];
+    act(() => backend.tick());
+    const cmds = () => backend.draftCommands(MOCK_AAA_ID);
+    for (let i = 0; i < 3; i++) {
+      const p = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers.find((x) => !x.siblingGroupId)!;
+      await act(async () => {
+        expect((await cmds().makePick(p.id, { conflictOverride: true })).ok).toBe(true);
+      });
+    }
+    expect(screen.getByTestId('round-stage')).toBeTruthy();
+    const twin = backend.draftSnapshot(MOCK_AAA_ID).derived!.availablePlayers.find((x) => x.siblingGroupId)!;
+    await act(async () => {
+      expect((await cmds().makePick(twin.id, { conflictOverride: true })).ok).toBe(true);
+    });
+    const d = backend.draftSnapshot(MOCK_AAA_ID).derived!;
+    expect(d.pendingSiblings).not.toBeNull();
+    expect(d.nextTurn!.round).toBe(2);
+    await screen.findByRole('dialog', { name: 'Sibling' });
+    expect(screen.queryByTestId('round-stage')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Draft board' })).toBeTruthy();
+  });
+
   it('shows no switch before the draft starts', () => {
     renderLiveDraft({ signedInAs: MOCK_COMMISSIONER, phase: 'review' });
     expect(screen.queryByRole('group', { name: 'View' })).toBeNull();

@@ -339,7 +339,14 @@ export function LiveDraftScreen({ divisionId, mode, onOpenPlayerDetails }: LiveD
   const pendingSiblings = derived.pendingSiblings;
   // The round screen takes the grid's place while a round is picked; between rounds (round card)
   // everyone is back on the grid (M).
-  const showRoundStage = isLiveOrderBar && boardView === 'round' && waitingRound === null;
+  // The round must also be the opened one: a sibling that waits after a round's last pick already
+  // moves nextTurn on, and the grid (then the round card) shows until the round is started (agy, PR 67).
+  const showRoundStage =
+    isLiveOrderBar &&
+    boardView === 'round' &&
+    waitingRound === null &&
+    nextTurn !== null &&
+    nextTurn.round <= (config.openedRound ?? 1);
   const showViewSwitch = config.phase === 'drafting' && !isComplete;
   const viewSwitch = showViewSwitch ? (
     <span role="group" aria-label="View" style={viewSwitchGroupStyle}>

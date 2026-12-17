@@ -408,7 +408,7 @@ export function AvailablePlayersPanel({
                 display: 'grid',
                 gridTemplateColumns: `minmax(0, 1fr) 38px repeat(${statColsCount}, 24px)`,
                 gap: 4,
-                padding: '4px 9px 4px',
+                padding: '4px 17px 4px',
                 margin: '-8px -8px 0',
                 position: 'sticky',
                 top: -8,
